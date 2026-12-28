@@ -453,20 +453,27 @@ readiness checks, store receipts and retained limitations.
 
 1. **Bump native build identifiers** in `apps/mobile/app.json`:
    `android.versionCode` and `ios.buildNumber` must increase for each upload.
-   Keep `version` unchanged when iterating on the same testing release.
-   If that iOS marketing version is already `READY_FOR_SALE`, advance to the
-   next marketing version before another TestFlight upload; an unused build
-   number alone does not establish that the previous version train is open.
+   Whenever changed code leaves this computer, give it a new `version`,
+   including TestFlight and closed testing. Both platforms for a version
+   must come from the same Git commit. Immediately after a release, move
+   main to the next version and native build numbers.
+
+   Register the full source commit, version and both native build numbers
+   in `apps/mobile/scripts/release-sources.json` in a separate commit that
+   changes only this list. Build the registered source commit. Add the verified
+   build commits and Android bundle SHA-256 or Apple build ID to that row
+   as they become available. Never replace an existing source or artifact.
+   Use the release scripts with the matching app.json and the current list.
    `appVersionSource` is `"local"`; no profile auto-increments. Order is
    bump → verify → commit/push when authorized → build, so artifacts match
    their source commit. Use the existing project, signing keys and store credentials.
 
    **`eas.json` takes NO comments.** It is strict JSON validated against a schema; any unknown key — including a `_comment` string — fails the build with `"eas.json is not valid"`. Document build/submit config decisions here instead.
 
-2. **One build, both platforms, straight to the testing tracks** (must run from `apps/mobile/`; running from the repo root would create a bogus project with a fresh keystore — see Dev workflow quirks):
+2. **Build both platforms from the registered commit** (must run from `apps/mobile/`; running from the repo root would create a bogus project with a fresh keystore — see Dev workflow quirks):
 
    ```
-   eas build --profile production --platform all --auto-submit-with-profile testing --non-interactive
+   eas build --profile production --platform all --non-interactive
    ```
 
    Invoke the store scripts directly with `node`, as below. PowerShell/npm can

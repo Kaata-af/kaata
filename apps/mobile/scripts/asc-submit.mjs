@@ -42,6 +42,7 @@
 // i.e. `eas submit --platform ios --profile production` has run and App Store
 // Connect shows the build in TestFlight.
 
+import { checkAppleBuild } from "./release-source.mjs";
 import { createPrivateKey, createSign } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -428,6 +429,8 @@ console.log(`Kaata ${cfg.version} (build ${cfg.buildNumber}) -> App Store review
 if (opts.dryRun) console.log("DRY RUN — no writes\n");
 
 const build = await findBuild(asc, cfg);
+const app = JSON.parse(readFileSync(path.join(MOBILE_DIR, "app.json"), "utf8")).expo;
+checkAppleBuild(app, build.id);
 console.log(`  build        ${cfg.buildNumber} VALID (${build.id})`);
 
 if (opts.supersede) await supersedePending(asc, cfg, opts.dryRun);

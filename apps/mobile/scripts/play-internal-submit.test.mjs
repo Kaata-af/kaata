@@ -18,7 +18,12 @@ after(() => {
   rmdirSync(scratch);
 });
 
-const app = { version: "2.3.4", android: { package: "af.kaata.app", versionCode: 98 } };
+const app = { ios: { bundleIdentifier: "af.kaata.app", buildNumber: "1" }, version: "2.3.4", android: { package: "af.kaata.app", versionCode: 98 } };
+const commit = "a".repeat(40);
+const records = [{
+  version: app.version, androidCode: app.android.versionCode, iosBuild: "1", commit,
+  android: { commit, sha256: createHash("sha256").update(bytes).digest("hex") },
+}];
 const token = "mock-bearer-secret";
 const production = {
   releases: [
@@ -204,7 +209,7 @@ function mock(options = {}) {
       return response(null, 204);
     throw new Error(`Unexpected mock request: ${init.method} ${parsed.pathname}`);
   };
-  return { calls, messages, fetchImpl, report: (message) => messages.push(message) };
+  return { records, calls, messages, fetchImpl, report: (message) => messages.push(message) };
 }
 
 const run = (transport, overrides = {}) =>

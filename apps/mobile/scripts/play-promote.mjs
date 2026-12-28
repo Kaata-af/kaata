@@ -46,6 +46,7 @@
 // validates the length here and lets Play reject an unknown locale before the
 // commit (a failed edit is discarded whole — nothing half-promotes).
 
+import { checkBundle, releaseSource } from "./release-source.mjs";
 import { createSign } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -174,11 +175,15 @@ if (!pkg || !versionCode) fail("app.json has no android.package / android.versio
 console.log(`Kaata ${app.version} (versionCode ${versionCode}) — ${opts.from} -> ${opts.to}`);
 if (opts.dryRun) console.log("DRY RUN — the edit is discarded, nothing changes\n");
 
+releaseSource(app);
 const play = makeClient(await accessToken(opts.key), pkg);
 const edit = await play("POST", "/edits", {});
 const editId = edit.id;
 
 try {
+  const { bundles } = await play("GET", `/edits/${editId}/bundles`);
+  const bundle = bundles?.find((item) => String(item.versionCode) === versionCode);
+  checkBundle(app, bundle?.sha256?.toLowerCase());
   const source = await play("GET", `/edits/${editId}/tracks/${opts.from}`);
   const sourceRelease = (source.releases ?? []).find((r) =>
     (r.versionCodes ?? []).includes(versionCode),

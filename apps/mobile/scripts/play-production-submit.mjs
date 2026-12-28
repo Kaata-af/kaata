@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Stage the verified Kaata 2.3.1/code 83 bundle on internal, then promote that
+// Stage the verified Kaata release bundle on internal, then promote that
 // same bundle to production in one atomic edit. Closed tracks and listing
 // metadata remain unchanged. The separate commit command always refuses an
 // existing review; it never cancels a review, falls back, or retries a write.
@@ -8,10 +8,11 @@
 // blocker to inspect; this helper never cancels or combines reviews.
 //
 // node scripts/play-production-submit.mjs --prepare --aab <file.aab>
-//   --sha256 <verified-sha256> --notes-file scripts/release-notes/2.3.1-play.txt
+//   --sha256 <verified-sha256> --notes-file scripts/release-notes/<version>.txt
 //   --receipt <ignored-release-receipt.json>
 // node scripts/play-production-submit.mjs --commit --receipt <same-receipt.json>
 
+import { checkBundle, releaseSource } from "./release-source.mjs";
 import { createHash, createSign } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -19,8 +20,6 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const MOBILE_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const PACKAGE = "af.kaata.app";
-const VERSION = "2.3.1";
-const CODE = 83;
 const ORIGIN = "https://androidpublisher.googleapis.com";
 const BASE = `${ORIGIN}/androidpublisher/v3/applications/${PACKAGE}`;
 const GUARD = "changesInReviewBehavior=ERROR_IF_IN_REVIEW";
@@ -45,16 +44,6 @@ const stable = (value) =>
       : item,
   );
 const same = (a, b) => stable(a) === stable(b);
-
-function requireApp(app) {
-  if (
-    app?.android?.package !== PACKAGE ||
-    app.version !== VERSION ||
-    app.android.versionCode !== CODE
-  ) {
-    throw new Error(`This helper is restricted to ${PACKAGE} ${VERSION}/code ${CODE}.`);
-  }
-}
 
 async function request(fetchImpl, url, init, timeout = 30_000) {
   let response;
@@ -146,7 +135,8 @@ async function capture(call, editId) {
   };
 }
 
-function expectedTrack(track, notes) {
+function expectedTrack(app, track, notes) {
+  const { version: VERSION, android: { versionCode: CODE } } = app;
   return {
     track,
     releases: [
@@ -160,7 +150,7 @@ function expectedTrack(track, notes) {
   };
 }
 
-function verifyPreservation(before, after, notes) {
+function verifyPreservation(app, before, after, notes) {
   const untouched = (snapshot) =>
     snapshot.tracks.filter((track) => !["internal", "production"].includes(track.track));
   const checks = {
@@ -170,11 +160,11 @@ function verifyPreservation(before, after, notes) {
     closedAndOtherTracksUnchanged: same(untouched(before), untouched(after)),
     internalExact: same(
       after.tracks.find((track) => track.track === "internal"),
-      expectedTrack("internal", notes),
+      expectedTrack(app, "internal", notes),
     ),
     productionExact: same(
       after.tracks.find((track) => track.track === "production"),
-      expectedTrack("production", notes),
+      expectedTrack(app, "production", notes),
     ),
   };
   if (Object.values(checks).some((value) => !value))
@@ -209,9 +199,9 @@ function verifyExpectedImages(snapshot, expectedImages) {
 
 export async function prepareProduction(
   { app, aabPath, sha256, notes, expectedImages, token },
-  { fetchImpl = globalThis.fetch, checkpoint = () => {}, report = console.log } = {},
+  { fetchImpl = globalThis.fetch, records, checkpoint = () => {}, report = console.log } = {},
 ) {
-  requireApp(app);
+  const { version: VERSION, androidCode: CODE } = releaseSource(app, records);
   if (typeof notes !== "string" || !notes.trim() || notes.trim().length > 500)
     throw new Error("Production notes must contain 1–500 characters.");
   notes = notes.trim();
@@ -229,6 +219,7 @@ export async function prepareProduction(
     createHash("sha256").update(bytes).digest("hex") !== sha256
   )
     throw new Error("Local AAB format/hash does not match the verified artifact.");
+  checkBundle(app, sha256, records);
   const { call, upload } = client(token, fetchImpl);
   const receipt = {
     schema: 1,
@@ -281,17 +272,17 @@ export async function prepareProduction(
     receipt.uploaded = uploaded;
     receipt.phase = "staging_internal";
     save();
-    await call("PUT", `/edits/${edit.id}/tracks/internal`, expectedTrack("internal", notes));
+    await call("PUT", `/edits/${edit.id}/tracks/internal`, expectedTrack(app, "internal", notes));
     await call("POST", `/edits/${edit.id}:validate`);
     const staged = await call("GET", `/edits/${edit.id}/tracks/internal`);
-    if (!same(staged, expectedTrack("internal", notes)))
+    if (!same(staged, expectedTrack(app, "internal", notes)))
       throw new Error("Internal staging readback differs from the intended release.");
     receipt.internalStagingVerified = true;
     receipt.phase = "promoting_production";
     save();
-    await call("PUT", `/edits/${edit.id}/tracks/production`, expectedTrack("production", notes));
+    await call("PUT", `/edits/${edit.id}/tracks/production`, expectedTrack(app, "production", notes));
     receipt.prepared = await capture(call, edit.id);
-    receipt.checks = verifyPreservation(receipt.before, receipt.prepared, notes);
+    receipt.checks = verifyPreservation(app, receipt.before, receipt.prepared, notes);
     save();
     await call("POST", `/edits/${edit.id}:validate`);
     receipt.phase = "prepared";
@@ -317,9 +308,9 @@ export async function prepareProduction(
 
 export async function commitProduction(
   { app, receipt, token },
-  { fetchImpl = globalThis.fetch, checkpoint = () => {}, report = console.log } = {},
+  { fetchImpl = globalThis.fetch, records, checkpoint = () => {}, report = console.log } = {},
 ) {
-  requireApp(app);
+  const { version: VERSION, androidCode: CODE } = releaseSource(app, records);
   if (
     receipt?.schema !== 1 ||
     receipt.packageName !== PACKAGE ||
@@ -332,10 +323,11 @@ export async function commitProduction(
     throw new Error(
       `Receipt is not an uncommitted, prepared ${VERSION}/code ${CODE} release. Inspect before retrying.`,
     );
+  checkBundle(app, receipt.artifact?.sha256, records);
   const { call } = client(token, fetchImpl);
   const save = () => checkpoint(structuredClone(receipt));
   const current = await capture(call, receipt.editId);
-  receipt.checks = verifyPreservation(receipt.before, current, receipt.notes);
+  receipt.checks = verifyPreservation(app, receipt.before, current, receipt.notes);
   if (!same(current, receipt.prepared)) throw new Error("Prepared edit changed before commit.");
   receipt.phase = "committing";
   save();
@@ -371,6 +363,7 @@ export async function commitProduction(
     save();
     receipt.verified = await capture(call, edit.id);
     receipt.verificationChecks = verifyPreservation(
+      app,
       receipt.before,
       receipt.verified,
       receipt.notes,
@@ -451,7 +444,7 @@ async function main() {
   if (!options.mode || !options.receipt)
     throw new Error("Provide --prepare/--commit and --receipt.");
   const app = JSON.parse(readFileSync(path.join(MOBILE_DIR, "app.json"), "utf8")).expo;
-  requireApp(app);
+  releaseSource(app);
   if (options.mode === "prepare" && existsSync(options.receipt))
     throw new Error("Receipt already exists. Inspect instead of repeating an upload.");
   if (

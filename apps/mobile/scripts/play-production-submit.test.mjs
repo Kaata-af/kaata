@@ -18,7 +18,7 @@ after(() => {
   rmdirSync(dir);
 });
 const sha256 = createHash("sha256").update(bytes).digest("hex");
-const app = { version: "2.3.1", android: { package: "af.kaata.app", versionCode: 83 } };
+const app = { ios: { bundleIdentifier: "af.kaata.app", buildNumber: "1" }, version: "2.3.1", android: { package: "af.kaata.app", versionCode: 83 } };
 const expectedImages = Object.entries({
   phoneScreenshots: 6,
   sevenInchScreenshots: 6,
@@ -32,6 +32,11 @@ const expectedImages = Object.entries({
   })),
 }));
 const notes = "Kaata 2.3.1: promotion proposals and filtered customer counts.";
+const commit = "a".repeat(40);
+const records = [{
+  version: app.version, androidCode: app.android.versionCode, iosBuild: "1", commit,
+  android: { commit, sha256: createHash("sha256").update(bytes).digest("hex") },
+}];
 const token = "private-mock-token";
 const response = (body, status = 200) =>
   new Response(status === 204 ? null : JSON.stringify(body), { status });
@@ -143,6 +148,7 @@ function mock(options = {}) {
     throw new Error(`Unexpected request: ${init.method} ${endpoint}`);
   };
   return {
+    records,
     calls,
     checkpoints,
     messages,

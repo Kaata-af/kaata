@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Upload ONLY Kaata 2.3.4/code 98 to Play INTERNAL testing, preserving reviews.
+// Upload ONLY Kaata release to Play INTERNAL testing, preserving reviews.
 // No track-selection or review-cancellation flag exists. Every commit uses
 // ERROR_IF_IN_REVIEW; a refusal is final, with no automatic retry or fallback.
 // Run only after every other Android EAS submission has finished: one open edit
@@ -8,6 +8,7 @@
 // node scripts/play-internal-submit.mjs --aab <local-file.aab>
 //   [--notes-file <file>] [--key <service-account-json>]
 
+import { checkBundle, releaseSource } from "./release-source.mjs";
 import { createHash, createSign } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import path from "node:path";
@@ -15,8 +16,6 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const MOBILE_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const PACKAGE = "af.kaata.app";
-const VERSION = "2.3.4";
-const CODE = 98;
 const ORIGIN = "https://androidpublisher.googleapis.com";
 const BASE = `${ORIGIN}/androidpublisher/v3/applications/${PACKAGE}`;
 const COMMIT_GUARD = "changesInReviewBehavior=ERROR_IF_IN_REVIEW";
@@ -123,16 +122,6 @@ async function accessToken(keyPath, fetchImpl) {
   return response.access_token;
 }
 
-function requireRelease(app) {
-  if (
-    app?.android?.package !== PACKAGE ||
-    app.version !== VERSION ||
-    app.android.versionCode !== CODE
-  ) {
-    throw new Error(`This helper is restricted to ${PACKAGE} ${VERSION}/code ${CODE}.`);
-  }
-}
-
 function loadBundle(aabPath) {
   if (typeof aabPath !== "string" || path.extname(aabPath).toLowerCase() !== ".aab") {
     throw new Error("--aab must name a local .aab file.");
@@ -231,10 +220,11 @@ function checkPreservation(before, after, intended) {
 // and the review guard remain fixed even when imported.
 export async function submitInternal(
   { app, aabPath, token, notes = null },
-  { fetchImpl = globalThis.fetch, report = console.log } = {},
+  { fetchImpl = globalThis.fetch, records, report = console.log } = {},
 ) {
-  requireRelease(app);
+  const { version: VERSION, androidCode: CODE } = releaseSource(app, records);
   const bundle = loadBundle(aabPath);
+  checkBundle(app, createHash("sha256").update(bundle).digest("hex"), records);
   if (typeof token !== "string" || !token) throw new Error("A Google access token is required.");
   if (notes != null && (typeof notes !== "string" || !notes.trim() || notes.trim().length > 500)) {
     throw new Error("Release notes must contain 1–500 characters.");
@@ -467,7 +457,7 @@ async function main() {
   const options = parseArgs(process.argv.slice(2));
   if (options.help) {
     console.log(
-      `Upload only ${PACKAGE} ${VERSION}/code ${CODE} to INTERNAL testing.\n` +
+      `Upload only the registered ${PACKAGE} bundle to INTERNAL testing.\n` +
         "Usage: node scripts/play-internal-submit.mjs --aab <local.aab> [--notes-file <file>] [--key <file>]\n" +
         "Commit always uses ERROR_IF_IN_REVIEW. No retries, production writes, or review cancellations.\n" +
         "Do not run while another Android EAS/Play submission has an open edit.",
@@ -480,7 +470,7 @@ async function main() {
   } catch {
     throw new Error("Cannot read apps/mobile/app.json.");
   }
-  requireRelease(app);
+  releaseSource(app);
   loadBundle(options.aabPath);
   let notes = null;
   if (options.notesFile) {
