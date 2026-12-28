@@ -808,6 +808,9 @@ export function useMediaFilePicker(
   const latest = useRef({ props, key });
   latest.current = { props, key };
   const pending = useRef<symbol | null>(null);
+  // The permission window can unmount the bill's controls. Only the
+  // permission survives that window, never a started recorder.
+  const [grant, setGrant] = useState<{ take: () => Audio | null } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<CaptureFailure | null>(null);
   useFocusEffect(
@@ -816,13 +819,14 @@ export function useMediaFilePicker(
       return () => {
         if (!pending.current) return;
         pending.current = null;
+        setGrant(null);
         setBusy(false);
         if (latest.current.key === key) latest.current.props.onBusyChange(false);
       };
     }, [key]),
   );
 
-  async function select(kind: FileSource, remaining: number) {
+  async function select(kind: FileSource | "voice", remaining: number) {
     if (pending.current) return;
     const request = Symbol();
     pending.current = request;
@@ -830,7 +834,26 @@ export function useMediaFilePicker(
     setBusy(true);
     props.onBusyChange(true);
     setError(null);
+    let waitingForControls = false;
     try {
+      if (kind === "voice") {
+        const audio = await microphone();
+        if (!current()) return;
+        if (typeof audio === "string") return setError(audio);
+        if (!(await afterAppLock()) || !current()) return;
+        waitingForControls = true;
+        setGrant({
+          take() {
+            if (!current()) return null;
+            pending.current = null;
+            setGrant(null);
+            setBusy(false);
+            // The controls now own the busy flag until Stop or unmount.
+            return audio;
+          },
+        });
+        return;
+      }
       const result =
         kind === "pdf"
           ? await pickPdf(current)
@@ -844,16 +867,16 @@ export function useMediaFilePicker(
         owner.onChange([...owner.drafts, ...result]);
       }
     } catch {
-      if (current()) setError(kind === "pdf" ? "pdf" : "image");
+      if (current()) setError(kind === "voice" ? "voice" : kind === "pdf" ? "pdf" : "image");
     } finally {
-      if (current()) {
+      if (!waitingForControls && current()) {
         pending.current = null;
         setBusy(false);
         latest.current.props.onBusyChange(false);
       }
     }
   }
-  return { select, busy, error, setError };
+  return { select, busy, error, setError, grant };
 }
 
 type FilePicker = ReturnType<typeof useMediaFilePicker>;
@@ -884,7 +907,7 @@ function MediaControls(props: PickerProps & { filePicker: FilePicker }) {
   const [voiceBusy, setBusy] = useState(false);
   const busy = voiceBusy || filePicker.busy;
   const running = useRef(false);
-  const generation = useRef(0);
+  const blocked = useAppLockPrivacy();
   const remaining = 4 - imageCount - drafts.filter((draft) => draft.kind === "image").length;
   const voice = voiceCount > 0 || drafts.some((draft) => draft.kind === "voice");
   const canPickPdf = allowPdf && !drafts.some((draft) => draft.kind === "pdf");
@@ -896,45 +919,26 @@ function MediaControls(props: PickerProps & { filePicker: FilePicker }) {
     setBusy(false);
     latest.current.onBusyChange(false);
   }, []);
-  useFocusEffect(
-    useCallback(
-      () => () => {
-        generation.current++;
-        done();
-      },
-      [done],
-    ),
-  );
+  useFocusEffect(useCallback(() => done, [done]));
+  const grant = filePicker.grant;
+  useEffect(() => {
+    if (!grant || blocked || getAppLockPrivacy()) return;
+    const audio = grant.take();
+    if (!audio) return;
+    if (voice || !pro.active) {
+      latest.current.onBusyChange(false);
+      return;
+    }
+    running.current = true;
+    setBusy(true);
+    setRecording(audio);
+  }, [grant, blocked, voice, pro.active]);
 
-  async function add(kind: FileSource | "voice") {
+  function add(kind: FileSource | "voice") {
     const available = kind === "pdf" ? canPickPdf : kind === "voice" ? !voice : remaining > 0;
     if (!pro.active || busy || running.current || disabled || !available) return;
     Keyboard.dismiss();
-    if (kind !== "voice") return filePicker.select(kind, remaining);
-    // Microphone ownership stays with the visible controls.
-    const id = ++generation.current;
-    const current = () => generation.current === id;
-    running.current = true;
-    setBusy(true);
-    props.onBusyChange(true);
-    setError(null);
-    let started = false;
-    try {
-      const result = await microphone();
-      if (!current()) return;
-      // Asking for the microphone locked Kaata. Record after the lock, never behind it.
-      if (typeof result !== "string" && !(await afterAppLock())) return;
-      if (!current()) return;
-      if (typeof result === "string") setError(result);
-      else {
-        started = true;
-        setRecording(result);
-      }
-    } catch {
-      if (current()) setError("voice");
-    } finally {
-      if (!started && current()) done();
-    }
+    return filePicker.select(kind, remaining);
   }
 
   function recorded(uri: string | null, failed: boolean) {

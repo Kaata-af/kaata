@@ -44,7 +44,7 @@ function tree() {
   return { react, render, unmount: () => live.forEach((i) => i.unmount()) };
 }
 
-function phone({ stored = null as string | null, fingerprint = true, sdk = 34, shortcut = false }) {
+function phone({ stored = null as string | null, fingerprint = true, sdk = 34, shortcut = false, bill = false }) {
   const ui = tree();
   const os = { currentState: "active" };
   const listeners = new Set<(state: string) => void>();
@@ -191,7 +191,7 @@ function phone({ stored = null as string | null, fingerprint = true, sdk = 34, s
     "./tally-media-format": require("../tally-media-format"),
     "expo-audio": audio,
   });
-  const { TallyMediaPicker } = compileUI("../../components/TallyMediaPicker", {
+  const { TallyMediaPicker, useMediaFilePicker } = compileUI("../../components/TallyMediaPicker", {
     react: ui.react,
     "react/jsx-runtime": { jsx, jsxs: jsx },
     "react-native": {
@@ -230,14 +230,23 @@ function phone({ stored = null as string | null, fingerprint = true, sdk = 34, s
     "./GoldFeatureButton": {},
   });
   let drafts: MediaDraft[] = [];
+  let busy = false;
+  let key = "bill";
+  // BillEditor keeps useBillAttachments above ProtectedModal. Only the
+  // controls below it disappear while the permission window locks Kaata.
+  function BillOwner(props: any) {
+    const filePicker = useMediaFilePicker(props, key);
+    return privacy.getAppLockPrivacy() ? null :
+      jsx(TallyMediaPicker, { ...props, filePicker, billBook: true, disabled: busy });
+  }
   const screen = async () => {
     let out: any;
     for (let i = 0; i < 6; i++) {
       out = ui.render(
-        jsx(TallyMediaPicker, {
+        jsx(bill ? BillOwner : TallyMediaPicker, {
           drafts,
           onChange: (next: MediaDraft[]) => void (drafts = next),
-          onBusyChange() {},
+          onBusyChange(value: boolean) { busy = value; },
         }),
       );
       await settleUI();
@@ -257,6 +266,8 @@ function phone({ stored = null as string | null, fingerprint = true, sdk = 34, s
     press,
     screen,
     ui,
+    get busy() { return busy; },
+    switchBill() { key = "another"; },
     get locked() {
       return lock.getAppLockSnapshot().locked;
     },
@@ -329,6 +340,45 @@ async function main() {
     );
     p.ui.unmount();
   }
+
+  const bill = await open({ bill: true });
+  await bill.press("Audio");
+  assert.ok(bill.locked && bill.busy, "the bill keeps its pending request while controls unmount");
+  assert.equal(bill.recorders, 0);
+  await bill.unlock();
+  assert.equal(await bill.recording(), true, "the first tap starts the recorder after unlock");
+  assert.equal(bill.recorders, 1);
+  assert.ok(bill.busy);
+  await bill.press("Stop");
+  assert.deepEqual(bill.drafts.map((draft) => draft.kind), ["voice"]);
+  assert.equal(bill.busy, false);
+  await bill.press("common.remove");
+  await bill.press("Audio");
+  assert.equal(bill.recorders, 2);
+  bill.emit("background");
+  await bill.screen();
+  bill.emit("active");
+  await bill.screen();
+  await bill.unlock();
+  assert.equal(bill.recorders, 2, "a second unlock never restarts a recording");
+  assert.equal(bill.busy, false);
+  bill.ui.unmount();
+
+  const refusedBill = await open({ bill: true });
+  refusedBill.answer("denied");
+  await refusedBill.press("Audio");
+  await refusedBill.unlock();
+  assert.match(String(await refusedBill.message()), /Allow microphone access/);
+  assert.equal(refusedBill.busy, false);
+  refusedBill.ui.unmount();
+
+  const switched = await open({ bill: true });
+  await switched.press("Audio");
+  switched.switchBill();
+  await switched.screen();
+  await switched.unlock();
+  assert.equal(switched.recorders, 0, "an old request never records for a different bill");
+  switched.ui.unmount();
 
   // Nothing starts by itself when the owner comes back much later.
   const late = await open();
