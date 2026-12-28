@@ -51,6 +51,13 @@ export function FirstSizeStep({
       ? // Those that need somebody stand first.
         [...check.phones].sort((a, b) => rank(a) - rank(b))
       : [];
+  const closed = {
+    inventory: quoted(inventoryHomeCopy[locale].title),
+    daybook: quoted(t("books.title")),
+  };
+  // An iPhone can be too old while the App Store has nothing newer. Then waiting is the
+  // better answer, and there is no way back from the other one.
+  const wait = phones.some((phone) => phone.older && phone.platform === "iPhone");
   return (
     <>
       <ScreenHeader title={c.sizes} isRTL={rtl} onBack={onBack} backDisabled={saving} />
@@ -61,10 +68,7 @@ export function FirstSizeStep({
         <View style={s.words}>
           {[
             c.turnOnSync,
-            say(locale, "turnOnClosed", {
-              inventory: quoted(inventoryHomeCopy[locale].title),
-              daybook: quoted(t("books.title")),
-            }),
+            say(locale, "turnOnClosed", closed),
           ].map((text, i) => (
             <View key={text} style={[s.point, row]}>
               <Ionicons
@@ -91,13 +95,26 @@ export function FirstSizeStep({
           ) : (
             phones.map((phone) => <Phone key={phone.key} phone={phone} />)
           )}
+          {wait && (
+            <View style={[s.wait, row]}>
+              <Ionicons name="logo-apple" size={20} color={colors.needsYouText} />
+              <Text style={[p.attention, p.grow, dir]}>{say(locale, "turnOnIphone", closed)}</Text>
+            </View>
+          )}
         </View>
       </SheetScrollView>
       <EntrySaveBar>
         <Text accessibilityLiveRegion="polite" style={[p.attention, dir]}>
           {problem ?? c.noWayBack}
         </Text>
-        <Button label={c.turnOn} fullWidth loading={saving} onPress={onTurnOn} />
+        {wait && <Button label={t("common.notNow")} fullWidth disabled={saving} onPress={onBack} />}
+        <Button
+          label={c.turnOn}
+          variant={wait ? "secondary" : "primary"}
+          fullWidth
+          loading={saving}
+          onPress={onTurnOn}
+        />
         <Button
           label={c.checkAgain}
           variant="secondary"
@@ -184,6 +201,13 @@ const s = StyleSheet.create({
     ...typography.bodySm,
     fontFamily: typography.labelBold.fontFamily,
     color: colors.needsYouText,
+  },
+  wait: {
+    gap: space.md,
+    marginTop: space.md,
+    padding: space.md,
+    borderRadius: radius.md,
+    backgroundColor: colors.needsYouPaper,
   },
   failed: {
     gap: space.md,

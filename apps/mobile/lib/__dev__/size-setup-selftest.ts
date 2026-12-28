@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import type { Movement, Product } from "../inventory-model";
 import { unitSuggestions, validateSizeChange, validateSizes } from "../inventory-units";
 import { heldSizes, startLadder } from "../size-ladder";
+import { inventoryCopy } from "../inventory-copy";
 import { stockCopy } from "../stock-copy";
 import { compileUI, nodes, settleUI, type UINode } from "./ui-fixture";
 import { uiTree } from "./ui-tree";
@@ -57,7 +58,9 @@ function open(product: Product, movements: Movement[] = []) {
     "@expo/vector-icons": { Ionicons: "Icon" },
     "../../lib/colors": require("../colors"),
     "../../lib/currency": { getCurrencyLabel: (code: string) => code },
+    "../../lib/inventory-copy": require("../inventory-copy"),
     "../../lib/inventory-units": require("../inventory-units"),
+    "../../lib/inventory-view": require("../inventory-view"),
     "../../lib/money": require("../money"),
     "../../lib/size-ladder": require("../size-ladder"),
     "../../lib/tokens": { space: {}, radius: {}, typography: {} },
@@ -357,6 +360,26 @@ assert.equal(
   );
 }
 
+// A price that can't be one is said at its own field, where it can be put right.
+{
+  const p = open(goods("دانه", { price_minor: 1000 })).count("دانه", "30");
+  const price = () =>
+    p.all().find((n) => n.type === "Count" && !n.props.accessibilityLabel.startsWith(c.howMany));
+  // Minus first, a sum below zero, and more than any price.
+  for (const wrong of ["-5", "-20", "99999999999"]) {
+    price()!.props.onChangeText(wrong);
+    assert.equal(price()?.props.value, wrong, "the field stays: " + wrong);
+    assert.ok(p.text().includes(inventoryCopy.fa.invalidPrice));
+    assert.ok(!p.text().includes(c.unfinished), "30 is written there");
+    assert.match(p.text(), /1 کارتن = 30 دانه/);
+    assert.equal(p.canSave(), false);
+  }
+  price()!.props.onChangeText("250");
+  assert.ok(!p.text().includes(inventoryCopy.fa.invalidPrice));
+  p.save();
+  assert.equal(p.saved.at(-1)![1].price_minor, 25000);
+}
+
 // Before the first size of a kaata the owner sees every phone, each with a name: also of
 // somebody who has only joined on the website and whom this phone hasn't heard of.
 async function phones() {
@@ -364,6 +387,8 @@ async function phones() {
   type Someone = { id: string; name: string; self?: boolean; email?: string };
   const here: Someone[] = [{ id: "me", name: "", self: true }];
   let people = here;
+  /** What this phone knows of my own role. */
+  let role = "owner";
   let asked: unknown;
   let answers = true;
   const Named = (name: string) => ({ [name]: name });
@@ -375,16 +400,20 @@ async function phones() {
     "expo-constants": { __esModule: true, default: {} },
     "expo-crypto": { randomUUID },
     "../../lib/auth": { captureCurrentSession: async () => ({}) },
+    "../../lib/db-tx": { getAccountIdSync: () => "me" },
     "../../lib/edit-text": { editText: (key: string) => key },
     "../../lib/expo-go": { IS_EXPO_GO: false },
+    "../../lib/format": { formatDate: () => "3 اسد" },
     "../../lib/i18n": { t: (key: string) => key },
-    "../../lib/inventory-copy": { inventoryCopy: { fa: {} } },
+    "../../lib/inventory-copy": require("../inventory-copy"),
     "../../lib/inventory-store": { hasInventorySizes: async () => false },
     "../../lib/member-lines": { callName: (one: Someone) => one.name || one.email },
     "../../lib/members-store": {
-      loadMembers: async () => "loaded",
+      loadMembers: async () => {
+        if (role !== "owner") throw new Error("no list");
+      },
       membersFresh: () => false,
-      peekMembers: () => ({ myRole: "owner", people }),
+      peekMembers: () => (role === "owner" ? { myRole: role, people } : null),
       refreshMembers: async () => {
         if (!answers) throw new Error("offline");
         people = [...here, { id: "web", name: "کریم" }, { id: "mail", name: "", email: "a@b.c" }];
@@ -392,6 +421,15 @@ async function phones() {
       subscribeMembers: () => () => {},
     },
     "../../lib/size-ladder": require("../size-ladder"),
+    "../../lib/stock-text": require("../stock-text"),
+    "../../lib/transaction-copy": require("../transaction-copy"),
+    "../../lib/transaction-view": { transactionTime: Number },
+    "../../lib/use-vault-role": {
+      readVaultRole: async () => {
+        if (role === "unreadable") throw new Error("no database");
+        return role.replace("no list, ", "");
+      },
+    },
     "../../lib/transaction-sync": {
       checkInventoryDevices: async (_: string, phone: unknown) => {
         asked = phone;
@@ -415,8 +453,21 @@ async function phones() {
     "./SizeSetup": Named("SizeSetup"),
   });
   const product = goods("کارتن");
-  const inventory = { vaultId: "shop", records: [], movements: [], canManage: true };
-  ui.mount(ui.jsx(SizesSheet, { inventory, product, close() {} }));
+  const inventory = {
+    vaultId: "shop",
+    records: [] as unknown[],
+    movements: [],
+    book: { rows: [] as unknown[] },
+    canManage: true,
+    isCurrent: () => true,
+    saveProduct: async () => void saves++,
+  };
+  let saves = 0;
+  /** Opened anew every time. */
+  let opened = 0;
+  const show = () =>
+    ui.mount(ui.jsx(SizesSheet, { inventory, product, close() {} }, String(opened++)));
+  show();
   await settleUI();
   const find = (type: string) => nodes(ui.tree).find((node) => node.type === type)?.props;
   find("SizeSetup")!.onSave([]);
@@ -431,7 +482,123 @@ async function phones() {
   await settleUI();
   assert.equal(find("FirstSizeStep")!.check.state, "done");
   assert.equal(names()[1], "members.nameUnavailable");
+
+  // Whoever the list of members doesn't say anything about is only the owner when this
+  // phone knows that from the kaata itself. Others get the sentence, not a form that the
+  // server refuses.
+  for (const [known, form] of [
+    ["no list, owner", "SizeSetup"],
+    ["no list, manager", "AskOwnerStep"],
+    ["unreadable", "AskOwnerStep"],
+  ]) {
+    role = known;
+    show();
+    await settleUI();
+    await settleUI();
+    assert.ok(find(form), known);
+  }
+
+  // First sizes that were thrown away left a correction behind. Nothing can be saved
+  // over it, so it is named from the start, with what to do.
+  role = "owner";
+  const line = { product_id: "eggs", size_id: randomUUID(), size: "پتنوس", size_factor: 30 };
+  for (const [records, rows, what] of [
+    [[{ kind: "adjustment", date: "1", ...line }], [], inventoryCopy.fa.adjustment],
+    [[], [{ kind: "sale", date: "1", stock: [line] }], "فروش"],
+  ] as const) {
+    inventory.records = [...records];
+    inventory.book.rows = [...rows];
+    show();
+    await settleUI();
+    const form = find("SizeSetup")!;
+    assert.ok(plain(form.problem).startsWith(`«${what} · 3 اسد» با واحدی نوشته شده`), form.problem);
+    assert.equal(form.changed, false, "Save stays off");
+  }
+  // A line in the unit from before is none of those.
+  inventory.records = [{ kind: "adjustment", date: "1", product_id: "eggs" }];
+  inventory.book.rows = [{ kind: "sale", date: "1", stock: [{ ...line, product_id: "oil" }] }];
+  show();
+  await settleUI();
+  assert.equal(find("SizeSetup")!.problem, undefined);
+  ui.unmount();
+  assert.equal(saves, 0);
+}
+
+// The step before the first size, as the owner reads it.
+function lastStep() {
+  const ui = uiTree();
+  const Named = (name: string) => ({ [name]: name });
+  const { FirstSizeStep } = compileUI("../../components/inventory/FirstSizeStep", {
+    "react/jsx-runtime": { jsx: ui.jsx, jsxs: ui.jsx, Fragment: "Fragment" },
+    react: ui.react,
+    "react-native": {
+      StyleSheet: { create: (styles: unknown) => styles },
+      Text: "Text",
+      View: "View",
+    },
+    "@expo/vector-icons": { Ionicons: "Icon" },
+    "../../lib/colors": require("../colors"),
+    "../../lib/direction": { ltrIsolate: String },
+    "../../lib/i18n": { t: (key: string) => key },
+    "../../lib/inventory-copy": require("../inventory-copy"),
+    "../../lib/stock-text": require("../stock-text"),
+    "../../lib/tokens": { space: {}, radius: {}, typography: { labelBold: {} } },
+    "../Button": Named("Button"),
+    "../EntrySaveBar": Named("EntrySaveBar"),
+    "../InitialAvatar": Named("InitialAvatar"),
+    "../LoadingIndicator": Named("LoadingIndicator"),
+    "../PageSheet": Named("SheetScrollView"),
+    "../SettingsScreen": Named("ScreenHeader"),
+    "./parts": {
+      Heading: "Heading",
+      p: {},
+      useLocaleText: () => ({ c, rtl: true, row: {}, dir: {}, locale: "fa" }),
+    },
+  });
+  const pressed: string[] = [];
+  const phone = (platform: string, older: boolean | null) => ({
+    key: platform + older,
+    name: "کریم",
+    platform,
+    version: "3.2.1",
+    older,
+  });
+  const show = (...phones: ReturnType<typeof phone>[]) => {
+    ui.mount(
+      ui.jsx(FirstSizeStep, {
+        check: { state: "done", phones },
+        onBack: () => pressed.push("back"),
+        onCheck: () => pressed.push("check"),
+        onTurnOn: () => pressed.push("on"),
+      }),
+    );
+    const buttons = nodes(ui.tree).filter((node) => node.type === "Button");
+    return {
+      buttons: buttons.map(({ props }) => [props.label, props.variant ?? "primary"]),
+      press: (label: string) => buttons.find(({ props }) => props.label === label)!.props.onPress(),
+      text: plain(words(ui.tree)),
+    };
+  };
+  const old = show(phone("Android", false), phone("iPhone", true));
+  assert.deepEqual(old.buttons, [
+    ["common.notNow", "primary"],
+    [c.turnOn, "secondary"],
+    [c.checkAgain, "secondary"],
+  ]);
+  assert.match(old.text, /App Store هنوز نسخهٔ نو .* فقط در ویب‌سایت/);
+  old.press("common.notNow");
+  old.press(c.turnOn);
+  assert.deepEqual(pressed, ["back", "on"], "turning on stays possible");
+  // An old Android phone can be updated today, and a new iPhone needs nothing.
+  for (const fine of [show(phone("Android", true)), show(phone("iPhone", false))]) {
+    assert.deepEqual(fine.buttons, [
+      [c.turnOn, "primary"],
+      [c.checkAgain, "secondary"],
+    ]);
+    assert.doesNotMatch(fine.text, /App Store/);
+  }
   ui.unmount();
 }
+lastStep();
 
 void phones().then(() => console.log("size setup: every start gets to carton, tray and piece ok"));

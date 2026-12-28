@@ -1,7 +1,6 @@
 import {
   countedCatalog,
-  convertMilli,
-  originalFactor,
+  countedMilli,
   readSizeFields,
   stockKey,
   validateSizes,
@@ -296,6 +295,8 @@ export function inventoryView(
   transactionStockMilli?: Record<string, number>,
 ): { products: Product[]; movements: Movement[] } {
   const catalog = new Map<string, Product>();
+  /** This phone's version of each product, with sizes the server has not taken. */
+  const own = new Map<string, Extract<InventoryRow, { kind: "product" }>>();
   const movements: Movement[] = [];
   const reversals = new Map<string, string>();
   for (const row of rows)
@@ -305,8 +306,14 @@ export function inventoryView(
     const product = catalog.get(m.product_id);
     if (!product) return;
     if (product.sizes || m.size_id) {
+      const counted = countedMilli(product, own.get(m.product_id) ?? product, {
+        ...m,
+        milli: m.delta_milli,
+      });
+      // A size that was discarded. The line waits on the review page and counts nowhere.
+      if (counted === undefined) return;
       m.source_milli = m.delta_milli;
-      m.delta_milli = convertMilli(m.delta_milli, m.size_factor ?? originalFactor(product));
+      m.delta_milli = counted;
     }
     const next = product.on_hand_milli + m.delta_milli;
     if (!Number.isSafeInteger(next))
@@ -316,6 +323,7 @@ export function inventoryView(
   }
   for (const r of rows)
     if (r.kind === "product") {
+      own.set(r.id, r);
       catalog.set(r.id, {
         ...countedCatalog(r),
         on_hand_milli: transactionStockMilli?.[r.id] ?? 0,

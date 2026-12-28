@@ -43,6 +43,7 @@ import {
   prepareBill,
   setBillRate,
   startBill,
+  wrongDiscount,
   type BillCustomer,
   type BillDraft,
   type BillRow,
@@ -71,6 +72,7 @@ import { getLocale, t } from "../lib/i18n";
 import { useInventory } from "../lib/inventory";
 import { inventoryCopy, inventoryPreviewCopy } from "../lib/inventory-copy";
 import { stockSource, type Product } from "../lib/inventory-model";
+import { originalSize, stockKey } from "../lib/inventory-units";
 import { projectedStock, sameStock, stockProblem } from "../lib/inventory-view";
 import { changeSize } from "../lib/sale-bill";
 import { balanceText } from "../lib/stock-text";
@@ -546,7 +548,7 @@ export function BillEditor({
       }
       for (const line of lines) {
         const product = inventory.products.find((p) => p.id === line.product_id);
-        const previous = editing?.stock?.find((p) => p.product_id === line.product_id);
+        const previous = editing?.stock?.find((p) => stockKey(p) === stockKey(line));
         if (
           !product ||
           ((product.archived || stockProblem(product)) && previous?.qty_milli !== line.qty_milli)
@@ -956,13 +958,17 @@ export function BillEditor({
                       )
                     : null;
                 // Largest first. A size with a line of its own is taken.
+                // A line from before the sizes counts in the original one.
+                const original = product && originalSize(product);
                 const sizes = (product?.sizes ?? [])
                   .filter(
                     (size) =>
-                      size.id === item.size_id ||
+                      size.id === (item.productId && (item.size_id ?? original)) ||
                       (!size.retired &&
                         !draft.items.some(
-                          (line) => line.productId === product?.id && line.size_id === size.id,
+                          (line) =>
+                            line.productId === product?.id &&
+                            (line.size_id ?? original) === size.id,
                         )),
                   )
                   .reverse();
@@ -1239,10 +1245,9 @@ export function BillEditor({
                   </View>
                 </>
               )}
-              {values.discount === null ||
-              (Number.isFinite(values.subtotal) && values.discount >= values.subtotal) ? (
+              {wrongDiscount(values) && (
                 <Text style={[s.problem, dir]}>{c.invalidDiscount}</Text>
-              ) : null}
+              )}
               <View style={s.tight}>
                 <FormField
                   placeholder={c.note}

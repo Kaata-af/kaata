@@ -19,6 +19,7 @@ import {
   type BillDraft,
   type BillPaperSize,
   type BillRow,
+  type DraftLine,
 } from "../bill-book";
 import { billBookCopy } from "../bill-book-copy";
 import { ltrIsolate } from "../bidi";
@@ -1249,8 +1250,73 @@ async function sizedEditorTest() {
       ["carton", 180, 1000, 1800, 180],
     ],
   );
-  gold = previousGold;
   hooks.unmount();
+
+  /** A saved bill in the form, with the products as they are now. */
+  const reopen = async (items: DraftLine[], now: Product[]) => {
+    const own = uiHooks();
+    const draft = { ...startBill("USD", undefined, undefined, "32"), date: "2024-02-29", items };
+    const old = prepareBill(draft);
+    assert.ok("input" in old && old.input.bill);
+    const row = { ...original, ...old.input, bill: old.input.bill, id: randomUUID() } as BillRow;
+    const form = compileUI(
+      "../../components/BillEditor",
+      editorMocks({
+        react: own.react,
+        media: { busy: false, drafts: [], savedCount: 0 },
+        currencies: () => ["USD"],
+        products: () => now,
+      }),
+    );
+    const show = () =>
+      own.render(() =>
+        form.BillEditor({ original: row, initialCurrency: "USD", book, vault, close: () => {} }),
+      );
+    show();
+    await settleUI();
+    show();
+    const all = () => nodes(own.tree);
+    return {
+      quantity(at: number, value: string) {
+        all()
+          .filter((node) => plain(node.props.label ?? "").startsWith(c.quantity))
+          [at].props.onChangeText(value);
+        show();
+      },
+      offered: () =>
+        all()
+          .filter((node) => node.type === "Segments")
+          .map(({ props }) => props.options.map((size: { name: string }) => size.name)),
+      async save() {
+        saved.length = 0;
+        await all()
+          .find((node) => node.props.label === "entry.saveChanges")!
+          .props.onPress();
+        show();
+        return saved[0];
+      },
+      close: () => own.unmount(),
+    };
+  };
+  // Eggs were taken off the list since. Correcting the oil must not ask for them.
+  const oil: Product = { ...product, id: randomUUID(), name: "Oil", sizes: undefined };
+  let lines = addBillProduct({ ...sold, items: [] }, eggs, 0, "2", carton.id);
+  lines = addBillProduct({ ...sold, items: lines }, eggs, 1, "5", piece.id);
+  lines = addBillProduct({ ...sold, items: lines }, oil, 2, "3");
+  const corrected = await reopen(lines, [{ ...eggs, archived: true }, oil]);
+  corrected.quantity(2, "2");
+  assert.deepEqual(
+    (await corrected.save())?.stock?.map((line) => line.qty_milli),
+    [2000, 5000, 2000],
+    "Two sizes of a product are two lines, each with its own quantity",
+  );
+  corrected.close();
+  // A line from before the sizes counts in the original unit, so that one is taken.
+  const early = addBillProduct({ ...sold, items: [] }, { ...eggs, sizes: undefined }, 0, "1");
+  const second = await reopen(addBillProduct({ ...sold, items: early }, eggs, 1, "4"), [eggs]);
+  assert.deepEqual(second.offered(), [["tray", "piece"]], "The carton has a line already");
+  second.close();
+  gold = previousGold;
 }
 
 function pickerTest() {

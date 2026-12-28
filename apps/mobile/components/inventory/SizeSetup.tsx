@@ -3,8 +3,10 @@ import { useState } from "react";
 import { Pressable, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
 import { colors } from "../../lib/colors";
 import { getCurrencyLabel } from "../../lib/currency";
+import { inventoryCopy } from "../../lib/inventory-copy";
 import type { Product } from "../../lib/inventory-model";
 import { convertMilli, originalFactor, unitSuggestions } from "../../lib/inventory-units";
+import { parsePrice } from "../../lib/inventory-view";
 import { fromMinorUnits } from "../../lib/money";
 import {
   growLadder,
@@ -90,7 +92,17 @@ export function SizeSetup({
   const { fontScale } = useWindowDimensions();
   // The unit whose name is being chosen.
   const [naming, setNaming] = useState<string | null>(null);
-  const sizes = ladderSizes(ladder, product);
+  // A price that can't be one waits at its own field. Without it the sizes are known.
+  const mispriced = new Set(
+    ladder.units.filter((unit) => parsePrice(unit.price) === null).map((unit) => unit.id),
+  );
+  const sizes = ladderSizes(
+    {
+      ...ladder,
+      units: ladder.units.map((unit) => (mispriced.has(unit.id) ? { ...unit, price: "" } : unit)),
+    },
+    product,
+  );
   const names = ladder.units.map((unit) => unit.name.trim());
   const last = ladder.units.length - 1;
   const twice = names.some((name, i) => name && names.indexOf(name) !== i);
@@ -121,7 +133,7 @@ export function SizeSetup({
   // holds nothing, so then every number stays free.
   const original = sizes?.find((size) => size.id === ladder.original);
   const fixes = used && !held.size && sizes && original && original.factor > 1;
-  const complete = !!sizes && sizes.length >= least && !uneven;
+  const complete = !!sizes && sizes.length >= least && !uneven && !mispriced.size;
   return (
     <>
       <ScreenHeader title={c.sizes} isRTL={rtl} onBack={onBack} backDisabled={saving} />
@@ -320,7 +332,7 @@ export function SizeSetup({
                 title={`${c.unitPrices} (\u2066${getCurrencyLabel(product.currency)}\u2069)`}
               />
               {ladder.units.map((unit) => (
-                <View key={unit.id} style={[s.price, row]}>
+                <View key={unit.id} style={[s.price, row, mispriced.has(unit.id) && s.wraps]}>
                   <Text style={[p.body, p.grow, dir]}>{unit.name}</Text>
                   {unit.id === ladder.original ? (
                     <Text style={[p.amount, s.fixedPrice]}>
@@ -346,6 +358,11 @@ export function SizeSetup({
                       selectTextOnFocus
                       style={[LTR_INPUT, s.priceInput]}
                     />
+                  )}
+                  {mispriced.has(unit.id) && (
+                    <Text accessibilityLiveRegion="polite" style={[p.attention, s.wrongPrice, dir]}>
+                      {inventoryCopy[locale].invalidPrice}
+                    </Text>
                   )}
                 </View>
               ))}
@@ -493,6 +510,7 @@ const s = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 0,
   },
+  wrongPrice: { flexBasis: "100%" },
   workedOut: { marginTop: space.xs },
   fixed: { alignItems: "flex-start", gap: space.sm },
 });

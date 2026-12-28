@@ -23,6 +23,7 @@ import {
 import {
   freeSize,
   originalFactor,
+  originalSize,
   sizeFields,
   stockKey,
   suggestPriceMinor,
@@ -628,14 +629,18 @@ function ChooseProducts({
                           ? projectedStock(product, previous, validLines, direction)
                           : null;
                       const locale = getLocale();
-                      const mine = d.size_id ?? (product && sizeFields(product).size_id);
+                      // A line from before the sizes counts in the original one.
+                      const original = product && originalSize(product);
+                      const mine = d.size_id ?? original;
                       // Largest first, as everywhere. A size with a line of its own is taken.
                       const sizes = (product?.sizes ?? [])
                         .filter(
                           (size) =>
                             size.id === mine ||
                             (!size.retired &&
-                              !drafts.some((o) => o.id === d.id && o.size_id === size.id)),
+                              !drafts.some(
+                                (o) => o.id === d.id && (o.size_id ?? original) === size.id,
+                              )),
                         )
                         .reverse();
                       const unit = d.size ?? product?.unit;

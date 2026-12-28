@@ -6,7 +6,8 @@ import {
   validateSizes,
   type InventorySize,
 } from "./inventory-units";
-import type { Movement, Product } from "./inventory-model";
+import type { InventoryRecord, Movement, Product } from "./inventory-model";
+import type { TransactionRecord } from "./transaction-model";
 import { parsePrice } from "./inventory-view";
 import { fromMinorUnits } from "./money";
 
@@ -223,6 +224,26 @@ export function heldSizes(
     ...(product.opening_milli || moved.length ? [original.id] : []),
     ...moved.map((movement) => movement.size_id ?? original.id),
   ]);
+}
+
+/** A change of this product in a size that it doesn't have. */
+export function lostSizeLine(
+  product: Pick<Product, "id" | "sizes">,
+  changes: readonly (InventoryRecord | TransactionRecord)[],
+) {
+  for (const change of changes) {
+    if (change.kind === "product") continue;
+    const lines = change.kind === "adjustment" ? [change] : (change.stock ?? []);
+    if (
+      lines.some(
+        ({ product_id, size_id }) =>
+          product_id === product.id &&
+          !!size_id &&
+          !product.sizes?.some((size) => size.id === size_id),
+      )
+    )
+      return { kind: change.kind, date: change.date };
+  }
 }
 
 /** A step counts for every unit above it, so one of them holds it still. */

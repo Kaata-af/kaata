@@ -99,6 +99,9 @@ export function validateSizeChange(
 
 export const originalFactor = (p: Catalog) =>
   p.sizes?.find((s) => !s.retired && s.name === p.unit)?.factor ?? 1;
+/** The size that the product was counted in before it had sizes. */
+export const originalSize = (p: Catalog) =>
+  p.sizes?.find((s) => !s.retired && s.name === p.unit)?.id;
 export const baseUnit = (p: Catalog) => p.sizes?.[0]?.name ?? p.unit;
 export function convertMilli(milli: number, fromFactor: number, toFactor = 1): number {
   if (!Number.isSafeInteger(milli) || !validFactor(fromFactor) || !validFactor(toFactor))
@@ -154,10 +157,10 @@ export function freeSize(
   used: readonly (string | undefined)[],
 ): { sizeId?: string } | undefined {
   if (!p.sizes) return used.length ? undefined : {};
-  const original = p.sizes.find((s) => !s.retired && s.name === p.unit);
-  const taken = new Set(used.map((id) => id ?? original?.id));
+  const original = originalSize(p);
+  const taken = new Set(used.map((id) => id ?? original));
   const free = p.sizes.filter((s) => !s.retired && !taken.has(s.id));
-  const next = free.find((s) => s.id === original?.id) ?? free.at(-1);
+  const next = free.find((s) => s.id === original) ?? free.at(-1);
   return next && { sizeId: next.id };
 }
 export function suggestPriceMinor(p: Priced, sizeId?: string, kind: "sale" | "purchase" = "sale") {
@@ -220,6 +223,26 @@ export function countedCatalog<T extends Catalog & { server?: InventoryRecord; s
     return { ...p, sizes: saved.sizes };
   }
   return p;
+}
+
+/** What a line moves, in the unit its product is counted in now. A size that only this
+ *  phone's own version knows goes back to the original unit by that version's numbers: the
+ *  accepted count knows nothing about it. No answer when the size is gone altogether. */
+export function countedMilli(
+  p: Catalog,
+  own: Catalog,
+  line: SizeFields & { milli: number },
+): number | undefined {
+  const { size_id, size_factor = 0, milli } = line;
+  if (!size_id) return convertMilli(milli, originalFactor(p));
+  if (p.sizes?.some((s) => s.id === size_id)) return convertMilli(milli, size_factor);
+  if (line.size === p.unit) return convertMilli(milli, originalFactor(p));
+  if (!own.sizes?.some((s) => s.id === size_id)) return;
+  // Two trays are no whole number of cartons.
+  const parts = BigInt(Math.abs(milli)) * BigInt(size_factor) * BigInt(originalFactor(p));
+  const whole = BigInt(originalFactor(own));
+  const moved = Number((parts + whole / 2n) / whole);
+  return milli < 0 ? -moved : moved;
 }
 
 // Stock-only seats cache net quantities. When the first size is added

@@ -256,6 +256,17 @@ export function calculateBill(draft: BillDraft) {
   return { items, subtotal, discount, bps, total, paid, due };
 }
 
+/** Whether the discount itself is wrong. A bill that lacks a price or a quantity has no
+ *  total yet, and that is not the discount's fault. */
+export function wrongDiscount({
+  subtotal,
+  discount,
+  bps,
+}: Pick<ReturnType<typeof calculateBill>, "subtotal" | "discount" | "bps">) {
+  if (Number.isFinite(subtotal)) return discount === null || (subtotal > 0 && discount >= subtotal);
+  return discount === null && (bps === null || bps < 0 || bps >= 10_000);
+}
+
 export type BillProblem =
   | "invalidNumber"
   | "invalidCustomer"

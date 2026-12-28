@@ -12,6 +12,7 @@ import { t } from "../../lib/i18n";
 import { inventoryCopy } from "../../lib/inventory-copy";
 import type { InventoryRecord, InventoryRow, Product } from "../../lib/inventory-model";
 import { stockKey } from "../../lib/inventory-units";
+import { reviewedProduct } from "../../lib/inventory-view";
 import { countOf, moneyText, signedText } from "../../lib/stock-text";
 import { radius, space } from "../../lib/tokens";
 import { transactionCopy } from "../../lib/transaction-copy";
@@ -77,6 +78,24 @@ export function ReviewSheet({
       onRequestClose={() => {
         if (!saving.current) close();
       }}
+      over={
+        <>
+          {editing && (
+            <ProductForm original={editing} inventory={inventory} close={() => setEditing(null)} />
+          )}
+          <ConfirmDialog
+            visible={!!discard}
+            destructive
+            title={tx.discardTitle}
+            description={copy.discard}
+            confirmLabel={t("credit.discard")}
+            onCancel={() => setDiscard(null)}
+            onConfirm={() => {
+              if (discard) void resolve(discard, true);
+            }}
+          />
+        </>
+      }
     >
       <SheetSurface fullScreen style={p.page}>
         <ScreenHeader title={copy.review} isRTL={rtl} onBack={close} backDisabled={busy} />
@@ -93,10 +112,7 @@ export function ReviewSheet({
           }
           ListEmptyComponent={<Button label={t("common.back")} onPress={close} />}
           renderItem={({ item }) => {
-            const product =
-              item.kind === "product"
-                ? inventory.products.find((known) => known.id === item.id)
-                : undefined;
+            const product = reviewedProduct(item, inventory.products);
             return (
               <View style={s.change}>
                 <View style={[s.state, row]}>
@@ -136,20 +152,6 @@ export function ReviewSheet({
             );
           }}
         />
-        {editing && (
-          <ProductForm original={editing} inventory={inventory} close={() => setEditing(null)} />
-        )}
-        <ConfirmDialog
-          visible={!!discard}
-          destructive
-          title={tx.discardTitle}
-          description={copy.discard}
-          confirmLabel={t("credit.discard")}
-          onCancel={() => setDiscard(null)}
-          onConfirm={() => {
-            if (discard) void resolve(discard, true);
-          }}
-        />
       </SheetSurface>
     </ProtectedModal>
   );
@@ -167,6 +169,9 @@ function Version({ of: change, inventory }: { of: InventoryRecord; inventory: In
       [c.warnLow, countOf(locale, change.unit, change.low_milli)],
       [c.sellingPrice, price(change.price_minor)],
       [c.purchaseCost, price(change.cost_minor)],
+      ...(change.sizes ?? [])
+        .filter((size) => !size.retired && size.name !== change.unit)
+        .map((size) => [size.name, size.price_minor ? price(size.price_minor) : c.noPrice]),
     ];
     const about = [change.sku, change.category, change.archived && editText("removedList")];
     return (

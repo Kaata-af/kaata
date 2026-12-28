@@ -355,6 +355,17 @@ earlier.field(copy.qty + " · tray").onChangeText("3");
 assert.deepEqual(earlier.apply().lines, [
   { product_id: eggs.id, qty_milli: 3000, unit_minor: 300, ...asSize(tray) },
 ]);
+// Added once more, the original unit is taken by the line from before the sizes.
+const twice = picker("out", "18", "USD", early, "out", { ...shop, captureSaleCost: false });
+twice.add(eggs);
+assert.deepEqual(
+  twice.sizes().map(({ options }) => options.map((size: { name: string }) => size.name)),
+  [
+    ["tray", "piece"],
+    ["carton", "piece"],
+  ],
+  "The store takes each size once, so it isn't offered twice",
+);
 // A size that was taken away can stay on a line, but not in another number.
 const gone = { ...eggs, sizes: [piece, carton, { ...tray, retired: true }] };
 const old = picker("out", "7", "USD", recorded, "out", { ...shop, products: [gone] });

@@ -1,4 +1,4 @@
-import { lineMilli, originalFactor } from "./inventory-units";
+import { lineMilli, originalFactor, type InventorySize } from "./inventory-units";
 import { normalizeAmountInput, parseAmountInput, toMinorUnits } from "./money";
 import {
   stockTotal,
@@ -32,6 +32,27 @@ export function productSearch(products: readonly Product[], query: string) {
 
 export function stockProblem(row: Pick<InventoryRow, "status">) {
   return row.status === "blocked" || row.status === "conflict";
+}
+
+const within = (some: readonly InventorySize[], all: readonly InventorySize[]) =>
+  some.every((size) => all.some((other) => other.id === size.id && other.factor === size.factor));
+
+/** What an edit of a refused change goes on with: this phone's version on top of the
+ *  accepted one. The list counts such a product in the accepted sizes, so those are not
+ *  the ones to save. Nothing when each side has sizes that the other lacks, because then
+ *  neither can be saved. */
+export function reviewedProduct(
+  change: InventoryRow,
+  products: readonly Product[],
+): Product | undefined {
+  if (change.kind !== "product") return;
+  const known = products.find((product) => product.id === change.id);
+  if (!known) return;
+  const mine = change.sizes ?? [];
+  const saved = change.server?.kind === "product" ? (change.server.sizes ?? []) : [];
+  const sizes = within(saved, mine) ? change.sizes : within(mine, saved) ? saved : null;
+  if (sizes === null) return;
+  return { ...change, sizes, on_hand_milli: known.on_hand_milli };
 }
 
 // Reuse the shop's spelling and units without imposing a fixed vocabulary.

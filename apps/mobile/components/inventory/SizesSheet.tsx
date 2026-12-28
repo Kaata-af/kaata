@@ -4,8 +4,10 @@ import { randomUUID } from "expo-crypto";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Keyboard, Platform, View } from "react-native";
 import { captureCurrentSession } from "../../lib/auth";
+import { getAccountIdSync } from "../../lib/db-tx";
 import { editText } from "../../lib/edit-text";
 import { IS_EXPO_GO } from "../../lib/expo-go";
+import { formatDate } from "../../lib/format";
 import { t } from "../../lib/i18n";
 import { inventoryCopy } from "../../lib/inventory-copy";
 import type { Product } from "../../lib/inventory-model";
@@ -19,8 +21,12 @@ import {
   refreshMembers,
   subscribeMembers,
 } from "../../lib/members-store";
-import { heldSizes, startLadder, unevenMilli } from "../../lib/size-ladder";
+import { heldSizes, lostSizeLine, startLadder, unevenMilli } from "../../lib/size-ladder";
+import { say } from "../../lib/stock-text";
+import { transactionCopy } from "../../lib/transaction-copy";
 import { checkInventoryDevices } from "../../lib/transaction-sync";
+import { transactionTime } from "../../lib/transaction-view";
+import { readVaultRole } from "../../lib/use-vault-role";
 import type { Inventory } from "../InventoryControls";
 import { SheetKeyboardAvoidingView } from "../PageSheet";
 import { ProtectedModal } from "../ProtectedModal";
@@ -70,7 +76,9 @@ export function SizesSheet({
   const { sheet, dismiss, dialog } = useDraftDismissal(dirty, saving, close);
 
   const members = useSyncExternalStore(subscribeMembers, peekMembers, peekMembers);
-  const owner = !members || members.myRole === "owner";
+  /** Asked for when the list of members can't be read. */
+  const [role, setRole] = useState<string>();
+  const owner = (members?.myRole ?? role) === "owner";
   // Whether this kaata has sizes already. The owner's own phone may still have to send
   // the first one, and it is not asked twice for that.
   const [confirmed, setConfirmed] = useState<boolean>();
@@ -83,7 +91,13 @@ export function SizesSheet({
       .then((on) => live && setConfirmed(on));
     void loadMembers()
       .catch(() => {})
-      .then(() => live && setKnown(true));
+      .then(() => (peekMembers() ? undefined : readVaultRole(vault, getAccountIdSync())))
+      .catch(() => undefined)
+      .then((mine) => {
+        if (!live) return;
+        setRole(mine);
+        setKnown(true);
+      });
     return () => {
       live = false;
     };
@@ -131,6 +145,19 @@ export function SizesSheet({
   );
   const used =
     !!product.opening_milli || inventory.movements.some((m) => m.product_id === product.id);
+  // First sizes that were thrown away can leave a change behind that was written in them.
+  // Nothing can be saved over that, so it is named before anybody fills this in.
+  const lost = lostSizeLine(product, [...inventory.records, ...inventory.book.rows]);
+  const gone =
+    lost &&
+    say(locale, "sizeGone", {
+      what: [
+        lost.kind === "adjustment" || lost.kind === "private" || lost.kind === "shared"
+          ? inventoryCopy[locale][lost.kind]
+          : transactionCopy[locale][lost.kind],
+        formatDate(transactionTime(lost.date)),
+      ].join(" · "),
+    });
   /** Two fast taps come before the button has turned itself off. */
   const writing = useRef(false);
   const save = async (sizes: Sizes) => {
@@ -202,8 +229,8 @@ export function SizesSheet({
               uneven={product.sizes ? undefined : unevenMilli(ladder, product, inventory.movements)}
               newId={randomUUID}
               saving={saving}
-              changed={dirty}
-              problem={problem}
+              changed={dirty && !gone}
+              problem={problem ?? gone}
               onBack={back}
               onSave={(sizes) => {
                 if (on) return void save(sizes);

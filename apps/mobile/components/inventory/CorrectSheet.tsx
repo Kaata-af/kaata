@@ -67,7 +67,14 @@ export function CorrectSheet({
   const product = resting.current;
   const sizes = activeSizes(product);
   const now = counts ?? countsNow(product);
-  const { after, change } = prepareCorrection(product, { way, counts: now, sizeId, quantity });
+  // Another phone can retire the chosen size, or add the first ones, while this is open.
+  const chosen = sizes.some((size) => size.id === sizeId) ? sizeId : sizes.at(-1)?.id;
+  const { after, change } = prepareCorrection(product, {
+    way,
+    counts: now,
+    sizeId: chosen,
+    quantity,
+  });
   const dirty = !!counts || quantity !== "1" || !!reason.trim() || day !== today;
   const { sheet, dismiss, dialog } = useDraftDismissal(dirty, saving, close);
   const count = (id: string, value: string) => {
@@ -197,14 +204,14 @@ export function CorrectSheet({
             <Segments
               testID="stock-size"
               options={sizes}
-              value={sizeId ?? ""}
+              value={chosen ?? ""}
               disabled={saving}
               onChange={setSizeId}
             />
           )}
           <View style={[s.quantity, row]}>
             <Text style={[p.title, p.grow, dir]}>
-              {`${c.quantity} · ${sizes.find((size) => size.id === sizeId)?.name ?? product.unit}`}
+              {`${c.quantity} · ${sizes.find((size) => size.id === chosen)?.name ?? product.unit}`}
             </Text>
             <Stepper
               value={quantity || "0"}

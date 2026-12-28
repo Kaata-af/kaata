@@ -83,6 +83,12 @@ const words = {
     "Start with one of these.",
     "له دې دواړو په یوه پیل وکړئ.",
   ],
+  metalAlone: [
+    "طلا و نقره جدا فروخته می‌شود",
+    "Gold and silver are sold on their own",
+    "سره زر او سپین زر بېل پلورل کېږي",
+  ],
+  reviewFirst: ["اول باید بررسی شود", "Needs a review first", "لومړی باید وکتل شي"],
   noneHere: ["هیچ جنسی اینجا نیست", "Nothing here", "دلته هېڅ توکی نشته"],
   showAll: ["دیدن همه", "Show all", "ټول کتل"],
   notFound: ["«{text}» در فهرست نیست", "“{text}” is not in your list", "«{text}» په لېست کې نشته"],
@@ -97,6 +103,16 @@ const words = {
   customer: ["مشتری", "Customer", "پېرودونکی"],
   billMore: ["شماره و یادداشت", "Number and note", "شمېره او یادښت"],
   emptyBill: ["خالی کردن بل", "Empty the bill", "بل تشول"],
+  priceChanged: [
+    "قیمت {name} تغییر کرد.",
+    "The price of {name} has changed.",
+    "د {name} بیه بدله شوه.",
+  ],
+  totalChanged: [
+    "جمله تغییر کرد. آن را ببینید و دوباره بزنید.",
+    "The total has changed. Check it and tap again.",
+    "ټول مبلغ بدل شو. ویې ګورئ او بیا یې ووهئ.",
+  ],
   billEmptied: ["بل خالی شد", "The bill is empty now", "بل تش شو"],
   writePrice: ["قیمت {name} را بنویسید.", "Write the price of {name}.", "د {name} بیه ولیکئ."],
   writeQuantity: [
@@ -181,6 +197,11 @@ const words = {
     "{count} is recorded, and with this number that isn’t a whole {small}.",
     "{count} ثبت شوي، او په دې شمېر {small} پوره نه کېږي.",
   ],
+  sizeGone: [
+    "«{what}» با واحدی نوشته شده که دیگر نیست. اول آن را نادیده بگیرید، بعد واحدها را بسازید.",
+    "“{what}” was written in a size that is gone. Discard it first, then set the sizes.",
+    "«{what}» په داسې واحد لیکل شوی چې نور نشته. لومړی یې پرېږدئ، بیا واحدونه جوړ کړئ.",
+  ],
   save: ["ذخیره", "Save", "خوندي کول"],
   sizesSaved: ["واحدها ذخیره شد", "Sizes saved", "واحدونه خوندي شول"],
   counted: [
@@ -204,6 +225,11 @@ const words = {
     "تا وقتی یک تلفون به‌روز نشود، {inventory} و {daybook} این کاتا در آن بسته می‌ماند. حساب‌های شما محفوظ است.",
     "Until a phone is updated, {inventory} and {daybook} of this kaata stay closed on it. Your records are safe.",
     "تر هغه چې یو ټیلیفون نوی نه شي، د دې کاټې {inventory} او {daybook} پکې تړلي وي. ستاسو حسابونه خوندي دي.",
+  ],
+  turnOnIphone: [
+    "اگر در App Store هنوز نسخهٔ نو برای این آیفون نیست، فعلاً صبر کنید. تا آن وقت این شخص {inventory} و {daybook} را فقط در ویب‌سایت دارد.",
+    "If the App Store has no update for this iPhone yet, wait with this. Until then, that person has {inventory} and {daybook} only on the website.",
+    "که په App Store کې د دې آیفون لپاره لا نوې نسخه نشته، اوس صبر وکړئ. تر هغه وخته دا کس {inventory} او {daybook} یوازې په ویب‌سایټ کې لري.",
   ],
   phones: ["تلفون‌های این کاتا", "Phones of this kaata", "د دې کاټې ټیلیفونونه"],
   mustUpdate: ["باید به‌روز شود", "Must be updated", "باید نوی شي"],
