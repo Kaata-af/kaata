@@ -11,7 +11,7 @@ import { formatDate } from "../../lib/format";
 import { t } from "../../lib/i18n";
 import { inventoryCopy } from "../../lib/inventory-copy";
 import type { InventoryRecord, InventoryRow, Product } from "../../lib/inventory-model";
-import { stockKey } from "../../lib/inventory-units";
+import { stockKey, suggestPriceMinor } from "../../lib/inventory-units";
 import { reviewedProduct } from "../../lib/inventory-view";
 import { countOf, moneyText, signedText } from "../../lib/stock-text";
 import { radius, space } from "../../lib/tokens";
@@ -163,15 +163,21 @@ function Version({ of: change, inventory }: { of: InventoryRecord; inventory: In
   if (change.kind === "product") {
     const price = (minor: number) =>
       minor ? moneyText(minor, getCurrencyLabel(change.currency)) : "—";
+    const sizes = (change.sizes ?? []).filter((size) => !size.retired).reverse();
+    const selling = sizes.length > 1
+      ? sizes.map((size, index) => {
+          const next = sizes[index + 1];
+          const count = next ? " = " + countOf(locale, next.name, (size.factor / next.factor) * 1000) : "";
+          const minor = suggestPriceMinor(change, size.id);
+          return [size.name + count, minor ? price(minor) : c.noPrice];
+        })
+      : [[c.sellingPrice, price(change.price_minor)]];
     const facts = [
       // As it was typed: these two stay in the unit the product began with.
       [copy.opening, countOf(locale, change.unit, change.opening_milli)],
       [c.warnLow, countOf(locale, change.unit, change.low_milli)],
-      [c.sellingPrice, price(change.price_minor)],
+      ...selling,
       [c.purchaseCost, price(change.cost_minor)],
-      ...(change.sizes ?? [])
-        .filter((size) => !size.retired && size.name !== change.unit)
-        .map((size) => [size.name, size.price_minor ? price(size.price_minor) : c.noPrice]),
     ];
     const about = [change.sku, change.category, change.archived && editText("removedList")];
     return (

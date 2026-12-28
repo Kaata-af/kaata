@@ -9,6 +9,7 @@ import { inventoryCopy, inventoryPreviewCopy } from "../inventory-copy";
 import type { InventoryRow, Product } from "../inventory-model";
 import { goldPrimary } from "../primary-theme";
 import { stockCopy } from "../stock-copy";
+import { countOf, moneyText } from "../stock-text";
 import { transactionCopy } from "../transaction-copy";
 import type { BookTransaction } from "../transaction-model";
 import type { Sale } from "../use-sale";
@@ -1062,6 +1063,44 @@ function lookingFor(locale: LocaleCode) {
   jeweller.ui.unmount();
 }
 
+function reviewPrices(locale: LocaleCode) {
+  const world = stockWorld(VAULT);
+  const product = goods("Tea", {
+    unit: "piece", price_minor: 150,
+    sizes: [
+      { id: piece, name: "piece", factor: 1 },
+      { id: carton, name: "carton", factor: 12 },
+      { id: randomUUID(), name: "old box", factor: 6, retired: true },
+    ],
+  });
+  const conflict: Goods = {
+    ...product, status: "conflict",
+    server: { ...product, sizes: [product.sizes![0], { ...product.sizes![1], price_minor: 1600 }] },
+  };
+  const page = stockPage(locale, world, stockOf(world, [conflict]));
+  page.tab();
+  page.press("inventory-review");
+  const lines = linesIn(page.sheets().at(-1)!.children);
+  const cartonLabel = "carton = " + plain(countOf(locale, "piece", 12000));
+  assert.equal(lines.filter((line) => line === cartonLabel).length, 2, "Both cartons show their size");
+  assert.ok(lines.includes(plain(moneyText(1600, "AFN"))), "Keep the server's own price");
+  assert.ok(lines.includes(plain(moneyText(1800, "AFN"))), "Calculate this phone's carton price");
+  assert.ok(!lines.includes(stockCopy[locale].noPrice));
+  assert.ok(!lines.some((line) => line.includes("old box")));
+  page.ui.unmount();
+
+  const unpriced = stockPage(locale, world, stockOf(world, [{
+    ...product, status: "blocked",
+    sizes: [product.sizes![0], { ...product.sizes![1], price_minor: 0 }],
+  }]));
+  unpriced.tab();
+  unpriced.press("inventory-review");
+  const text = linesIn(unpriced.sheets().at(-1)!.children);
+  assert.ok(text.includes(stockCopy[locale].noPrice), "Explicit zero follows the product page");
+  assert.ok(!text.includes(plain(moneyText(1800, "AFN"))));
+  unpriced.ui.unmount();
+}
+
 async function main() {
   await keptTab();
   for (const locale of ["en", "fa", "ps"] as const) {
@@ -1074,6 +1113,7 @@ async function main() {
     await openBill(locale);
     behindTheLock(locale);
     lookingFor(locale);
+    reviewPrices(locale);
   }
   console.log(
     "PASS Inventory: the example shop, Gold and roles, forms, reports, pins, and the running bill to the saved sale in EN/FA/PS",
