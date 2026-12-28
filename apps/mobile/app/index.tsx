@@ -127,6 +127,7 @@ import {
   type SessionUser,
   signOut,
 } from "../lib/auth";
+import { phoneOnlyWork } from "../lib/account-deletion-backup";
 import {
   getActiveVaultArchivedAt,
   getActiveVaultArchivedState,
@@ -567,6 +568,8 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
   // NavRow opens this dialog; only on confirmation do we actually wipe the
   // local session.
   const [signOutConfirm, setSignOutConfirm] = useState(false);
+  const [signOutWarning, setSignOutWarning] = useState("");
+  const checkingSignOut = useRef(false);
 
   // Keep the exit hint's timestamp across focus-effect subscriptions.
   const lastBackPressRef = useRef(0);
@@ -2759,8 +2762,20 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
     onDismiss: () => {
       if (currentProfile()) setTab("home");
     },
-    onSignOut: () => {
-      if (currentProfile()) setSignOutConfirm(true);
+    onSignOut: async () => {
+      if (!currentProfile() || checkingSignOut.current) return;
+      checkingSignOut.current = true;
+      try {
+        const work = await phoneOnlyWork().catch(() => null);
+        if (!currentProfile()) return;
+        setSignOutWarning(
+          !work ? t("account.differentAccount.unchecked")
+            : work.count ? t("menu.account.signOut.confirm.unsent") : "",
+        );
+        setSignOutConfirm(true);
+      } finally {
+        checkingSignOut.current = false;
+      }
     },
     onSelectVault: (to) => {
       if (!currentProfile()) return;
@@ -4123,13 +4138,12 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
       <ConfirmDialog
         visible={signOutConfirm}
         title={t("menu.account.signOut.confirm.title")}
-        description={
+        description={[
+          signOutWarning,
           sessionUser?.email
-            ? t("menu.account.signOut.confirm.body", {
-                email: sessionUser.email,
-              })
-            : t("menu.account.signOut.confirm.bodyGeneric")
-        }
+            ? t("menu.account.signOut.confirm.body", { email: sessionUser.email })
+            : t("menu.account.signOut.confirm.bodyGeneric"),
+        ].filter(Boolean).join("\n\n")}
         confirmLabel={t("menu.account.signOut.confirm.cta")}
         destructive
         onConfirm={async () => {

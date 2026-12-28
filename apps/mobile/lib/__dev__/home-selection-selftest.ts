@@ -187,6 +187,7 @@ const homeJsx: typeof jsx = (type, props, key?: string | number) => {
   return Object.assign(jsx(type, props), { key });
 };
 const noop = () => undefined;
+let unsent: number | null = 0;
 const asyncNoop = async () => undefined;
 let meshImports = 0;
 let meshSnapshots = 0,
@@ -443,6 +444,12 @@ const mocks: Record<string, any> = {
         return () => currencyListeners.delete(setCode);
       }, []);
       return code;
+    },
+  },
+  "../lib/account-deletion-backup": {
+    phoneOnlyWork: async () => {
+      if (unsent === null) throw new Error("unavailable");
+      return { count: unsent, names: [] };
     },
   },
   "../lib/auth": {
@@ -3525,6 +3532,18 @@ async function main() {
   assert.equal(bar()?.props.useCase, "inventory", "Existing installs keep the same dock");
   {
     const profile = () => homeNodes().find((node) => node.type === "ProfileSettingsSheet")!;
+    showTab("profile");
+    for (unsent of [2, null, 0]) {
+      await profile().props.onSignOut();
+      render();
+      const dialog = homeNodes().find((node) =>
+        node.type === "ConfirmDialog" && node.props.title === "menu.account.signOut.confirm.title")!;
+      assert.equal(dialog.props.visible, true);
+      assert.equal(dialog.props.description.includes("menu.account.signOut.confirm.unsent"), unsent === 2);
+      assert.equal(dialog.props.description.includes("account.differentAccount.unchecked"), unsent === null);
+      dialog.props.onCancel();
+      render();
+    }
     const choose = async (next: string) => {
       showTab("profile");
       await profile().props.onChangeUseCase(next);

@@ -1979,6 +1979,7 @@ const en = {
     "You'll be signed out of {email}. Your local Kaatas stay on this phone, but cloud sync and restore won't work until you sign in again.",
   "menu.account.signOut.confirm.bodyGeneric":
     "Your local Kaatas stay on this phone, but cloud sync and restore won't work until you sign in again.",
+  "menu.account.signOut.confirm.unsent": "Some changes haven’t been sent. They’re only on this phone.",
   "menu.account.signOut.confirm.cta": "Sign out",
   "menu.account.switch": "Switch account",
   "menu.account.localOnlyHint": "Sign in to enable backup + sync across phones.",
@@ -5078,6 +5079,7 @@ const fa: Partial<Record<Key, string>> = {
     "از حساب {email} خارج می‌شوید. کاتاهای محلی روی تلفون می‌مانند، اما تا ورود دوباره همگام‌سازی و بازیابی کلاد کار نمی‌کند.",
   "menu.account.signOut.confirm.bodyGeneric":
     "کاتاهای محلی روی تلفون می‌مانند، اما تا ورود دوباره همگام‌سازی و بازیابی کلاد کار نمی‌کند.",
+  "menu.account.signOut.confirm.unsent": "بعضی تغییرات فرستاده نشده‌اند. فقط در این تلفون مانده‌اند.",
   "menu.account.signOut.confirm.cta": "خروج",
   "menu.account.switch": "تعویض حساب",
   "menu.account.localOnlyHint": "برای پشتیبان‌گیری و همگام‌سازی بین تلفون‌ها وارد شوید.",
@@ -8114,6 +8116,7 @@ const ps: Record<Key, string> = {
     "له {email} څخه به ووځئ. ستاسو د ټیلیفون کاټې دلته پاتې کېږي، خو تر بیا ننوتلو پورې د کلاوډ همغږي او بېرته راګرځول کار نه کوي.",
   "menu.account.signOut.confirm.bodyGeneric":
     "ستاسو د ټیلیفون کاټې دلته پاتې کېږي، خو تر بیا ننوتلو پورې د کلاوډ همغږي او بېرته راګرځول کار نه کوي.",
+  "menu.account.signOut.confirm.unsent": "ځینې بدلونونه نه دي لېږل شوي. یوازې په دې ټیلیفون کې پاتې دي.",
   "menu.account.signOut.confirm.cta": "له حسابه ووځئ",
   "menu.account.switch": "حساب بدل کړئ",
   "menu.account.localOnlyHint": "د بیک‌اپ او د ټیلیفونونو ترمنځ د همغږۍ د فعالولو لپاره ننوځئ.",
