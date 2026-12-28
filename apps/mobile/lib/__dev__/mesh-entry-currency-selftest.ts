@@ -23,7 +23,8 @@ const VAULT = "synthetic-vault";
 const failures: string[] = [];
 const ingested: string[] = [];
 const fixture = new Database(":memory:");
-fixture.exec(`CREATE TABLE event_log (
+fixture.exec(`CREATE TABLE app_meta(key TEXT PRIMARY KEY,value TEXT);
+CREATE TABLE event_log (
   event_id TEXT PRIMARY KEY, event_type TEXT, vault_id TEXT, target_id TEXT,
   relationship_id TEXT, hlc_physical_ms INTEGER, hlc_logical INTEGER,
   hlc_device_id TEXT, device_id TEXT, actor_account_id TEXT, payload_json TEXT,

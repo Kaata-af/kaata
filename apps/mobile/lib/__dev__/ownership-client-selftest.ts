@@ -23,7 +23,7 @@ const pub = Buffer.from(ed.getPublicKey(seed)).toString("base64");
 function fixture() {
   const store = new Database(":memory:");
   store.exec(`CREATE TABLE app_meta(key TEXT PRIMARY KEY,value TEXT);
-    CREATE TABLE vaults(id TEXT,name TEXT,currency TEXT,created_at INTEGER,vault_trust_anchor_pubkey TEXT);
+    CREATE TABLE vaults(id TEXT,name TEXT,currency TEXT,created_at INTEGER,vault_trust_anchor_pubkey TEXT,legacy_currency TEXT);
     CREATE TABLE pending_invitations(token TEXT,accepted_at INTEGER);
     CREATE TABLE event_log(vault_id TEXT,event_id TEXT,event_type TEXT,payload_json TEXT,
       applied_at INTEGER,quarantine_reason TEXT,tombstone_reason TEXT);`);
@@ -170,7 +170,7 @@ function fixture() {
       confirmTransfer = false;
     },
     registerAnchor: () => {
-      store.prepare("INSERT INTO vaults VALUES(?,?,?,?,?)").run(VAULT, "Household", "AFN", 1, pub);
+      store.prepare("INSERT INTO vaults VALUES(?,?,?,?,?,?)").run(VAULT, "Household", "AFN", 1, pub, "AFN");
     },
     hold: () => {
       held = deferred();

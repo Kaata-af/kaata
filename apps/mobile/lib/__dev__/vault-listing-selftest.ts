@@ -46,7 +46,15 @@ async function checkListings() {
     {
       "./api": { getBackendUrl: async () => "https://fixture.invalid" },
       "./db": {},
-      "./db-tx": { getActiveVaultIdSyncMaybe: () => live.vault_id },
+      "./db-tx": {
+        getActiveVaultIdSyncMaybe: () => live.vault_id,
+        getDb: async () => ({
+          getFirstAsync: async (_query: string, id: string) => {
+            assert.equal(id, live.vault_id);
+            return { legacy_currency: "IRR", version: "9" };
+          },
+        }),
+      },
       "./auth": {
         captureCurrentSession: async () => session,
         applyForCurrentSession: async (expected: SessionSnapshot, work: () => Promise<void>) => {
@@ -81,6 +89,8 @@ async function checkListings() {
     },
     {
       fetch: async (url: string, options: RequestInit) => {
+        const version = new Headers(options.headers).get("X-Kaata-Book-Version");
+        assert.equal(version, url.endsWith("/v1/vaults") ? null : "9");
         if (options.method === "DELETE") {
           assert.equal(url, `https://fixture.invalid/v1/vaults/${live.vault_id}/invites/${invitation.invite_id}`);
           return status === 204 ? new Response(null, { status }) : Response.json(body, { status });

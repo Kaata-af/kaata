@@ -15,6 +15,7 @@ async function main() {
   sql.exec(`CREATE TABLE entries(id TEXT,vault_id TEXT,deleted_at INTEGER,current_event_id TEXT);
     CREATE TABLE event_log(target_id TEXT,vault_id TEXT,event_type TEXT,rejected_at INTEGER,event_id TEXT,server_acked_at INTEGER,payload_json TEXT);
     CREATE TABLE app_meta(key TEXT PRIMARY KEY,value TEXT);
+    CREATE TABLE vaults(id TEXT PRIMARY KEY,legacy_currency TEXT);
     CREATE TABLE tab_failed_ops(id TEXT,vault_id TEXT,op TEXT);
     CREATE TABLE tab_entries(id TEXT,tab_id TEXT,voided_by_entry_id TEXT,local_action_pending INTEGER);
     CREATE TABLE tab_links(tab_id TEXT,vault_id TEXT);`);
@@ -33,6 +34,7 @@ async function main() {
   };
   const bytes = new Uint8Array(1300000).fill(123);
   const vault = randomUUID();
+  sql.prepare("INSERT INTO vaults VALUES(?, 'AFN')").run(vault);
   const entry = randomUUID();
   const review = Array.from({ length: 1000 }, () => randomUUID());
   const target = { entry_id: entry, scope: "private" };
@@ -128,6 +130,7 @@ async function main() {
     {
       fetch: async (url: string, init: any) => {
         assert.equal(init.headers.Authorization, "Bearer token");
+        assert.equal(init.headers["X-Kaata-Legacy-Currency"], "AFN");
         const root = "https://fixture.invalid/v1/vaults/" + vault + "/tally-attachments/";
         assert.ok(url.startsWith(root));
         if (init.method === "POST") {

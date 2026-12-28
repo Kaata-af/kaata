@@ -6,7 +6,7 @@ import { getEffectiveCalendar, getQamariOffset } from "./calendar";
 import { getCurrentCurrencyCode } from "./currency";
 import { getCurrencyUnitForLocale } from "./currency-catalog";
 import { assertSingleCurrency } from "./currency-totals";
-import { bumpUsageCounter } from "./db";
+import { bumpUsageCounter, getDb } from "./db";
 import { currencyRequestHeaders } from "./currency-sync";
 import { formatAmount } from "./format";
 import { tIn, type LocaleCode } from "./i18n";
@@ -144,7 +144,7 @@ async function uploadSharedSnapshot(
       if (!media.session.jwt || !media.session.accountId || !media.vaultId) return null;
       await applyForCurrentSession(media.session, async () => {});
       path = "/v1/vaults/" + encodeURIComponent(media.vaultId) + "/shared";
-      Object.assign(headers, await currencyRequestHeaders(await (await import("./db-tx")).getDb(), media.vaultId));
+      Object.assign(headers, await currencyRequestHeaders(await getDb(), media.vaultId));
       headers.Authorization = "Bearer " + media.session.jwt;
     }
     if (controller.signal.aborted) return null;

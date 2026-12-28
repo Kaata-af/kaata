@@ -7,7 +7,7 @@ async function main() {
   const sql = new DatabaseSync(":memory:");
   sql.exec(`
    CREATE TABLE app_meta(key TEXT PRIMARY KEY,value TEXT);
-   CREATE TABLE vaults(id TEXT PRIMARY KEY,registered_with_server_at INTEGER,archived_at INTEGER);
+   CREATE TABLE vaults(id TEXT PRIMARY KEY,registered_with_server_at INTEGER,archived_at INTEGER,legacy_currency TEXT);
    CREATE TABLE vault_members_mirror(vault_id TEXT,account_id TEXT,role TEXT,accepted_at INTEGER,revoked_at INTEGER);
    CREATE TABLE vault_settings(vault_id TEXT,key TEXT,value TEXT);
    CREATE TABLE relationships(id TEXT PRIMARY KEY,vault_id TEXT,archived_at INTEGER);
@@ -21,7 +21,8 @@ async function main() {
   const vault = randomUUID(),
     rel = randomUUID(),
     account = randomUUID();
-  sql.prepare("INSERT INTO vaults VALUES(?,1,NULL)").run(vault);
+  sql.prepare("INSERT INTO vaults VALUES(?,1,NULL,'IRR')").run(vault);
+  sql.prepare("INSERT INTO app_meta VALUES(?,?)").run("rial_version:" + vault, "7");
   sql.prepare("INSERT INTO relationships VALUES(?,?,NULL)").run(rel, vault);
   sql.prepare("INSERT INTO vault_members_mirror VALUES(?,?,'owner',1,NULL)").run(vault, account);
   const db = {
@@ -77,7 +78,10 @@ async function main() {
     {
       fetch: async (path: string, init: RequestInit) => {
         assert.equal(path, `https://api.kaata.af/v1/vaults/${vault}/live-links/${rel}`);
-        assert.equal(new Headers(init.headers).get("Authorization"), "Bearer test");
+        const headers = new Headers(init.headers);
+        assert.equal(headers.get("Authorization"), "Bearer test");
+        assert.equal(headers.get("X-Kaata-Legacy-Currency"), "IRR");
+        assert.equal(headers.get("X-Kaata-Book-Version"), "7");
         calls.push(init.body ? JSON.parse(String(init.body)) : { action: "read" });
         if (swapped) signedIn = randomUUID();
         if (offline) throw new Error("offline");

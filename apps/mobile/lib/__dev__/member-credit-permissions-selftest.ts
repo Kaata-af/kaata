@@ -5,7 +5,11 @@ import ts from "typescript";
 import { Mutex } from "../util/mutex";
 
 const fixture = new Database(":memory:");
-fixture.exec(`CREATE TABLE vault_member_credit_permissions(
+fixture.exec(`CREATE TABLE app_meta(key TEXT PRIMARY KEY,value TEXT);
+CREATE TABLE vaults(id TEXT PRIMARY KEY,legacy_currency TEXT);
+INSERT INTO vaults VALUES('v','IRR');
+INSERT INTO app_meta VALUES('rial_version:v','12');
+CREATE TABLE vault_member_credit_permissions(
   vault_id TEXT NOT NULL, account_id TEXT NOT NULL,
   credit_limit_override TEXT NOT NULL CHECK(credit_limit_override IN ('inherit','enforce','bypass')),
   updated_at_ms INTEGER NOT NULL, PRIMARY KEY(vault_id,account_id));`);
@@ -39,6 +43,7 @@ const mocks: Record<string, unknown> = {
   "./auth": { captureCurrentSession: async () => ({ ...session }), applyForCurrentSession: guard },
   "./credit-policy-events": { emitCreditPoliciesChanged: () => emits++ },
   "./db-tx": { getDb: async () => db },
+  "./currency-sync": require("../currency-sync"),
   "./util/mutex": { Mutex },
   "./projection": { applyEventMutex: new Mutex() },
 };
@@ -61,6 +66,7 @@ let gate: Promise<void> | null = null;
 let requests = 0;
 globalThis.fetch = async (_url, init) => {
   assert.equal(fixture.inTransaction, false, "network stays outside SQLite transactions");
+  assert.equal(new Headers(init?.headers).get("X-Kaata-Book-Version"), "12");
   assert.equal(
     init?.headers && (init.headers as Record<string, string>).Authorization,
     `Bearer ${session.jwt}`,

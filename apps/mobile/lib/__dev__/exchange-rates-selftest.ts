@@ -38,6 +38,7 @@ function server() {
       const body = init.body ? JSON.parse(String(init.body)) : undefined;
       state.requests.push({ method: init.method!, vault, ...(body ? { body } : {}) });
       assert.match((init.headers as any).Authorization, /^Bearer jwt-/);
+      assert.equal(new Headers(init.headers).get("X-Kaata-Book-Version"), vault === "shop" ? "4" : null);
       await wait();
       if (state.offline) throw new TypeError("Network request failed");
       if (state.status) return Response.json({ error_code: "no" }, { status: state.status });
@@ -86,6 +87,10 @@ function phone(net: Net, disk = new Map<string, string>(), account: string | nul
   const session = () => ({ jwt: at.account && "jwt-" + at.account, accountId: at.account });
   class SessionChangedError extends Error {}
   const dbTx = {
+    getDb: async () => ({
+      getFirstAsync: async (_query: string, id: string) =>
+        id === "shop" ? { legacy_currency: "IRR", version: "4" } : null,
+    }),
     getActiveVaultIdSyncMaybe: () => at.vault,
     getSessionAccountIdSync: () => at.account,
     isLimitedVault: () => false,

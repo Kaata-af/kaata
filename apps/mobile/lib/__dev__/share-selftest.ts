@@ -57,6 +57,12 @@ stub("../currency", {
   getCurrencyLabel: (code: string) => code,
 });
 stub("../db", {
+  getDb: async () => ({
+    getFirstAsync: async (_query: string, id: string) => {
+      assert.equal(id, "test-book");
+      return { version: "11", legacy_currency: "IRR" };
+    },
+  }),
   bumpUsageCounter: async () => {
     counters++;
     if (counterError) throw new Error("synthetic counter failure");
@@ -1245,6 +1251,7 @@ async function main() {
   const published = mediaPosts.at(-1)!;
   assert.equal(published.path, "/v1/vaults/test-book/shared");
   assert.equal(new Headers(published.init.headers).get("Authorization"), "Bearer test-bearer");
+  assert.equal(new Headers(published.init.headers).get("X-Kaata-Book-Version"), "11");
   assert.equal(published.body.customer_id, person.id);
   assert.deepEqual(published.body.attachments, [
     { id: "p", entry_id: "usd-receipt", scope: "private" },
@@ -1311,6 +1318,7 @@ async function main() {
   const ordinary = mediaPosts.at(-1)!;
   assert.equal(ordinary.path, "/v1/shared");
   assert.equal(new Headers(ordinary.init.headers).has("Authorization"), false);
+  assert.equal(new Headers(ordinary.init.headers).has("X-Kaata-Book-Version"), false);
   assert.equal(ordinary.body.attachments, undefined);
   assert.equal(ordinary.body.currencies[1].entries[0].id, undefined);
   console.log(

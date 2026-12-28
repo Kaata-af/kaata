@@ -94,7 +94,14 @@ function apiFixture() {
       "./db-tx": {
         getAccountIdSync: () => account,
         getActiveVaultIdSyncMaybe: () => vault,
-        getDb: forbiddenWrite,
+        getDb: async () => ({
+          getFirstAsync: async (sql: string, id: string) => {
+            assert.match(sql, /^SELECT legacy_currency,.* FROM vaults /);
+            return id === vaultA ? { legacy_currency: "IRR", version: "3" } : null;
+          },
+          runAsync: forbiddenWrite,
+          execAsync: forbiddenWrite,
+        }),
       },
       "./event-log": { appendPersonAdded: forbiddenWrite },
       "./people-search-events": {
@@ -197,6 +204,7 @@ test("new account endpoint sends only recipient and allowed role with the captur
       ...(role === "manager" ? { admin_authorization: { grant: "owner-signed-admin-grant" } } : {}),
     });
     assert.equal((post.init.headers as Record<string, string>).Authorization, "Bearer fixture-1");
+    assert.equal(new Headers(post.init.headers).get("X-Kaata-Book-Version"), "3");
   }
 });
 

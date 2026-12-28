@@ -59,6 +59,8 @@ const tx: any = {
 const dbTx = {
   isLimitedVault: () => false,
   getDb: async () => tx,
+  getAppMetaInTx: async (db: typeof tx, key: string) =>
+    (await db.getFirstAsync("SELECT value FROM app_meta WHERE key=?", key))?.value ?? null,
   getActiveVaultIdSyncMaybe: () => active,
   getAccountIdSync: () => "owner",
 };
