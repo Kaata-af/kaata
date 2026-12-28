@@ -60,13 +60,24 @@
     "ios": {
       "commit": "00a850cc92499c220aba8421d577c6466919919d",
       "sha256": "e557080819bd5447cd049b8dd49475f5d03e48c9fd47f65d621bf1f4487e55a9",
-      "easBuildId": "977b6ee5-78de-4b9b-8388-14905e045d02"
+      "easBuildId": "977b6ee5-78de-4b9b-8388-14905e045d02",
+      "ascBuildId": "baf05b92-7bcb-4ec8-a721-f5a48316fc7f"
     }
   },
   {
     "version": "3.3.2",
     "commit": "ea836dc90f532016e40c160c3c65a2a496896fd3",
     "androidCode": 121,
-    "iosBuild": "82"
+    "iosBuild": "82",
+    "android": {
+      "commit": "ea836dc90f532016e40c160c3c65a2a496896fd3",
+      "sha256": "f3c8b57bfde94bfa2c0c3fb30981efcb65623a1d3f06250855d3f2f617d8a62e",
+      "easBuildId": "0a45ffdf-03f5-4ab2-87d2-a9df85098a76"
+    },
+    "ios": {
+      "commit": "ea836dc90f532016e40c160c3c65a2a496896fd3",
+      "sha256": "0b2335b027135b507c8929aa53ecfdcfce3974ecced54683b007d969c2133c75",
+      "easBuildId": "86fa7423-2ee3-4172-bc63-57b6f76c2e2d"
+    }
   }
 ]
