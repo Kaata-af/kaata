@@ -108,6 +108,19 @@ test("a product goes on the bill in the size and quantity that were chosen", () 
   assert.deepEqual(said("1", bill([flour, undefined, "999999.999"])), { problem: "tooMany" });
 });
 
+test("a thousand written with a comma is asked about, never sold as one and a quarter", () => {
+  const said = (quantity: string, sale = emptySale() as WebSale) =>
+    addToSale(sale, flour, undefined, quantity, currencies);
+  for (const wrong of ["1,250", "۱,۲۵۰"])
+    assert.deepEqual(said(wrong), { problem: "invalidQuantity" }, wrong);
+  assert.equal(bill([flour, undefined, "1,5"]).items[0].quantity, "1.5");
+  const sale = bill([flour]);
+  const typed = typeQuantity(sale, sale.items[0].key, "1,250");
+  assert.match(stopped(typed).text, /without a comma: .*1250/);
+  // What comes on top doesn't replace it either.
+  assert.deepEqual(said("1", typed), { problem: "invalidQuantity" });
+});
+
 test("a rate that was written for the last bill counts for the next one too", () => {
   const last = setBillRate(bill([flour], [charger]), "USD", quotedRate("AFN", "USD", "70"));
   assert.equal(add(add(emptySale(), flour, undefined, "1", last), charger).items[1].price, "840");

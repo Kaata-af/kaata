@@ -10,6 +10,7 @@ import { inventoryReportCopy } from "../inventory-report-copy";
 import { dateRangeBetween, datePresetRange } from "../tally-date-filter";
 import { transactionTime } from "../transaction-view";
 import { stockCopy } from "../stock-copy";
+import { stockText } from "../stock-text";
 import { linesIn } from "./bill-fixture";
 import { stockApp, stockOf, stockWorld } from "./stock-fixture";
 import { deferred, nodes, settleUI } from "./ui-fixture";
@@ -94,21 +95,70 @@ assert.equal(values.rows.length, 4);
 assert.deepEqual(values.totals, ["Total   1,440 AFN", "Total   1.13 USD"]);
 // It says how many are missing from the sum, and why.
 const plain = (text: string) => text.replace(/[\u200e\u200f\u2066-\u2069]/g, "");
+const clean = (text: string) => plain(text).replace(/\u00a0/g, " ");
 assert.match(plain(values.subtitle), /Not counted: 1 product with no purchase cost/);
 assert.match(plain(values.subtitle), /Not counted: 1 product below zero/);
-assert.deepEqual(values.rows.find(([key]) => key.startsWith(product.name))?.slice(1), [
-  "8 kg",
-  "180 AFN",
-  "1,440 AFN",
-]);
+assert.deepEqual(
+  values.rows
+    .find(([key]) => key.startsWith(product.name))
+    ?.slice(1)
+    .map(clean),
+  ["8 kg", "180 AFN", "1,440 AFN"],
+);
 assert.ok(values.rows.some((row) => plain(row[1]) === "Below zero 0.5\u00a0kg" && row[3] === "—"));
 // Where nothing is known there is no sum, and no dash that explains nothing.
 assert.deepEqual(buildInventoryReport({ ...input, kind: "value", products: [unknown] }).totals, []);
 assert.equal(
-  buildInventoryReport({ ...input, kind: "value", products: [{ ...carton, cost_minor: 18000 }] })
-    .rows[0][1],
-  "1 carton + 177 piece",
+  plain(
+    buildInventoryReport({
+      ...input,
+      kind: "value",
+      products: [{ ...carton, cost_minor: 18000 }],
+    }).rows[0][1],
+  ),
+  "1\u00a0carton, 177\u00a0pieces",
 );
+// Units in two scripts. Each number stays with its own unit, and the whole reads in the
+// language of the report: «2 کارتن، 1 tray، 5 دانه» became «2 کارتن + 5 1 tray + دانه».
+{
+  const mixed = {
+    ...product,
+    unit: "کارتن",
+    on_hand_milli: 395000,
+    sizes: [
+      { id: "1", name: "دانه", factor: 1 },
+      { id: "2", name: "tray", factor: 30 },
+      { id: "3", name: "کارتن", factor: 180 },
+    ],
+  };
+  const moved = [
+    {
+      id: "m1",
+      product_id: mixed.id,
+      kind: "sale",
+      date: "2026-01-02",
+      delta_milli: -395000,
+      note: "",
+      status: "saved",
+    },
+  ] as Movement[];
+  for (const locale of ["fa", "ps", "en"] as const) {
+    const all = { ...input, locale, products: [mixed], movements: moved };
+    const said = stockText(locale, mixed, 395000);
+    assert.equal(buildInventoryReport({ ...all, kind: "value" }).rows[0][1], said);
+    const out = buildInventoryReport({ ...all, kind: "out" });
+    assert.equal(out.rows[0][3], said);
+    assert.equal(out.totals[0].split("   ")[1], said);
+    assert.ok(said.startsWith(locale === "en" ? "\u200e" : "\u200f"), "it has a direction");
+  }
+  const said = stockText("fa", mixed, 395000);
+  for (const part of [
+    "\u200f2\u00a0کارتن\u200f",
+    "\u20661\u00a0tray\u2069",
+    "\u200f5\u00a0دانه\u200f",
+  ])
+    assert.ok(said.includes(part), part);
+}
 // A cost that nobody wrote is a dash, not "— / carton".
 assert.deepEqual(
   [18000, 0].map(
@@ -129,7 +179,7 @@ assert.deepEqual(buildInventoryReport({ ...input, kind: "value", products: [larg
 const prices = buildInventoryReport({ ...input, kind: "prices", query: "private category" });
 assert.deepEqual(prices.rows, [[product.name, product.sku, product.unit, "300 AFN"]]);
 assert.deepEqual(prices.totals, []);
-assert.doesNotMatch(JSON.stringify(prices), /Private category|180|8 kg|1,440|Archive/i);
+assert.doesNotMatch(JSON.stringify(prices), /Private category|180|8.kg|1,440|Archive/i);
 for (const status of ["conflict", "blocked", "pending"] as const) {
   const products = [{ ...product, status }];
   const list = buildInventoryReport({ ...input, kind: "prices", products });
@@ -183,7 +233,7 @@ movements.push({
 const outgoing = buildInventoryReport({ ...input, movements, kind: "out" });
 assert.equal(outgoing.rows.length, 3);
 assert.deepEqual(
-  outgoing.rows.map((row) => row.slice(1)),
+  outgoing.rows.map((row) => row.slice(1).map(clean)),
   [
     ["21 Mar 2026", "Stock correction", "1.2 kg", "—", "—"],
     ["20 Mar 2026", "Sale", "1.5 kg", "0.75 USD", "1.13 USD"],
@@ -208,14 +258,14 @@ const scoped = buildInventoryReport({
   query: "T-۱۵",
 });
 assert.equal(scoped.rows.length, 2);
-assert.deepEqual(scoped.totals, ["Quantity   2.7 kg", "Subtotal   1.13 USD"]);
+assert.deepEqual(scoped.totals.map(clean), ["Quantity   2.7 kg", "Subtotal   1.13 USD"]);
 const unpriced = buildInventoryReport({
   ...input,
   products: [product],
   movements: movements.filter((row) => row.kind === "adjustment"),
   kind: "out",
 });
-assert.deepEqual(unpriced.totals, ["Quantity   1.2 kg"]);
+assert.deepEqual(unpriced.totals.map(clean), ["Quantity   1.2 kg"]);
 assert.ok(unpriced.subtitle.includes(inventoryReportCopy.en.unpriced));
 const month = datePresetRange("month", day, "jalali");
 const solar = buildInventoryReport({
@@ -265,6 +315,27 @@ async function ui(locale: "en" | "fa" | "ps") {
     find("TextInput").onChangeText(text);
     render();
   };
+  render();
+  // Of one product the quantities add up. Only the money beside them runs left to right.
+  Object.assign(state, { products: [product], singleProduct: true });
+  render();
+  const doc = buildInventoryReport({
+    ...input,
+    products: [product],
+    movements,
+    kind: "out",
+    locale,
+  });
+  const amounts = doc.totals.map((total) => total.split("   ")[1]);
+  assert.ok(amounts.length > 1);
+  assert.deepEqual(
+    all("Text")
+      .map((node) => node.props.children)
+      .filter((text) => typeof text === "string" && amounts.some((amount) => text.includes(amount)))
+      .slice(0, amounts.length),
+    amounts.map((amount, i) => (i ? `\u2066${amount}\u2069` : amount)),
+  );
+  Object.assign(state, { products: input.products, singleProduct: false });
   render();
   assert.equal(find("ScreenHeader").title, c.out);
   assert.equal(find("ProtectedModal").sheet, "dismissible");

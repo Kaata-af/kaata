@@ -1,5 +1,11 @@
 import { directed, ltrIsolate, nameInLine } from "./bidi";
-import { formatQuantity, type Movement, type Product, type StockLine } from "./inventory-model";
+import {
+  formatQuantity,
+  groupedQuantity,
+  type Movement,
+  type Product,
+  type StockLine,
+} from "./inventory-model";
 import {
   baseUnit,
   convertMilli,
@@ -67,6 +73,26 @@ export const balanceText = (locale: LocaleCode, product: Goods, milli: number) =
     ? phrase(locale, stockCopy[locale].belowZero + " " + stockText(locale, product, milli))
     : stockText(locale, product, milli);
 
+/** What is there, said in the sizes that are being set up. Nothing when it doesn't come
+ *  out even in them. */
+export function stockInSizes(
+  locale: LocaleCode,
+  product: Pick<Product, "unit" | "sizes" | "on_hand_milli">,
+  sizes: InventorySize[],
+): string | undefined {
+  const then = { unit: product.unit, sizes };
+  try {
+    const milli = convertMilli(
+      product.on_hand_milli,
+      originalFactor(then),
+      originalFactor(product),
+    );
+    return balanceText(locale, then, milli);
+  } catch {
+    return undefined;
+  }
+}
+
 /** "Low" in the unit it was written in. */
 export const lowText = (locale: LocaleCode, product: Product) =>
   stockText(locale, product, convertMilli(product.low_milli, originalFactor(product)));
@@ -105,6 +131,12 @@ export function say(locale: LocaleCode, key: StockWord, values: Record<string, s
     stockCopy[locale][key],
     Object.fromEntries(Object.entries(values).map(([k, v]) => [k, nameInLine(v, locale !== "en")])),
   );
+}
+
+/** How to write «1,250» so that nobody takes it for 1.25. Nothing for any other text. */
+export function commaText(locale: LocaleCode, ...typed: string[]): string | undefined {
+  const number = typed.map(groupedQuantity).find(Boolean);
+  return number && say(locale, "withoutComma", { number });
 }
 
 /** «3» in Dari and Pashto, where the sentence says what is counted; "3 products". */

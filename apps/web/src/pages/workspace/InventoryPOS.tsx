@@ -18,9 +18,11 @@ import {
   setBillRate,
   stockKey,
   stockTotal,
+  unreadableQuantity,
   type BillDraft,
   type Product,
 } from "../../lib/mobile-domain";
+import { commaText } from "../../lib/mobile-stock";
 import { WebApiError, type WebSession } from "../../lib/web-auth";
 import type { WebLedger, WebPerson } from "../../lib/web-ledger";
 import { WebLedgerError } from "../../lib/web-ledger-protocol";
@@ -330,6 +332,7 @@ export function InventoryPOS({
     setSplitPrices((current) => new Map([...current].filter(([line]) => line !== id)));
   }
   function step(id: string, quantity: string, by: number) {
+    if (unreadableQuantity(quantity)) return;
     const next = (parseQuantity(quantity) ?? 0) + by * 1000;
     if (next <= 0) remove(id);
     else if (parseQuantity(formatQuantity(next))) revise(id, { quantity: formatQuantity(next) });
@@ -376,6 +379,7 @@ export function InventoryPOS({
     let changes = pending;
     if (!changes) {
       const date = localDateValue();
+      const grouped = commaText(lang, ...draft.items.map((line) => line.quantity));
       if (split) {
         const prepared = prepareSplitPOS(
           { ...draft, date },
@@ -390,7 +394,7 @@ export function InventoryPOS({
           if (reason === "splitFixedDiscount") return setError(p.splitFixedDiscount);
           if (reason === "splitFullPayment") return setError(p.splitFullPayment);
           if (reason === "splitUnavailable") return setError(p.splitUnavailable);
-          return setError(reason === "productChanged" ? p.unavailable : b[reason]);
+          return setError(reason === "productChanged" ? p.unavailable : (grouped ?? b[reason]));
         }
         changes = prepared.changes;
       } else {
@@ -398,7 +402,9 @@ export function InventoryPOS({
           return setError(ratesCopy[lang].badRate);
         const prepared = preparePOS({ ...priced, date }, byID, currencies, people);
         if ("error" in prepared)
-          return setError(prepared.error === "productChanged" ? p.unavailable : b[prepared.error]);
+          return setError(
+            prepared.error === "productChanged" ? p.unavailable : (grouped ?? b[prepared.error]),
+          );
         changes = [posSaleChange(prepared.input, records?.values())];
       }
       try {
@@ -958,7 +964,12 @@ export function InventoryPOS({
             </div>
             {addIssue && (
               <div id={quantityMessage}>
-                <Notice error>{addIssue === "wholeOnly" ? t.wholeOnly : p[addIssue]}</Notice>
+                <Notice error>
+                  {addIssue === "wholeOnly"
+                    ? t.wholeOnly
+                    : (commaText(lang, quantityToAdd, ...draft.items.map((line) => line.quantity)) ??
+                      p[addIssue])}
+                </Notice>
               </div>
             )}
             {categories.length > 1 && (

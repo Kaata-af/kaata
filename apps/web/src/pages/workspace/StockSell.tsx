@@ -29,7 +29,7 @@ import {
   type Product,
 } from "../../lib/mobile-domain";
 import { addAmount, lineOf, onBill, saleFull, stepLine } from "../../lib/mobile-sale";
-import { catalogCopy, countOf, orderCatalog, say } from "../../lib/mobile-stock";
+import { catalogCopy, commaText, countOf, orderCatalog, say } from "../../lib/mobile-stock";
 import type { WebSession } from "../../lib/web-auth";
 import { WEB_ROUTES, WORKSPACE_PATHS } from "../../lib/web-routes";
 import { canCreateInWebBook } from "../../lib/web-visibility";
@@ -286,7 +286,7 @@ function Selling({
           ? t.wholeOnly
           : problem === "tooMany"
             ? stockWebCopy[lang].tooMany
-            : p[problem],
+            : (commaText(lang, count, lineOf(bill, product, sizeId)?.quantity ?? "") ?? p[problem]),
       );
       return false;
     }
@@ -566,7 +566,8 @@ function Selling({
                         if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
                         if (event.ctrlKey || event.metaKey) return;
                         event.preventDefault();
-                        if (!parseQuantity(quantity)) return setIssue(p.invalidQuantity);
+                        if (!parseQuantity(quantity))
+                          return setIssue(commaText(lang, quantity) ?? p.invalidQuantity);
                         if (find() === false) return;
                         if (!list.current?.contains(document.activeElement)) searchField()?.focus();
                       }}

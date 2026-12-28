@@ -182,10 +182,10 @@ test("the price list for customers never shows what something cost", () => {
 
 test("stock in and stock out show every change with the price that was written then", () => {
   const came = read(page("en", { kind: "in" }));
-  assert.ok(came.includes("Juice / J-1 24 Dec 2026 Purchase 2 piece 30 AFN 60 AFN"), came);
+  assert.ok(came.includes("Juice / J-1 24 Dec 2026 Purchase 2 pieces 30 AFN 60 AFN"), came);
   assert.ok(came.includes("Total 60 AFN"), came);
   const went = read(page("en", { kind: "out" }));
-  assert.ok(went.includes("Soap 20 Dec 2026 Stock correction 6 piece — —"), went);
+  assert.ok(went.includes("Soap 20 Dec 2026 Stock correction 6 pieces — —"), went);
   assert.ok(went.includes(inventoryReportCopy.en.unpriced));
   const none = read(page("en", { kind: "in", movements: [] }));
   assert.ok(none.includes(inventoryReportCopy.en.noMovement));

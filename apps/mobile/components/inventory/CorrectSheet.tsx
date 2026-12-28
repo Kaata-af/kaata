@@ -6,12 +6,13 @@ import type { Product } from "../../lib/inventory-model";
 import { convertMilli } from "../../lib/inventory-units";
 import {
   activeSizes,
+  correctionBasis,
   countsNow,
   prepareCorrection,
   stepQuantity,
   type CorrectWay,
 } from "../../lib/stock-correct";
-import { balanceText, say, signedText, stockText } from "../../lib/stock-text";
+import { balanceText, commaText, say, signedText, stockText } from "../../lib/stock-text";
 import { space } from "../../lib/tokens";
 import { transactionDay } from "../../lib/transaction-date";
 import { Button } from "../Button";
@@ -65,9 +66,21 @@ export function CorrectSheet({
   const resting = useRef(live);
   if (!saving) resting.current = live;
   const product = resting.current;
+  const basis = correctionBasis(product);
+  const [begun, setBegun] = useState(basis);
+  // Another phone added, changed or retired a size while this is open. What was written
+  // counted in the old ones, so it starts again.
+  if (basis.sizes !== begun.sizes) {
+    setBegun(basis);
+    setCounts(undefined);
+    setSizeId(activeSizes(product).at(-1)?.id);
+    // One of another size is not what somebody was about to save.
+    setQuantity(way === "count" ? "1" : "");
+    setError(c.sizesChanged);
+  }
+
   const sizes = activeSizes(product);
   const now = counts ?? countsNow(product);
-  // Another phone can retire the chosen size, or add the first ones, while this is open.
   const chosen = sizes.some((size) => size.id === sizeId) ? sizeId : sizes.at(-1)?.id;
   const { after, change } = prepareCorrection(product, {
     way,
@@ -79,6 +92,7 @@ export function CorrectSheet({
   const { sheet, dismiss, dialog } = useDraftDismissal(dirty, saving, close);
   const count = (id: string, value: string) => {
     setError("");
+    if (!counts) setBegun(basis);
     setCounts({ ...now, [id]: value });
   };
 
@@ -86,12 +100,25 @@ export function CorrectSheet({
     if (writing.current || !inventory.canManage || live.archived) return;
     Keyboard.dismiss();
     if (typing) return setError(t("person.date.typeFinish"));
-    if (!change)
+    if (!change) {
+      const typed = way === "count" ? Object.values(now) : [quantity];
       return setError(
-        way !== "count" && !Number(quantity)
-          ? say(locale, "writeQuantity", { name: product.name })
-          : copy.invalidQty,
+        commaText(locale, ...typed) ??
+          (way !== "count" && !Number(quantity)
+            ? say(locale, "writeQuantity", { name: product.name })
+            : copy.invalidQty),
       );
+    }
+    // Something was sold or bought while somebody counted. The difference is another one
+    // now, so it is shown before it is saved.
+    if (way === "count" && begun.on_hand_milli !== product.on_hand_milli) {
+      setBegun(basis);
+      return setError(
+        say(locale, "stockChanged", {
+          count: balanceText(locale, product, product.on_hand_milli),
+        }),
+      );
+    }
     const note = way === "count" ? c.recount : reason.trim();
     if (!note) return setError(own ? copy.needReason : c.chooseReason);
     if (Array.from(note).length > REASON_LIMIT) return setError(copy.needReason);

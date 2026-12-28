@@ -120,6 +120,11 @@ const words = {
     "Write the quantity of {name}.",
     "د {name} اندازه ولیکئ.",
   ],
+  withoutComma: [
+    "بدون کامه بنویسید: {number}",
+    "Write it without a comma: {number}",
+    "پرته له کامې ولیکئ: {number}",
+  ],
   listPrice: ["قیمت در فهرست: {price}", "Price in your list: {price}", "په لېست کې بیه: {price}"],
   lineName: ["نام، اگر بخواهید", "Name, if you like", "نوم، که غواړئ"],
   soldOut: ["تمام شده است", "None left", "خلاص شوی دی"],
@@ -310,6 +315,16 @@ const words = {
     "با کاتا برابر است. چیزی برای اصلاح نیست.",
     "That is what Kaata has too. Nothing to correct.",
     "له کاټه سره برابر دی. د سمولو څه نشته.",
+  ],
+  sizesChanged: [
+    "واحدها تغییر کرد. از نو بنویسید.",
+    "The sizes have changed. Start again.",
+    "واحدونه بدل شول. له سره یې ولیکئ.",
+  ],
+  stockChanged: [
+    "موجودی در این میان تغییر کرد: {count}. شمارش را ببینید و دوباره ذخیره کنید.",
+    "The stock has changed meanwhile: {count}. Check your count and save again.",
+    "زېرمه په دې منځ کې بدله شوه: {count}. خپله شمېرنه وګورئ او بیا یې خوندي کړئ.",
   ],
   recount: ["شمارش", "Counted", "شمېرنه"],
   reason: ["دلیل", "Reason", "لامل"],

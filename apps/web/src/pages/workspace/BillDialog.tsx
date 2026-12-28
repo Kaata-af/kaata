@@ -14,11 +14,13 @@ import {
   formatQuantity,
   nextBillNumber,
   parseQuantity,
+  unreadableQuantity,
   readBillLine,
   stockTotal,
   type BillDraft,
   type BillRow,
 } from "../../lib/mobile-domain";
+import { commaText } from "../../lib/mobile-stock";
 import {
   prepareWebBillEdit,
   savePreparedWebBillEdit,
@@ -125,6 +127,7 @@ export function BillDialog({ row, ...place }: TransactionFormProps & { row: Tran
     if (!busy && change && saved && confirmsTransaction(saved, change)) onSaved(saved, true);
   }, [retry, newRetry, records, busy, onSaved]);
 
+  const grouped = commaText(lang, ...draft.items.map((line) => line.quantity));
   const reasons: Record<WebBillEditReason, string> = {
     changed: words.edit("changedSince"),
     not_bill: words.edit("failed"),
@@ -164,7 +167,7 @@ export function BillDialog({ row, ...place }: TransactionFormProps & { row: Tran
             person.user_id === draft.customerId && person.relationship_id === bill.relationship_id &&
             isTransferAccount(person));
           const prepared = newBillInput(row, form, customer);
-          if ("error" in prepared) return setError(b[prepared.error]);
+          if ("error" in prepared) return setError(grouped ?? b[prepared.error]);
           change = posSaleChange(prepared.input, [...records.values(), row]);
         }
         try {
@@ -214,7 +217,11 @@ export function BillDialog({ row, ...place }: TransactionFormProps & { row: Tran
 
   const effect = again ? (read.due ? "willPost" : null) : accountEffect(row, read);
   const problem =
-    changed && !fixed && read.problem ? (read.problem === "date" ? t.invalidDate : b[read.problem]) : "";
+    changed && !fixed && read.problem
+      ? read.problem === "date"
+        ? t.invalidDate
+        : (read.problem === "invalidItem" && grouped) || b[read.problem]
+      : "";
   const said = waiting ? b.pending : stale ? words.edit("changedSince") : error || (canWrite ? "" : c.forbidden);
   const amount = (minor: number) => <bdi dir="ltr">{words.amount(minor, currency)}</bdi>;
   const { total, due } = read;
@@ -420,6 +427,7 @@ function BillLine({
   const value =
     qty_milli && unit_minor ? stockTotal([{ product_id: "", qty_milli, unit_minor }]) : 0;
   const step = (by: number) => {
+    if (unreadableQuantity(line.quantity)) return;
     const next = (quantity ?? 0) + by * 1000;
     if (next > 0 && parseQuantity(formatQuantity(next))) onChange({ quantity: formatQuantity(next) });
   };

@@ -20,6 +20,7 @@ import {
   type Movement,
   type Product,
 } from "../../lib/mobile-domain";
+import { commaText } from "../../lib/mobile-stock";
 import { workspaceCopy } from "./copy";
 import { DateField } from "./DateField";
 import { inventoryCopy } from "./inventory-copy";
@@ -224,7 +225,7 @@ export function InventoryDialog({
         ? { change: inventoryChange({ ...current, archived: !current.archived }, current.id, current.revision), photo: null }
         : { change: build(), photo });
     } catch {
-      setError(t.invalid);
+      setError(commaText(lang, ...(adjust ? [amount] : [opening, low])) ?? t.invalid);
       return;
     }
     if (submission.photo && !online) return setError(unsentCopy[lang].media);

@@ -17,7 +17,7 @@ import {
 } from "../../lib/inventory-trade";
 import { originalFactor, suggestPriceMinor } from "../../lib/inventory-units";
 import { activeSizes, stepQuantity } from "../../lib/stock-correct";
-import { balanceText, moneyText, say } from "../../lib/stock-text";
+import { balanceText, commaText, moneyText, say } from "../../lib/stock-text";
 import { space, typography } from "../../lib/tokens";
 import { transactionCopy } from "../../lib/transaction-copy";
 import { transactionDay } from "../../lib/transaction-date";
@@ -116,6 +116,8 @@ export function TradeSheet({
     if (!input) {
       // Nothing written is no wrong number: say what to write, not how large it may be.
       const name = product.name;
+      const grouped = commaText(locale, draft.quantity);
+      if (grouped) return setError(grouped);
       if (!Number(draft.quantity)) return setError(say(locale, "writeQuantity", { name }));
       if (!Number(draft.price)) return setError(say(locale, "writePrice", { name }));
       return setError(result.error === "textLimit" ? tx.textLimit : stock[result.error]);

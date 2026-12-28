@@ -40,7 +40,7 @@ import {
 } from "../lib/inventory-view";
 import { parseAmountInput, toMinorUnits } from "../lib/money";
 import { saleBoard, saleRateDefaults } from "../lib/rates-model";
-import { balanceText, lineText } from "../lib/stock-text";
+import { balanceText, commaText, lineText } from "../lib/stock-text";
 import { radius, space, TOUCH_MIN, typography } from "../lib/tokens";
 import { formatTransactionAmount } from "../lib/transaction-view";
 import { Button } from "./Button";
@@ -784,7 +784,9 @@ function ChooseProducts({
           />
           <EntrySaveBar>
             {!valid ? (
-              <Text style={[s.warn, dir]}>{copy.invalidLine}</Text>
+              <Text style={[s.warn, dir]}>
+                {commaText(getLocale(), ...drafts.map((d) => d.qty)) ?? copy.invalidLine}
+              </Text>
             ) : (
               drafts.length > 0 && (
                 <Text style={[s.title, dir]}>

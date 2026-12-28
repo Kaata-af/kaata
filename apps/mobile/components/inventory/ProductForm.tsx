@@ -26,7 +26,7 @@ import {
 import { unitSuggestions } from "../../lib/inventory-units";
 import { parsePrice, productSuggestions, stockProblem } from "../../lib/inventory-view";
 import { sameProductCode } from "../../lib/product-barcode";
-import { countOf, say } from "../../lib/stock-text";
+import { commaText, countOf, say } from "../../lib/stock-text";
 import { space, typography } from "../../lib/tokens";
 import { transactionCopy } from "../../lib/transaction-copy";
 import { ConfirmDialog } from "../ConfirmDialog";
@@ -219,8 +219,8 @@ export function ProductForm({
       category: tooLong(category, 60) ? copy.invalidProduct : undefined,
       price: price_minor === null ? copy.invalidPrice : undefined,
       cost: cost_minor === null ? copy.invalidPrice : undefined,
-      opening: opening === null ? copy.invalidQty : undefined,
-      low: low_milli === null ? copy.invalidQty : undefined,
+      opening: opening === null ? (commaText(locale, form.opening) ?? copy.invalidQty) : undefined,
+      low: low_milli === null ? (commaText(locale, form.low) ?? copy.invalidQty) : undefined,
     };
     setErrors(wrong);
     if (

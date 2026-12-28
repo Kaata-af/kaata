@@ -1,11 +1,11 @@
 // Buying and correcting in the new Inventory: in sizes, without asking twice, and
 // never against a product that somebody else changed meanwhile.
 import assert from "node:assert/strict";
-import { inventoryView } from "../inventory-model";
+import { groupedQuantity, inventoryView, parseQuantity } from "../inventory-model";
 import type { AdjustmentInput, InventoryRow, Product } from "../inventory-model";
 import { stockCopy } from "../stock-copy";
 import { countsNow, prepareCorrection, stepQuantity } from "../stock-correct";
-import { say } from "../stock-text";
+import { balanceText, commaText, say } from "../stock-text";
 import type { TransactionInput } from "../transaction-model";
 import { transactionDay } from "../transaction-date";
 import type { Sale } from "../use-sale";
@@ -90,6 +90,39 @@ assert.equal(stepQuantity("1", -1, 1000), "1");
 assert.equal(stepQuantity("0.5", -1), "0");
 assert.equal(stepQuantity("0.5", 1), "1.5");
 assert.equal(stepQuantity("999999", 1), "999999");
+
+// Without a field nobody was asked, so it is never nothing. Three sizes came to a product
+// while "2" was typed for its cartons: saving that would have emptied the shelf.
+assert.deepEqual(count(eggs, { "": "2" }), { after: null });
+assert.deepEqual(count(eggs, { [carton]: "2", [piece]: "5" }), { after: null });
+assert.equal(count(oil, {}).after, null);
+
+// «1,250» is a thousand everywhere in Kaata. It was read as 1.25.
+for (const [typed, number] of [
+  ["1,250", "1250"],
+  ["۱,۲۵۰", "1250"],
+  ["12,500", "12500"],
+  ["1,250,000", "1250000"],
+  ["1,250.5", "1250.5"],
+  ["۱٬۲۵۰٫۵", "1250.5"],
+]) {
+  assert.equal(parseQuantity(typed), null, typed);
+  assert.equal(groupedQuantity(typed), number, typed);
+  assert.equal(commaText("en", typed), say("en", "withoutComma", { number }));
+  for (const by of [1, -1] as const) assert.equal(stepQuantity(typed, by), typed, "never 1");
+}
+for (const [typed, milli] of [
+  ["1,5", 1500],
+  ["0,250", 250],
+  ["1.250", 1250],
+  ["۱٫۲۵۰", 1250],
+  ["1250,500", 1250500],
+  ["1,25", 1250],
+  ["1250", 1250000],
+] as const) {
+  assert.equal(parseQuantity(typed), milli, typed);
+  assert.equal(commaText("en", typed), undefined, typed);
+}
 
 function screen(file: "TradeSheet" | "CorrectSheet", product: Product, props: object = {}) {
   const hooks = uiHooks();
@@ -305,6 +338,9 @@ async function trade() {
   await asks.act(() => asks.all("Stepper")[0].props.onChange("0"));
   await asks.save();
   assert.ok(asks.text().includes("مقدار روغن را بنویسید."));
+  await asks.act(() => asks.all("Stepper")[0].props.onChange("1,250"));
+  await asks.save();
+  assert.ok(asks.text().includes("بدون کامه بنویسید: 1250"));
   await asks.act(() => asks.all("DayPills")[0].props.onTyping(true));
   await asks.save();
   assert.ok(asks.text().includes("person.date.typeFinish"));
@@ -428,13 +464,80 @@ async function correct() {
   lost.render();
   assert.equal(size().value, piece);
   assert.ok(lost.text().includes(`${lost.words.quantity} · دانه`));
+  assert.ok(lost.text().includes(lost.words.sizesChanged));
   const why = lost.all("Chip").find((n) => n.props.label === lost.words.broken)!;
   await lost.act(() => why.props.onPress());
+  await lost.save();
+  assert.equal(lost.state.changes.length, 0, "one tray is not one piece");
+  assert.ok(lost.text().includes("مقدار تخم مرغ را بنویسید."));
+  await lost.act(() => lost.all("Stepper")[0].props.onStep(1));
   await lost.save();
   assert.deepEqual(
     lost.state.changes.map(({ delta_milli, size: name }) => [delta_milli, name]),
     [[-1000, "دانه"]],
   );
+
+  // A tray holds something else now. What was written meant the old one.
+  const refilled = screen("CorrectSheet", eggs);
+  await refilled.act(() => refilled.all("Segments")[0].props.onChange("more"));
+  await refilled.act(() => refilled.all("Segments")[1].props.onChange(tray));
+  await refilled.act(() =>
+    refilled
+      .all("Chip")
+      .find((n) => n.props.label === refilled.words.found)!
+      .props.onPress(),
+  );
+  await refilled.act(() => refilled.all("Stepper")[0].props.onChange("4"));
+  refilled.state.product = {
+    ...eggs,
+    sizes: eggs.sizes!.map((one) => (one.id === tray ? { ...one, factor: 36 } : one)),
+  };
+  refilled.render();
+  await refilled.save();
+  assert.equal(refilled.state.changes.length, 0);
+
+  // Cartons were counted, and another phone adds trays and pieces before it is saved.
+  const cartons: Product = { ...oil, unit: "کارتن", on_hand_milli: 3000 };
+  const growing = screen("CorrectSheet", cartons);
+  await growing.act(() => growing.all("Stepper")[0].props.onChange("2"));
+  growing.state.product = {
+    ...cartons,
+    on_hand_milli: 540000,
+    sizes: eggs.sizes!.filter((one) => !one.retired),
+  };
+  growing.render();
+  assert.ok(growing.text().includes(growing.words.sizesChanged));
+  assert.deepEqual(
+    growing.all("Stepper").map((n) => n.props.value),
+    ["3", "0", "0"],
+    "a fresh count starts with what Kaata has",
+  );
+  await growing.save();
+  assert.equal(growing.state.changes.length, 0);
+  assert.ok(growing.button().disabled);
+
+  // Kaata has 10 and 9 are counted, so one is missing. Two more are sold on another phone
+  // before it is saved: now it would be one more, and nobody has seen that.
+  const sold = screen("CorrectSheet", { ...oil, on_hand_milli: 10000 });
+  await sold.act(() => sold.all("Stepper")[0].props.onChange("9"));
+  assert.ok(sold.text().includes("− 1 کیلو"));
+  sold.state.product = { ...oil, on_hand_milli: 8000 };
+  sold.render();
+  await sold.save();
+  assert.equal(sold.state.changes.length, 0, "the first tap only shows it");
+  const count = balanceText("fa", oil, 8000);
+  assert.ok(
+    sold.all("Text").some((n) => n.props.children === say("fa", "stockChanged", { count })),
+  );
+  assert.ok(sold.text().includes("+ 1 کیلو") && sold.text().includes("9 کیلو"));
+  await sold.save();
+  assert.equal(sold.state.changes[0].delta_milli, 1000, "the next one saves what is shown");
+
+  const grouped = screen("CorrectSheet", oil);
+  await grouped.act(() => grouped.all("Stepper")[0].props.onChange("1,250"));
+  await grouped.save();
+  assert.equal(grouped.state.changes.length, 0);
+  assert.ok(grouped.text().includes("بدون کامه بنویسید: 1250"));
 
   const looking = screen("CorrectSheet", oil);
   looking.inventory.canManage = false;

@@ -80,6 +80,17 @@ assert.equal(
 );
 assert.equal(writeQuantity(sale, oilLine.key, "0").items.length, 2);
 assert.equal(writeQuantity(sale, oilLine.key, "").items.length, 2);
+// «1,250» can't be read. It is asked about: it takes no line away, and one more isn't 1.
+const typed = writeQuantity(sale, oilLine.key, "1,250");
+assert.equal(typed.items[0].quantity, "1,250");
+assert.equal(stepLine(typed, oilLine.key, 1).items[0].quantity, "1,250");
+assert.equal(stepLine(typed, oilLine.key, -1).items.length, 3);
+assert.equal(saleTotals(typed).unfinished?.key, oilLine.key);
+{
+  const line = lineOf(sale, eggs, piece)!;
+  const pieces = writeQuantity(sale, line.key, "1,250");
+  assert.equal(changeSize(pieces, line.key, eggs, carton).sale, pieces, "nothing gets lost");
+}
 let one = putOnBill(emptySale(), oil, undefined, "AFN");
 one = { ...one, customer: "احمد", customerId: "p1", discount: "5" };
 assert.deepEqual(stepLine(one, one.items[0].key, -1), emptySale());

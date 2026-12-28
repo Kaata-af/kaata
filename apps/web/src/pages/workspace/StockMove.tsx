@@ -14,6 +14,8 @@ import {
   activeSizes,
   balanceText,
   catalogCopy,
+  commaText,
+  correctionBasis,
   countsNow,
   prepareCorrection,
   prepareTrade,
@@ -133,6 +135,8 @@ export function StockTrade({
     const { name, currency } = product;
     if (!validTransactionDate(draft.date)) return setError(transactionsCopy[lang].invalidDate);
     if (!input) {
+      const grouped = commaText(lang, draft.quantity);
+      if (grouped) return setError(grouped);
       // Nothing written is no wrong number: say what to write, not how large it may be.
       if (!Number(draft.quantity)) return setError(say(lang, "writeQuantity", { name }));
       if (!Number(draft.price)) return setError(say(lang, "writePrice", { name }));
@@ -176,7 +180,10 @@ export function StockTrade({
             name={`${product.name}, ${unit}`}
             value={draft.quantity}
             least={least}
-            invalid={!!product.sizes && result.error === "invalidQty"}
+            invalid={
+              result.error === "invalidQty" &&
+              (!!product.sizes || !!commaText(lang, draft.quantity))
+            }
             focus
             onChange={(quantity) => update({ quantity })}
           />
@@ -275,9 +282,21 @@ export function StockCorrect({
   if (!busy && !again) resting.current = live;
   const product = resting.current;
 
+  const basis = correctionBasis(product);
+  const [begun, setBegun] = useState(basis);
+  // Another device added, changed or retired a size while this is open. What was written
+  // counted in the old ones, so it starts again.
+  if (basis.sizes !== begun.sizes) {
+    setBegun(basis);
+    setCounts(undefined);
+    setSizeId(activeSizes(product).at(-1)?.id);
+    // One of another size is not what somebody was about to save.
+    setQuantity(way === "count" ? "1" : "");
+    setError(c.sizesChanged);
+  }
+
   const sizes = activeSizes(product);
   const now = counts ?? countsNow(product);
-  // Another device can retire the chosen size, or add the first ones, while this is open.
   const chosen = sizes.some((size) => size.id === sizeId) ? sizeId : sizes.at(-1)?.id;
   const { after, change } = prepareCorrection(product, {
     way,
@@ -296,12 +315,23 @@ export function StockCorrect({
     };
   function submit() {
     if (again) return void sending.save(again);
-    if (!change)
+    if (!change) {
+      const typed = way === "count" ? Object.values(now) : [quantity];
       return setError(
-        way !== "count" && !Number(quantity)
-          ? say(lang, "writeQuantity", { name: product.name })
-          : copy.invalidQty,
+        commaText(lang, ...typed) ??
+          (way !== "count" && !Number(quantity)
+            ? say(lang, "writeQuantity", { name: product.name })
+            : copy.invalidQty),
       );
+    }
+    // Something was sold or bought while somebody counted. The difference is another one
+    // now, so it is shown before it is saved.
+    if (way === "count" && begun.on_hand_milli !== product.on_hand_milli) {
+      setBegun(basis);
+      return setError(
+        say(lang, "stockChanged", { count: balanceText(lang, product, product.on_hand_milli) }),
+      );
+    }
     if (!validTransactionDate(day)) return setError(transactionsCopy[lang].invalidDate);
     const note = way === "count" ? c.recount : reason.trim();
     if (!note) return setError(own ? copy.needReason : c.chooseReason);
@@ -368,7 +398,10 @@ export function StockCorrect({
                   least={0}
                   invalid={after === null}
                   focus={!index}
-                  onChange={clean((value: string) => setCounts({ ...now, [size]: value }))}
+                  onChange={clean((value: string) => {
+                    if (!counts) setBegun(basis);
+                    setCounts({ ...now, [size]: value });
+                  })}
                 />
               ),
             )}

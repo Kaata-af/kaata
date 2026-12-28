@@ -8,7 +8,7 @@ import {
   type DraftLine,
 } from "./bill-draft";
 import { catalogPriceText } from "./exchange-rate";
-import { formatQuantity, parseQuantity, type Product } from "./inventory-model";
+import { formatQuantity, parseQuantity, unreadableQuantity, type Product } from "./inventory-model";
 import {
   lineMilli,
   originalFactor,
@@ -83,7 +83,7 @@ export function putOnBill(
 /** One less than one takes the line off, as the minus in the list says. */
 export function stepLine(sale: SaleBill, key: number, by: 1 | -1): SaleBill {
   const line = sale.items.find((item) => item.key === key);
-  if (!line) return sale;
+  if (!line || unreadableQuantity(line.quantity)) return sale;
   const next = (parseQuantity(line.quantity) ?? 0) + by * 1000;
   if (next <= 0) return removeLine(sale, key);
   const quantity = formatQuantity(next);
@@ -91,7 +91,9 @@ export function stepLine(sale: SaleBill, key: number, by: 1 | -1): SaleBill {
 }
 
 export function writeQuantity(sale: SaleBill, key: number, value: string): SaleBill {
-  if (Number(value)) return patch(sale, key, { quantity: value });
+  // What can't be read stays in its field, which says why. It takes no line away.
+  if (parseQuantity(value) || unreadableQuantity(value))
+    return patch(sale, key, { quantity: value });
   // Nothing of a product is no line. What was typed by hand would be lost with it.
   return sale.items.find((line) => line.key === key)?.productId ? removeLine(sale, key) : sale;
 }
@@ -116,6 +118,7 @@ export function changeSize(sale: SaleBill, key: number, product: Product, sizeId
   if (!line || line.size_id === sizeId) return { sale, key };
   const other = lineOf(sale, product, sizeId);
   if (other) {
+    if ([line, other].some((item) => unreadableQuantity(item.quantity))) return { sale, key };
     const sum = (parseQuantity(other.quantity) ?? 0) + (parseQuantity(line.quantity) ?? 0);
     const quantity = formatQuantity(sum);
     if (!parseQuantity(quantity)) return { sale, key };
@@ -205,9 +208,11 @@ export function settleSale(sale: SaleBill, products: readonly Product[]) {
     const there = items[at];
     if (there.price !== next.price) repriced.push(next.name);
     const sum = (parseQuantity(there.quantity) ?? 0) + (parseQuantity(next.quantity) ?? 0);
+    // One that can't be read stays, so that the bill asks for it.
+    const unread = [there, next].find((item) => unreadableQuantity(item.quantity));
     items[at] = {
       ...(next.priceOverride && !there.priceOverride ? { ...next, key: there.key } : there),
-      quantity: sum ? formatQuantity(sum) : there.quantity,
+      quantity: unread?.quantity ?? (sum ? formatQuantity(sum) : there.quantity),
     };
     changed = true;
   }

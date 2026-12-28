@@ -9,7 +9,7 @@ import {
   type TextInputInstance,
   type TextInputProps,
 } from "react-native";
-import { calculatorFieldValue } from "../lib/calculator-field";
+import { calculatorFieldValue, decimalCommas, withoutCommas } from "../lib/calculator-field";
 import {
   calculatorDraft,
   rememberCalculation,
@@ -19,7 +19,8 @@ import {
 } from "../lib/calculator-input";
 import { colors } from "../lib/colors";
 import { rowDir, textDir, useIsRTL } from "../lib/direction";
-import { t } from "../lib/i18n";
+import { getLocale, t } from "../lib/i18n";
+import { say } from "../lib/stock-text";
 import { radius, space, TOUCH_MIN, typography } from "../lib/tokens";
 import { EntryCalculator } from "./EntryCalculator";
 import { EntrySaveBar, useCalculatorSave } from "./EntrySaveBar";
@@ -37,7 +38,7 @@ export type CalculatorTextInputProps = TextInputProps & {
 type Edit = { id: object; original: string; precision: number; draft: CalculatorDraft };
 
 function startDraft(value: string, precision: number, selectAll?: boolean) {
-  const draft = calculatorDraft(precision > 2 ? value.replace(/,/g, ".") : value);
+  const draft = calculatorDraft(precision > 2 ? decimalCommas(value) : value);
   return selectAll ? selectCalculation(draft, 0, draft.expression.length) : draft;
 }
 
@@ -245,6 +246,7 @@ function NumberCalculator({
   const selectionIntent = useRef(false);
   const { draft, precision } = edit;
   const result = calculatorFieldValue(draft.expression, precision, maxLength);
+  const number = result ? undefined : withoutCommas(draft.expression);
   return (
     <ProtectedModal visible transparent statusBarTranslucent onRequestClose={close}>
       <SheetBackdrop onDismiss={close} />
@@ -270,7 +272,7 @@ function NumberCalculator({
                 autoCapitalize="none"
                 onChangeText={(raw) => {
                   selectionIntent.current = true;
-                  update(calculatorDraft(precision > 2 ? raw.replace(/,/g, ".") : raw));
+                  update(calculatorDraft(precision > 2 ? decimalCommas(raw) : raw));
                 }}
                 onSelectionChange={({ nativeEvent: { selection } }) => {
                   if (!selectionIntent.current) return;
@@ -299,7 +301,9 @@ function NumberCalculator({
                 <Text style={[s.result, textDir(rtl)]} accessibilityLiveRegion="polite">
                   {result
                     ? `${result.rounded ? "≈" : "="} ${result.value}`
-                    : t("calculator.invalid")}
+                    : number
+                      ? say(getLocale(), "withoutComma", { number })
+                      : t("calculator.invalid")}
                 </Text>
               )}
             </View>

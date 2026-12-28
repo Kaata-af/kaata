@@ -12,9 +12,7 @@ import {
   type ReactNode,
 } from "react";
 import {
-  convertMilli,
   metalUnitLabel,
-  originalFactor,
   transactionTime,
   type InventoryRecord,
   type Movement,
@@ -28,6 +26,7 @@ import {
   heldSizes,
   howManyText,
   insertUnit,
+  keptSize,
   ladderSizes,
   likelyName,
   lostSizeLine,
@@ -39,7 +38,7 @@ import {
   sizeSentence,
   startLadder,
   stepHeld,
-  stockText,
+  stockInSizes,
   suggestedSizePrice,
   unevenMilli,
   unitSuggestions,
@@ -157,7 +156,7 @@ function SizesForm({
     [movements, product.id],
   );
   const held = useMemo(() => heldSizes(product, mine), [product, mine]);
-  const used = !!product.opening_milli || mine.length > 0;
+  const used = !!product.opening_milli || !!product.on_hand_milli || mine.length > 0;
   const uneven = product.sizes ? undefined : unevenMilli(ladder, product, mine);
   // First sizes that were thrown away can leave a change behind that was written in them.
   // Nothing can be saved over that, so it is named before anybody fills this in.
@@ -184,6 +183,7 @@ function SizesForm({
   // What the first count was written in holds as many as now, for good. The smallest one
   // holds nothing, so then every number stays free.
   const original = sizes?.find(({ id }) => id === ladder.original);
+  const stock = sizes && stockInSizes(lang, product, sizes);
   const fixes = used && !held.size && sizes && original && original.factor > 1;
 
   function change(next: SizeLadder) {
@@ -313,7 +313,7 @@ function SizesForm({
         ) : sizes && sizes.length > 1 ? (
           <>
             <strong className="stock-size-sentence">{sizeSentence(lang, sizes)}</strong>
-            <p>{say(lang, "stockThen", { count: stockThen(lang, product, sizes) })}</p>
+            {!!stock && <p>{say(lang, "stockThen", { count: stock })}</p>}
             {fixes && (
               <p className="stock-after-warning">
                 <Lock aria-hidden="true" />
@@ -333,18 +333,6 @@ const withUnit = (ladder: SizeLadder, id: string, fields: Partial<LadderUnit>): 
   ...ladder,
   units: ladder.units.map((unit) => (unit.id === id ? { ...unit, ...fields } : unit)),
 });
-const stockThen = (
-  lang: Parameters<typeof stockText>[0],
-  product: Product,
-  sizes: NonNullable<Product["sizes"]>,
-) => {
-  const then = { unit: product.unit, sizes };
-  return stockText(
-    lang,
-    then,
-    convertMilli(product.on_hand_milli, originalFactor(then), originalFactor(product)),
-  );
-};
 
 /** What is still missing, in the place where the answer will stand. */
 function Question({ ladder, held }: { ladder: SizeLadder; held: ReadonlySet<string> }) {
@@ -451,7 +439,6 @@ function Ladder({
     const at = units.indexOf(unit);
     // Without the smallest one, all that was counted in it would be wrong.
     if (at === last && held.size) return null;
-    const saved = held.has(unit.id) ? product.sizes?.find(({ id }) => id === unit.id) : undefined;
     const label = say(lang, "removeUnit", { unit: unit.name || c.unitName });
     return (
       <button
@@ -459,7 +446,7 @@ function Ladder({
         className="workspace-icon-button"
         aria-label={label}
         title={label}
-        onClick={() => onChange(removeUnit(ladder, at, saved))}
+        onClick={() => onChange(removeUnit(ladder, at, keptSize(product, held, unit.id)))}
       >
         <Icon name="close" />
       </button>

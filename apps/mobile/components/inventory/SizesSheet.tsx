@@ -144,7 +144,9 @@ export function SizesSheet({
     [product, inventory.movements],
   );
   const used =
-    !!product.opening_milli || inventory.movements.some((m) => m.product_id === product.id);
+    !!product.opening_milli ||
+    !!product.on_hand_milli ||
+    inventory.movements.some((m) => m.product_id === product.id);
   // First sizes that were thrown away can leave a change behind that was written in them.
   // Nothing can be saved over that, so it is named before anybody fills this in.
   const lost = lostSizeLine(product, [...inventory.records, ...inventory.book.rows]);

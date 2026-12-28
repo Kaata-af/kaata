@@ -1,6 +1,7 @@
 import {
   formatQuantity,
   parseQuantity,
+  unreadableQuantity,
   type AdjustmentInput,
   type Product,
 } from "./inventory-model";
@@ -31,11 +32,24 @@ export function countsNow(product: Product): Record<string, string> {
   );
 }
 
+/** What a correction was begun against: the sizes it is written in and what Kaata had.
+ *  Another device can change both while somebody is still counting. */
+export const correctionBasis = (product: Product) => ({
+  sizes: JSON.stringify([
+    product.unit,
+    ...activeSizes(product).map(({ id, name, factor }) => [id, name, factor]),
+  ]),
+  on_hand_milli: product.on_hand_milli,
+});
+
 function countedMilli(product: Product, counts: Record<string, string>): number | null {
   const sizes = product.sizes ? activeSizes(product) : [{ id: "", factor: 1 }];
   let sum = 0;
   for (const { id, factor } of sizes) {
-    const quantity = parseQuantity(counts[id]?.trim() || "0");
+    // A field that was emptied says that nothing is there. A size that nobody was asked
+    // about is not counted, and must never empty the stock.
+    if (counts[id] === undefined) return null;
+    const quantity = parseQuantity(counts[id].trim() || "0");
     if (quantity === null || (product.sizes && quantity % 1000)) return null;
     sum += convertMilli(quantity, factor);
   }
@@ -73,6 +87,7 @@ export function prepareCorrection(product: Product, draft: CorrectDraft): Correc
 
 /** One more or one less in a number field, never under `least` (in thousandths). */
 export function stepQuantity(value: string, by: 1 | -1, least = 0): string {
+  if (unreadableQuantity(value)) return value;
   const next = formatQuantity(Math.max(least, (parseQuantity(value) ?? 0) + by * 1000));
   return parseQuantity(next) === null ? value : next;
 }

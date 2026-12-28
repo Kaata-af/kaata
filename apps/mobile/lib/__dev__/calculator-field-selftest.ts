@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
-import { calculatorFieldValue as fieldValue } from "../calculator-field";
+import * as fields from "../calculator-field";
 import * as calculator from "../calculator-input";
+import { stockCopy } from "../stock-copy";
 import { compileUI, jsx, nodes, uiHooks } from "./ui-fixture";
+
+const fieldValue = fields.calculatorFieldValue;
 
 assert.deepEqual(fieldValue("", 2), { value: "", rounded: false });
 assert.deepEqual(fieldValue("200*32.5", 2), { value: "6500", rounded: false });
@@ -46,11 +49,12 @@ const { CalculatorTextInput } = compileUI("../../components/CalculatorTextInput"
     View: "View",
     useWindowDimensions: () => ({ height: 740 }),
   },
-  "../lib/calculator-field": { calculatorFieldValue: fieldValue },
+  "../lib/calculator-field": fields,
   "../lib/calculator-input": calculator,
   "../lib/colors": require("../colors"),
   "../lib/direction": { rowDir: () => null, textDir: () => null, useIsRTL: () => false },
-  "../lib/i18n": { t: (key: unknown) => key },
+  "../lib/i18n": { t: (key: unknown) => key, getLocale: () => "en" },
+  "../lib/stock-text": require("../stock-text"),
   "../lib/tokens": { radius: {}, space: {}, TOUCH_MIN: 44, typography: {} },
   "./EntryCalculator": { EntryCalculator: "Keypad" },
   "./EntrySaveBar": { EntrySaveBar: "EntrySaveBar", useCalculatorSave: () => formSave },
@@ -231,6 +235,43 @@ render();
 assert.equal(modal(), undefined, "a locked field closes its pad, with a currency too");
 editable = true;
 accessory = undefined;
+
+// A thousand that was pasted into a quantity is never 1.25. The pad says how to write it.
+precision = 3;
+render();
+open();
+const paste = (text: string) => {
+  nodes(hooks.tree)
+    .find((node) => node.props.testID === "number-calculator-expression")!
+    .props.onChangeText(text);
+  render();
+};
+const said = () =>
+  nodes(hooks.tree)
+    .filter((node) => node.type === "Text")
+    .map((node) => String(node.props.children).replace(/[\u200e\u200f\u2066-\u2069]/g, ""));
+const without = (number: string) => stockCopy.en.withoutComma.replace("{number}", number);
+for (const [text, number] of [
+  ["1,250", "1250"],
+  ["۱,۲۵۰", "1250"],
+  ["2 + 12,500", "12500"],
+]) {
+  paste(text);
+  assert.equal(keypad()!.nextDisabled, true, text);
+  assert.deepEqual(said(), [without(number)]);
+}
+for (const [text, result] of [
+  ["0,125", "0.125"],
+  ["1,5", "1.5"],
+  ["1250,500", "1250.500"],
+]) {
+  paste(text);
+  assert.equal(keypad()!.nextDisabled, false, text);
+  assert.deepEqual(said(), [`= ${result}`]);
+}
+modal()!.onRequestClose();
+precision = 12;
+render();
 
 const scopeHooks = uiHooks();
 let frame = 0;

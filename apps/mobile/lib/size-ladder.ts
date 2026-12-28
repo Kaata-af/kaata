@@ -212,18 +212,35 @@ export const misfit = (ladder: SizeLadder, held: ReadonlySet<string>) =>
       !ladder.steps[within.led === "above" ? i : i - 1],
   );
 
-/** The saved sizes that stock was counted in. How much they hold can't change any more. */
+/** The saved sizes that stock was counted in. How much they hold can't change any more.
+ *  Without the Daybook nobody sees the sales, but what is there tells that there were some. */
 export function heldSizes(
-  product: Pick<Product, "id" | "unit" | "sizes" | "opening_milli">,
+  product: Pick<Product, "id" | "unit" | "sizes" | "opening_milli" | "on_hand_milli">,
   movements: readonly Pick<Movement, "product_id" | "size_id">[],
 ): ReadonlySet<string> {
   const original = product.sizes?.find((size) => !size.retired && size.name === product.unit);
   if (!original) return new Set();
   const moved = movements.filter((movement) => movement.product_id === product.id);
   return new Set([
-    ...(product.opening_milli || moved.length ? [original.id] : []),
+    ...(product.opening_milli || product.on_hand_milli || moved.length ? [original.id] : []),
     ...moved.map((movement) => movement.size_id ?? original.id),
   ]);
+}
+
+/** A saved size as it stays on the product when its unit is taken away, or nothing when it
+ *  may simply go. The server also remembers what was sold in it and deleted since, and
+ *  refuses to lose it. So only a size that never left this device goes without a trace. */
+export function keptSize(
+  product: Pick<Product, "sizes" | "status" | "revision" | "server">,
+  held: ReadonlySet<string>,
+  id: string,
+): InventorySize | undefined {
+  const size = product.sizes?.find((item) => item.id === id);
+  if (!size || held.has(id)) return size;
+  if (product.status === "saved") return product.revision > 0 ? size : undefined;
+  const { server } = product;
+  const sent = server?.kind === "product" && server.sizes?.some((item) => item.id === id);
+  return sent ? size : undefined;
 }
 
 /** A change of this product in a size that it doesn't have. */
@@ -280,7 +297,7 @@ export function ladderSizes(
  *  written down before and doesn't come out even, or nothing. */
 export function unevenMilli(
   ladder: SizeLadder,
-  product: Pick<Product, "id" | "unit" | "opening_milli">,
+  product: Pick<Product, "id" | "unit" | "opening_milli" | "on_hand_milli">,
   movements: readonly Pick<Movement, "product_id" | "size_id" | "source_milli" | "delta_milli">[],
 ): number | undefined {
   const sizes = ladderSizes(ladder, { unit: product.unit, opening_milli: 0 });
@@ -291,6 +308,8 @@ export function unevenMilli(
     ...movements
       .filter((movement) => movement.product_id === product.id && !movement.size_id)
       .map((movement) => Math.abs(movement.source_milli ?? movement.delta_milli)),
+    // Without the Daybook the sales are missing here, but not in what is left.
+    Math.abs(product.on_hand_milli),
   ].find((milli) => (milli * factor) % 1000 !== 0);
 }
 

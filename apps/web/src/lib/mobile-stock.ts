@@ -25,6 +25,7 @@ export {
 export { inventoryReportCopy } from "../../../mobile/lib/inventory-report-copy";
 export {
   activeSizes,
+  correctionBasis,
   countsNow,
   prepareCorrection,
   stepQuantity,

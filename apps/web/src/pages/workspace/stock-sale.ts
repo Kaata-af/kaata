@@ -10,6 +10,7 @@ import {
   setBillRate,
   stockKey,
   toAsciiDigits,
+  unreadableQuantity,
   type BillDraft,
   type Product,
 } from "../../lib/mobile-domain";
@@ -22,7 +23,7 @@ import {
   settleSale,
   type SaleBill,
 } from "../../lib/mobile-sale";
-import { catalogCopy, say } from "../../lib/mobile-stock";
+import { catalogCopy, commaText, say } from "../../lib/mobile-stock";
 import type { WebPerson } from "../../lib/web-ledger";
 import type { Transaction, TransactionChange } from "../../lib/web-transactions";
 import { badRate } from "./exchange-quote";
@@ -66,6 +67,8 @@ export function addToSale(
   const currency =
     [product.currency, currencies[0]].find((code) => currencies.includes(code)) ?? "";
   const there = lineOf(sale, product, sizeId);
+  // What can't be read is asked about. It is never replaced by what comes on top.
+  if (there && unreadableQuantity(there.quantity)) return { problem: "invalidQuantity" };
   let next: WebSale = putOnBill(sale, product, sizeId, currency);
   if (!sale.items.length && last?.currency === next.currency)
     for (const [code, rate] of Object.entries(last.rates ?? {}))
@@ -149,7 +152,9 @@ function unfinished(draft: BillDraft, lang: Lang): SaleProblem | undefined {
   const line = saleTotals(draft).unfinished;
   return (
     line && {
-      text: say(lang, line.price.trim() ? "writeQuantity" : "writePrice", { name: line.name }),
+      text:
+        commaText(lang, line.quantity) ??
+        say(lang, line.price.trim() ? "writeQuantity" : "writePrice", { name: line.name }),
       line: line.key,
     }
   );

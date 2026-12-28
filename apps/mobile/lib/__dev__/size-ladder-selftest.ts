@@ -6,6 +6,7 @@ import {
   growLadder,
   insertUnit,
   heldSizes,
+  keptSize,
   ladderSizes,
   likelyName,
   nameChoices,
@@ -196,6 +197,7 @@ const [pc, tr, ct] = [randomUUID(), randomUUID(), randomUUID()];
 const sized: Product = {
   ...eggs,
   opening_milli: 0,
+  on_hand_milli: 0,
   sizes: [
     { id: pc, name: "دانه", factor: 1 },
     { id: tr, name: "پتنوس", factor: 30 },
@@ -213,6 +215,24 @@ assert.equal(heldSizes(sized, []).size, 0);
 assert.deepEqual([...heldSizes({ ...sized, opening_milli: 1000 }, [])], [ct]);
 assert.deepEqual([...heldSizes(sized, [moved(tr)])].sort(), [ct, tr].sort());
 assert.deepEqual([...heldSizes(sized, [moved()])], [ct]);
+// Without the Daybook nobody sees the sales, but there is stock.
+assert.deepEqual([...heldSizes({ ...sized, on_hand_milli: 360000 }, [])], [ct]);
+assert.deepEqual([...heldSizes({ ...sized, on_hand_milli: -5000 }, [])], [ct]);
+// The server remembers a sale that was deleted since, so a size it has seen always stays.
+const none: ReadonlySet<string> = new Set();
+const [, trays] = sized.sizes!;
+assert.equal(keptSize({ ...sized, revision: 1, status: "saved" }, none, tr), trays);
+assert.equal(
+  keptSize({ ...sized, revision: 1, status: "pending", server: sized }, none, tr),
+  trays,
+);
+assert.equal(
+  keptSize({ ...sized, revision: 1, status: "pending", server: eggs }, none, tr),
+  undefined,
+  "a size that was never sent leaves no trace",
+);
+assert.equal(keptSize({ ...sized, status: "pending" }, new Set([tr]), tr), trays);
+assert.equal(keptSize({ ...sized, revision: 1, status: "saved" }, none, "new"), undefined);
 const open = openLadder(sized, randomUUID);
 const held = heldSizes(sized, [moved()]);
 assert.deepEqual([stepHeld(open, held, 0), stepHeld(open, held, 1)], [true, true]);
@@ -279,5 +299,11 @@ const half = (step: string) => {
 assert.equal(half("6"), undefined);
 assert.equal(half("7"), 2500);
 assert.equal(half(""), undefined);
+{
+  // The same for somebody who sees what is left and not what was sold.
+  const next = growLadder(openLadder(eggs, randomUUID), "smaller", unit("پتنوس"));
+  next.steps[0] = "7";
+  assert.equal(unevenMilli(next, { ...eggs, on_hand_milli: 2500 }, []), 2500);
+}
 
 console.log("size ladder: factors, sentence, prices and limits ok");

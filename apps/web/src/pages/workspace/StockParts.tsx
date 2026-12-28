@@ -5,6 +5,7 @@ import { useI18n } from "../../lib/i18n";
 import {
   metalUnitLabel,
   parseQuantity,
+  unreadableQuantity,
   type Product,
   type RecordQuestion,
 } from "../../lib/mobile-domain";
@@ -95,7 +96,7 @@ export function Stepper({
   const { c } = useStockWords();
   const milli = parseQuantity(value);
   const form = least !== undefined;
-  const last = !form && (!milli || milli <= 1000);
+  const last = !form && !unreadableQuantity(value) && (!milli || milli <= 1000);
   return (
     <div className="pos-stepper" role="group" aria-label={`${c.quantity} · ${label}`}>
       <button

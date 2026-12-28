@@ -157,6 +157,17 @@ test("a size that was sold keeps its number, and the smallest can't go", () => {
   assert.doesNotMatch(html, /aria-label="Remove [^"]*(piece|carton)/);
 });
 
+test("without the Daybook the stock itself says that a size was counted in", () => {
+  const { opening_milli: _, ...rest } = sized;
+  const html = sizes("en", { ...rest, opening_milli: 0, on_hand_milli: 361_000 });
+  assert.match(read(html), /Your stock: 2 cartons, 1 piece/);
+  assert.doesNotMatch(html, /data-count/, "no number can be typed");
+  assert.doesNotMatch(html, /aria-label="Remove [^"]*piece/);
+  // More was sold than there was. That is no stock of one carton and one piece.
+  const short = sizes("en", { ...rest, opening_milli: 0, on_hand_milli: -181_000 });
+  assert.match(read(short), /Your stock: Below zero 1 carton, 1 piece/);
+});
+
 test("only the owner gives a kaata its first size", () => {
   const staff = { ledger: ledger("manager"), members: [{ role: "owner", name: "Karim" }] };
   const asked = read(sizes("en", plain, { ...staff, records: rows(plain) }));

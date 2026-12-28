@@ -17,7 +17,7 @@ import {
 } from "../../lib/inventory-report";
 import { inventoryReportCopy } from "../../lib/inventory-report-copy";
 import { productSearch, stockProblem } from "../../lib/inventory-view";
-import { moneyText, say, stockText } from "../../lib/stock-text";
+import { moneyText, say, signedText, stockText } from "../../lib/stock-text";
 import { datePresetRange, localDayStart, shiftLocalDay } from "../../lib/tally-date-filter";
 import { radius, space, TOUCH_MIN, typography } from "../../lib/tokens";
 import { formatTransactionAmount } from "../../lib/transaction-view";
@@ -207,7 +207,7 @@ export function ReportSheet({
                 return (
                   <View key={total} style={[s.line, row]}>
                     <Text style={[p.body, dir]}>{label}</Text>
-                    <Text style={s.total}>{ltrIsolate(amount)}</Text>
+                    <Text style={s.total}>{directedAmount(amount)}</Text>
                   </View>
                 );
               })}
@@ -368,8 +368,12 @@ function ValueRow({
   );
 }
 
+/** A count already reads in the language of the report. Only money goes from left to right. */
+const directedAmount = (amount: string) =>
+  /^[\u200e\u200f]/.test(amount) ? amount : ltrIsolate(amount);
+
 function ReportRow({ cells, kind }: { cells: string[]; kind: InventoryReportKind }) {
-  const { row, dir } = useLocaleText();
+  const { row, dir, locale } = useLocaleText();
   const [quantity, rate, amount] = cells.slice(-3);
   const moving = kind === "in" || kind === "out";
   return (
@@ -380,8 +384,7 @@ function ReportRow({ cells, kind }: { cells: string[]; kind: InventoryReportKind
           <>
             <Text style={[p.hint, dir]}>{`${cells[1]} · ${cells[2]}`}</Text>
             <Text style={[p.hint, dir]}>
-              {ltrIsolate(kind === "in" ? "+" : "−") +
-                ` \u2068${quantity}\u2069` +
+              {signedText(locale, kind === "in", quantity) +
                 (rate === "—" ? "" : " × " + ltrIsolate(rate))}
             </Text>
           </>

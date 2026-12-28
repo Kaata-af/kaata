@@ -95,16 +95,31 @@ const validDate = (s: string) =>
   /^(19|[2-9]\d)\d\d-\d\d-\d\d$/.test(s) &&
   new Date(s + "T00:00:00Z").toISOString().slice(0, 10) === s;
 
-export function parseQuantity(raw: string): number | null {
-  const s = raw
+const quantityText = (raw: string) =>
+  raw
     .trim()
     .replace(/[۰-۹٠-٩]/g, (d) => String(d.charCodeAt(0) & 15))
-    .replace(/[٫,]/g, ".");
+    .replace(/٫/g, ".");
+
+/** «1,250» is how Kaata itself writes a thousand, so it is never read as 1.25. As with
+ *  money nothing is guessed: this is the number without its commas, for the field to ask
+ *  for. «1,5», «0,250» and «1250,500» are decimals. */
+export function groupedQuantity(raw: string): string | undefined {
+  const s = quantityText(raw);
+  return /^(?!0+,)\d{1,3}(?:[,٬،]\d{3})+(?:\.\d*)?$/.test(s) ? s.replace(/[,٬،]/g, "") : undefined;
+}
+
+export function parseQuantity(raw: string): number | null {
+  if (groupedQuantity(raw)) return null;
+  const s = quantityText(raw).replace(/,/g, ".");
   const m = /^(?:(\d+)(?:\.(\d{0,3}))?|\.(\d{1,3}))$/.exec(s);
   if (!m) return null;
   const value = Number(m[1] || 0) * 1000 + Number((m[2] || m[3] || "").padEnd(3, "0"));
   return quantity(value) ? value : null;
 }
+/** Something is written that is no quantity. One more or one less can't start from it. */
+export const unreadableQuantity = (raw: string) => !!raw.trim() && parseQuantity(raw) === null;
+
 export function formatQuantity(milli: number) {
   if (!Number.isSafeInteger(milli)) throw new Error("Invalid quantity");
   const digits = String(Math.abs(milli)).padStart(4, "0");

@@ -105,6 +105,7 @@ export {
   inventoryView,
   parseTransactionStock,
   parseQuantity,
+  unreadableQuantity,
   formatQuantity,
   stockLines,
   stockTotal,

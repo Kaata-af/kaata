@@ -1,9 +1,9 @@
-import { originalFactor, splitQuantity, suggestPriceMinor } from "./inventory-units";
+import { originalFactor, suggestPriceMinor } from "./inventory-units";
 import { getCurrencyUnitForLocale } from "./currency-catalog";
 import { inventoryCopy } from "./inventory-copy";
-import { formatQuantity, type Movement, type Product } from "./inventory-model";
+import type { Movement, Product } from "./inventory-model";
 import { inventoryReportCopy } from "./inventory-report-copy";
-import { balanceText, productsText, say } from "./stock-text";
+import { balanceText, movementText, productsText, say, stockText } from "./stock-text";
 import { productSearch, stockProblem } from "./inventory-view";
 import { formatCalendarDate, type Calendar, type DateLocale as LocaleCode } from "./jalali";
 import { addCatalogCost } from "./sale-cost";
@@ -72,10 +72,6 @@ export const stockCost = (p: Product) =>
   addCatalogCost(0n, p.on_hand_milli, p.cost_minor, originalFactor(p));
 
 const name = (p: Product) => (p.sku ? p.name + " / " + p.sku : p.name);
-const units = (qty: number, p: Product) =>
-  splitQuantity(p, qty)
-    .map((part) => formatQuantity(part.qty_milli) + " " + part.name.trim().replace(/\s+/g, " "))
-    .join(" + ");
 const compare = (a: Product, b: Product) =>
   a.name.localeCompare(b.name) || a.sku.localeCompare(b.sku);
 
@@ -106,6 +102,8 @@ export function buildInventoryReport({
     minor === null ? "—" : formatTransactionAmount(minor) + " " + unit(currency);
   const title = c[kind];
   const moving = kind === "in" || kind === "out";
+  // Counts are said as everywhere else. Each number is held to its own unit and the whole
+  // reads in the language of the report, or units in two scripts would swap their numbers.
   const selected = productSearch(products, query).filter((p) => moving || !p.archived);
   const suffix = query.trim() ? " / " + c.filtered : "";
   if (kind === "prices") {
@@ -148,8 +146,7 @@ export function buildInventoryReport({
       const value = addLine(sums, p.currency, p.on_hand_milli, p.cost_minor, originalFactor(p));
       rows.push([
         name(p),
-        // «زیر صفر 6 دانه», as everywhere else. A minus changes its side with the language.
-        isBelowZero(p) ? balanceText(locale, p, p.on_hand_milli) : units(p.on_hand_milli, p),
+        balanceText(locale, p, p.on_hand_milli),
         money(p.cost_minor || null, p.currency) + (p.sizes && p.cost_minor ? " / " + p.unit : ""),
         money(value, p.currency),
       ]);
@@ -204,16 +201,14 @@ export function buildInventoryReport({
         name(p),
         formatCalendarDate(transactionTime(m.date), locale, calendar),
         source,
-        m.source_milli !== undefined
-          ? formatQuantity(sourceQty) + " " + (m.size ?? p.unit)
-          : units(qty, p),
+        m.source_milli !== undefined ? movementText(locale, p, m) : stockText(locale, p, qty),
         m.currency ? money(m.unit_minor || null, m.currency) : "—",
         m.currency ? money(value, m.currency) : "—",
       ]);
     }
     // An individual product has one fixed unit, even across price changes.
     if (selected.length === 1 && quantity > 0 && Number.isSafeInteger(quantity)) {
-      totals.push(stock.qty + "   " + units(quantity, selected[0]));
+      totals.push(stock.qty + "   " + stockText(locale, selected[0], quantity));
     }
     if (sums.size) notes.push(c.rates);
     if (missingRate) notes.push(c.unpriced);

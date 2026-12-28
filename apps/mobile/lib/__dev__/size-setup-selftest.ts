@@ -326,6 +326,42 @@ assert.equal(
   assert.ok(validateSizeChange(product, { ...product, sizes }, [{ milli: 2000 }]));
   assert.ok(validateSizeChange(product, { ...product, sizes }, [{ size_id: piece, milli: 5000 }]));
   assert.deepEqual(p.tap("حذف پتنوس").counts(), ["180"]);
+
+  // More was sold than there was. That is no stock of one carton and one piece.
+  assert.ok(
+    open({ ...product, on_hand_milli: -181000 })
+      .text()
+      .includes("موجودی شما: زیر صفر 1 کارتن، 1 دانه"),
+  );
+  // Whoever has no Daybook sees no sale here. The carton keeps its 180 all the same, and
+  // the page doesn't break over pieces that would not come out even.
+  const helper = open({ ...product, opening_milli: 0, on_hand_milli: 361000 });
+  assert.equal(helper.inputs().length, 0);
+  assert.ok(helper.text().includes("موجودی شما: 2 کارتن، 1 دانه"));
+}
+
+// The trays were sold once and that sale was deleted. The server still knows, so they stay
+// behind the scenes and the save goes through.
+{
+  const [piece, tray, carton] = [randomUUID(), randomUUID(), randomUUID()];
+  const p = open(
+    goods("دانه", {
+      sizes: [
+        { id: piece, name: "دانه", factor: 1 },
+        { id: tray, name: "پتنوس", factor: 30 },
+        { id: carton, name: "کارتن", factor: 180 },
+      ],
+    }),
+  );
+  p.tap("حذف پتنوس").save();
+  assert.deepEqual(
+    p.saved.at(-1)!.map(({ id, retired }) => [id, !!retired]),
+    [
+      [piece, false],
+      [carton, false],
+      [tray, true],
+    ],
+  );
 }
 
 // Before saving it says what really can't change any more, and nothing where all is free.

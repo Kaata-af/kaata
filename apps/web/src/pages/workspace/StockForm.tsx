@@ -13,6 +13,7 @@ import {
 } from "../../lib/mobile-domain";
 import {
   catalogCopy,
+  commaText,
   parsePrice,
   productSuggestions,
   say,
@@ -206,11 +207,11 @@ export function StockForm({
       ["name", longer(form.name, 100), copy.invalidProduct],
       ["price", price_minor === null, copy.invalidPrice],
       ["unit", longer(form.unit, 20), copy.invalidProduct],
-      ["opening", opening === null, copy.invalidQty],
+      ["opening", opening === null, commaText(lang, form.opening) ?? copy.invalidQty],
       ["cost", cost_minor === null, copy.invalidPrice],
       ["sku", longer(form.sku, 50), copy.invalidProduct],
       ["category", longer(form.category, 60), copy.invalidProduct],
-      ["low", low_milli === null, copy.invalidQty],
+      ["low", low_milli === null, commaText(lang, form.low) ?? copy.invalidQty],
     ];
     const problem = problems.find(([, is]) => is);
     if (problem) {

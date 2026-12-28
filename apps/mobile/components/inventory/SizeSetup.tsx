@@ -5,12 +5,13 @@ import { colors } from "../../lib/colors";
 import { getCurrencyLabel } from "../../lib/currency";
 import { inventoryCopy } from "../../lib/inventory-copy";
 import type { Product } from "../../lib/inventory-model";
-import { convertMilli, originalFactor, unitSuggestions } from "../../lib/inventory-units";
+import { unitSuggestions } from "../../lib/inventory-units";
 import { parsePrice } from "../../lib/inventory-view";
 import { fromMinorUnits } from "../../lib/money";
 import {
   growLadder,
   insertUnit,
+  keptSize,
   ladderSizes,
   likelyName,
   misfit,
@@ -29,7 +30,7 @@ import {
   moneyText,
   say,
   sizeSentence,
-  stockText,
+  stockInSizes,
 } from "../../lib/stock-text";
 import { radius, space, TOUCH_MIN, typography } from "../../lib/tokens";
 import { CalculatorTextInput } from "../CalculatorTextInput";
@@ -132,6 +133,7 @@ export function SizeSetup({
   // What the first count was written in holds as many as now, for good. The smallest one
   // holds nothing, so then every number stays free.
   const original = sizes?.find((size) => size.id === ladder.original);
+  const stock = sizes && stockInSizes(locale, product, sizes);
   const fixes = used && !held.size && sizes && original && original.factor > 1;
   const complete = !!sizes && sizes.length >= least && !uneven && !mispriced.size;
   return (
@@ -193,15 +195,12 @@ export function SizeSetup({
               const at = ladder.units.indexOf(unit);
               // Without the smallest one, all that was counted in it would be wrong.
               if (at === last && held.size) return null;
-              const saved = held.has(unit.id)
-                ? product.sizes?.find((size) => size.id === unit.id)
-                : undefined;
               return (
                 <IconButton
                   name="close"
                   label={say(locale, "removeUnit", { unit: unit.name || c.unitName })}
                   color={colors.textSubtle}
-                  onPress={() => onChange(removeUnit(ladder, at, saved))}
+                  onPress={() => onChange(removeUnit(ladder, at, keptSize(product, held, unit.id)))}
                 />
               );
             };
@@ -313,19 +312,9 @@ export function SizeSetup({
           <>
             <View style={s.result} accessibilityLiveRegion="polite">
               <Text style={[s.sentence, dir]}>{sizeSentence(locale, sizes)}</Text>
-              <Text style={[p.hint, dir]}>
-                {say(locale, "stockThen", {
-                  count: stockText(
-                    locale,
-                    { unit: product.unit, sizes },
-                    convertMilli(
-                      product.on_hand_milli,
-                      originalFactor({ unit: product.unit, sizes }),
-                      originalFactor(product),
-                    ),
-                  ),
-                })}
-              </Text>
+              {!!stock && (
+                <Text style={[p.hint, dir]}>{say(locale, "stockThen", { count: stock })}</Text>
+              )}
             </View>
             <View>
               <Heading

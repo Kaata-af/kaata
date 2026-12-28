@@ -10,7 +10,7 @@ import type { ExchangeRates } from "./exchange-rates";
 import { useRates } from "./exchange-rates-store";
 import { getLocale, t } from "./i18n";
 import { inventoryCopy } from "./inventory-copy";
-import type { Product } from "./inventory-model";
+import { parseQuantity, type Product } from "./inventory-model";
 import { ratesCopy } from "./rates-copy";
 import { saleBoard } from "./rates-model";
 import { isMetal } from "./receipt-method";
@@ -32,7 +32,7 @@ import {
   type SaleBill,
 } from "./sale-bill";
 import { readCurrencies, seenCurrencies } from "./seen-before";
-import { say } from "./stock-text";
+import { commaText, say } from "./stock-text";
 import { transactionCopy } from "./transaction-copy";
 import { transactionDay } from "./transaction-date";
 
@@ -144,9 +144,11 @@ export function useSale(inventory?: Inventory, account: string | null = null) {
     const { unfinished, totalMinor } = saleTotals(draft);
     if (unfinished)
       return void stop({
-        text: say(locale, unfinished.price.trim() ? "writeQuantity" : "writePrice", {
-          name: unfinished.name,
-        }),
+        text:
+          commaText(locale, unfinished.quantity) ??
+          say(locale, unfinished.price.trim() ? "writeQuantity" : "writePrice", {
+            name: unfinished.name,
+          }),
         line: unfinished.key,
       });
     // The money was counted by the total that stood there when the button was pressed.
@@ -280,7 +282,7 @@ export function useSale(inventory?: Inventory, account: string | null = null) {
     /** In the open bill the last one goes with "Remove from bill", so a number that was
      *  only cleared leaves the line as it was. */
     quantity(line: number, value: string) {
-      if (Number(value)) update(writeQuantity(latest(), line, value));
+      if (value.trim() && parseQuantity(value) !== 0) update(writeQuantity(latest(), line, value));
     },
     price: (line: number, value: string) => update(writePrice(latest(), line, value)),
     name(line: number, name: string) {

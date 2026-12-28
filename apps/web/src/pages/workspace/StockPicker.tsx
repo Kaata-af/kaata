@@ -10,6 +10,7 @@ import {
   type Product,
   type StockLine,
 } from "../../lib/mobile-domain";
+import { commaText } from "../../lib/mobile-stock";
 import type { TallyStock } from "../../lib/web-inventory";
 import type { ExchangeRates } from "../../lib/web-rates";
 import { badRate } from "./exchange-quote";
@@ -386,7 +387,7 @@ export function useStockPicker({
           !parseDrafts([d]),
       ) && (
         <p className="inventory-error" role="alert">
-          {t.invalid}
+          {commaText(lang, ...drafts.map((d) => d.quantity)) ?? t.invalid}
         </p>
       )}
       {showInventory && drafts.length < 50 && allowed && (

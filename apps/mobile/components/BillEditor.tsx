@@ -75,7 +75,7 @@ import { stockSource, type Product } from "../lib/inventory-model";
 import { originalSize, stockKey } from "../lib/inventory-units";
 import { projectedStock, sameStock, stockProblem } from "../lib/inventory-view";
 import { changeSize } from "../lib/sale-bill";
-import { balanceText } from "../lib/stock-text";
+import { balanceText, commaText } from "../lib/stock-text";
 import { useLedgerRefresh } from "../lib/ledger-events";
 import { fromMinorUnits } from "../lib/money";
 import { usePro } from "../lib/pro";
@@ -514,7 +514,9 @@ export function BillEditor({
         const item = calculateBill(priced).items[prepared.line - 1];
         const part = !item.name || Array.from(item.name).length > 100 ? "name"
           : !item.qty_milli ? "quantity" : "price";
-        fields.mark(part + (prepared.line - 1), message);
+        const grouped = part === "quantity" &&
+          commaText(getLocale(), priced.items[prepared.line - 1].quantity);
+        fields.mark(part + (prepared.line - 1), grouped || message);
       } else {
         const targets: Record<string, string> = {
           invalidNumber: "number", invalidCustomer: "name", invalidTotal: "price0",
