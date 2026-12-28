@@ -327,6 +327,17 @@ func TestCashbookMarksMatchLiveTally(t *testing.T) {
 		sharedRow.Source != "shared" || sharedRow.ID != shared || sharedRow.Direction != "in" || sharedRow.Pending != 0 || sharedRow.Method != nil {
 		t.Fatalf("incorrect cash sources: %+v", *page.Sources)
 	}
+	event(9, EventPersonArchived, map[string]any{})
+	result, err = f.svc.cashbook(ctx, book, owner, f.anchorDeviceID, "", "", 3, nil, cashbookReadOptions{sources: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	archived := result.(cashbookPage).Sources
+	if archived == nil || len(*archived) != 2 ||
+		(*archived)[0].RelationshipID != rel || (*archived)[1].RelationshipID != rel ||
+		(*archived)[0].Name != "Cash customer" || (*archived)[1].Name != "Cash customer" {
+		t.Fatalf("removed customer lost cash history: %+v", archived)
+	}
 	exec(`INSERT INTO inventory_records(vault_id,revision,base_revision,mutation_id,account_id,kind,id,data)
 		VALUES($1,2,0,gen_random_uuid(),$2,'shared',$3,'{"direction":"in","voided":false,"stock":[{"unit_minor":300}]}'::jsonb),
 			($1,3,0,gen_random_uuid(),$2,'private',gen_random_uuid(),'{"direction":"out","voided":true,"stock":[{}]}'::jsonb),

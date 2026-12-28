@@ -26,6 +26,7 @@ import { posSaleChange } from "./inventory-pos-model";
 import { StockHistory } from "./StockHistory";
 import { tallyWords } from "./tally-words";
 import { TransactionLine } from "./TransactionLine";
+import { withUnsentTallies } from "../../lib/web-cash-sources";
 import { privateSources } from "./use-book-tally";
 import { deletedText } from "./use-transaction-removal";
 
@@ -266,6 +267,35 @@ test("a private source uses exact IDs across removed customers and excludes dele
   assert.equal(map.get("one"), person);
   assert.equal(map.get("three")?.relationship_id, "other");
   assert.equal(map.has("two"), false);
+});
+
+test("cash history identifies a removed person even when another person has the same name", () => {
+  const removed = { name: "Ali", relationship_id: "right", user_id: "u", archived_at: 1 };
+  const sources = withUnsentTallies(
+    (["private", "shared"] as const).map((source) => ({
+      source,
+      id: source,
+      name: "",
+      relationship_id: "right",
+      direction: "in",
+      currency: "AFN",
+      amount_minor: 100,
+      occurred_at_ms: 1,
+      method: "cash",
+      pending: 0,
+    })),
+    {
+      people: [{ ...removed, user_id: "other", relationship_id: "other", archived_at: null }, removed],
+      entries: [],
+    } as unknown as WebLedger,
+    [],
+  );
+  assert.equal(sources.length, 2);
+  for (const source of sources) {
+    assert.equal(source.name, "Ali");
+    assert.equal(source.person_id, "u");
+    assert.equal(source.archived_at, 1);
+  }
 });
 
 test("every stock movement has a named opener without calculating an open panel", () => {

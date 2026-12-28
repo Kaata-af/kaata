@@ -10,15 +10,16 @@ import (
 )
 
 type cashSource struct {
-	Source      string  `json:"source"`
-	ID          string  `json:"id"`
-	Name        string  `json:"name"`
-	Direction   string  `json:"direction"`
-	Currency    string  `json:"currency"`
-	AmountMinor int64   `json:"amount_minor"`
-	OccurredAt  int64   `json:"occurred_at_ms"`
-	Method      *string `json:"method"`
-	Pending     int     `json:"pending"`
+	RelationshipID string  `json:"relationship_id,omitempty"`
+	Source         string  `json:"source"`
+	ID             string  `json:"id"`
+	Name           string  `json:"name"`
+	Direction      string  `json:"direction"`
+	Currency       string  `json:"currency"`
+	AmountMinor    int64   `json:"amount_minor"`
+	OccurredAt     int64   `json:"occurred_at_ms"`
+	Method         *string `json:"method"`
+	Pending        int     `json:"pending"`
 }
 
 // Project the financial fields the drawer uses. Closed and settled tallies
@@ -42,7 +43,8 @@ func readCashSources(ctx context.Context, tx pgx.Tx, vault string, stockTallies 
 			return "", false
 		}
 		person := p.Users[rel.UserBID]
-		if rel.ArchivedAt != nil || !visibleCustomer(person) {
+		// Removing a relationship keeps its past cash, including the name.
+		if !visibleCustomer(person) {
 			return "", true
 		}
 		return person.DisplayName, true
@@ -74,7 +76,7 @@ func readCashSources(ctx context.Context, tx pgx.Tx, vault string, stockTallies 
 		if entry.Type == "payment" {
 			direction = "in"
 		}
-		sources = append(sources, cashSource{Source: "private", ID: entry.ID, Name: name, Direction: direction,
+		sources = append(sources, cashSource{RelationshipID: entry.RelationshipID, Source: "private", ID: entry.ID, Name: name, Direction: direction,
 			Currency: currency, AmountMinor: amount, OccurredAt: entry.CreatedAt, Method: entry.ReceiptMethod})
 	}
 	rows, err := tx.Query(ctx, `SELECT p.relationship_id::text,e.id::text,
@@ -103,6 +105,7 @@ func readCashSources(ctx context.Context, tx pgx.Tx, vault string, stockTallies 
 		if row.AmountMinor > maxJavaScriptSafeInteger {
 			return nil, fmt.Errorf("cashbook shared tally amount is not representable: %s", row.ID)
 		}
+		row.RelationshipID = relationship
 		row.Name = name
 		sources = append(sources, row)
 	}

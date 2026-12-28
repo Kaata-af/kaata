@@ -481,7 +481,8 @@ export function Cashbook({
         : hawala
           ? hawalaCopy[lang].title
           : cash[row.kind];
-    const name = hawala ? undefined : row.name;
+    const privatePerson = row.source === "private" ? tally.people.get(row.id) : undefined;
+    const name = hawala ? undefined : row.name || privatePerson?.name;
     const key = row.source + ":" + row.id;
     const exchange = row.exchange && records.find((item) => cashKey(item) === key);
     const busy = !canMutate || !!saving;
@@ -525,12 +526,18 @@ export function Cashbook({
         } : { says: [words.edit("whyHawalaClosed", { owner: words.edit("ownerWord") })] };
       }
       if (row.source === "private" || row.source === "shared") {
-        const person = row.source === "private" && tally.people.get(row.id);
+        const person = privatePerson ??
+          ledger.people.find((p) => p.relationship_id === row.customer?.relationshipId);
         if (person && person.archived_at != null) {
           // The web ledger rejects writes to a removed customer, including deletes.
           return { more, says: [words.edit("cashOrphan", { name: person.name }),
             words.edit("whyRemoved", { name: person.name })],
-            start: onBringBack && recordBarButton({ action: "bringBack" }, words, () => onBringBack(person), { disabled: busy }) };
+            start: onOpenTally && {
+              label: words.edit("openTally"),
+              icon: "eye",
+              onPress: () => onOpenTally({ id: row.id, relationship_id: person.relationship_id }),
+            },
+            end: onBringBack && recordBarButton({ action: "bringBack" }, words, () => onBringBack(person), { disabled: busy }) };
         }
         const start = tally.button(row.id, row.source === "shared", currency, row.name);
         return { more, start, says: [

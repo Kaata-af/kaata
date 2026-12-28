@@ -43,7 +43,19 @@ export function withUnsentTallies(
       } else known().delete(shared);
     }
   }
-  return sources ? [...sources.values()] : saved;
+  // Use the current ledger for restore actions, including unsent removals.
+  // A shared tally is absent from ledger.entries, so use its exact relationship.
+  const people = new Map(ledger.people.map((p) => [p.relationship_id, p]));
+  return (sources ? [...sources.values()] : saved).map((source) => {
+    const person = source.relationship_id && people.get(source.relationship_id);
+    if (!person) return source;
+    return {
+      ...source,
+      name: person.name,
+      person_id: person.user_id,
+      archived_at: person.archived_at,
+    };
+  });
 }
 
 function sharedSource(ledger: WebLedger, op: SharedOperation): CashSource | undefined {
@@ -55,7 +67,8 @@ function sharedSource(ledger: WebLedger, op: SharedOperation): CashSource | unde
   return {
     source: "shared",
     id: change.entry.id,
-    name: known.archived_at == null ? known.name : "",
+    name: known.name,
+    relationship_id: known.relationship_id,
     direction: minor > 0 ? "out" : "in",
     currency: tab.currency,
     amount_minor: Math.abs(minor),
@@ -79,7 +92,8 @@ function tallySource(ledger: WebLedger, id: string): CashSource | undefined {
   return {
     source: "private",
     id,
-    name: person.archived_at == null ? person.name : "",
+    name: person.name,
+    relationship_id: person.relationship_id,
     direction: entry.type === "payment" ? "in" : "out",
     currency,
     amount_minor: minor,
