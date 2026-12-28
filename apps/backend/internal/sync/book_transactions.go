@@ -581,8 +581,9 @@ func saveTransaction(ctx context.Context, tx pgx.Tx, vault, account, id string, 
 		if current.Kind != input.Kind {
 			retained = nil
 		}
+		// prepareTransaction looked for this mutation before it let the save come here.
 		if err := checkStockProducts(ctx, tx, vault, input.Stock, retained); err != nil {
-			return bookTransaction{}, false, err
+			return bookTransaction{}, false, notSaved(err)
 		}
 	}
 	if input.Stock == nil {

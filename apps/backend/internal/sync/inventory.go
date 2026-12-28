@@ -365,6 +365,12 @@ func saveInventory(ctx context.Context, tx pgx.Tx, vault, account, kind, id stri
 	case !errors.Is(err, pgx.ErrNoRows):
 		return saved, false, err
 	}
+	var mutation string
+	defer func() {
+		if mutation != in.MutationID {
+			failure = notSaved(failure)
+		}
+	}()
 	if err := gold.Require(ctx, tx, account); err != nil {
 		return saved, false, err
 	}
@@ -378,7 +384,6 @@ func saveInventory(ctx context.Context, tx pgx.Tx, vault, account, kind, id stri
 		return saved, false, err
 	}
 	var revision int64
-	var mutation string
 	var oldData []byte
 	err = tx.QueryRow(ctx, `SELECT revision,mutation_id::text,data
  FROM inventory_records WHERE vault_id=$1::uuid AND kind=$2 AND id=$3::uuid AND is_current`, vault, kind, id).

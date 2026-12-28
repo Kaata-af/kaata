@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
@@ -107,6 +108,114 @@ func TestRepeatOfAChangedRecordSaysItWasSaved(t *testing.T) {
 				t.Fatalf("new work without Gold got %q", code)
 			}
 		})
+	}
+}
+
+// A sale got lost on its way, and its product left the list before it was sent
+// again. It has to be clear that nothing was stored, or the page that sells
+// keeps asking for the same sale and never opens again.
+func TestRefusedRepeatSaysItWasNotSaved(t *testing.T) {
+	f := newM2Fixture(t)
+	setGold(t, f, f.ownerAcct, true)
+	person := transferContacts(t, f, f.ownerAcct)[0]
+	requireAccepted(t, f.pushAs(t, f.ownerAcct, person), 1)
+	h := NewHandler(f.svc)
+	router := chi.NewRouter()
+	router.Use(auth.RequireSession(testJWTSecret))
+	router.Put("/{vault_id}/transactions/{id}", h.BookTransactions)
+	router.Put("/{vault_id}/transactions/{id}/bill", h.LinkedBill)
+	router.Post("/{vault_id}/transactions/checkouts/{checkout_id}", h.BookCheckout)
+	router.Put("/{vault_id}/inventory/{kind}/{id}", h.Inventory)
+	send := func(method, path string, body any, status int) (code string, saved int64, absent bool) {
+		t.Helper()
+		raw, _ := json.Marshal(body)
+		req := httptest.NewRequest(method, "/"+f.vaultID+path, bytes.NewReader(raw))
+		token, err := auth.SignSession(testJWTSecret, f.ownerAcct, f.anchorDeviceID, "google", "test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("X-Kaata-Currencies", "1")
+		req.Header.Set("X-Kaata-Tab-Group", "1")
+		req.Header.Set("X-Kaata-Inventory-Units", "2")
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != status {
+			t.Fatalf("%s got %d, want %d: %s", path, rec.Code, status, rec.Body)
+		}
+		var answer struct {
+			Code   string `json:"error_code"`
+			Saved  int64  `json:"saved_revision"`
+			Absent bool   `json:"not_saved"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &answer); err != nil {
+			t.Fatal(err)
+		}
+		return answer.Code, answer.Saved, answer.Absent
+	}
+	lost := func(method, path string, body any, conflict string) {
+		t.Helper()
+		if code, saved, absent := send(method, path, body, 409); code != conflict || saved != 0 || !absent {
+			t.Fatalf("%s answered %q, saved %d, not saved %v", path, code, saved, absent)
+		}
+	}
+
+	save := func(id string, revision int64, product inventoryInput) int64 {
+		t.Helper()
+		product.MutationID, product.BaseRevision = uuid.NewString(), revision
+		got, err := f.svc.inventory(t.Context(), f.vaultID, f.ownerAcct, f.anchorDeviceID, "product", id, 0, &product)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got.(inventoryRecord).Revision
+	}
+	riceID, teaID, eggsID := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	rice, tea, eggs := sampleProduct(), sampleProduct(), sampleProduct()
+	tea.Name, tea.SKU, tea.Currency = "Tea", "Tea-001", "USD"
+	piece, tray, carton := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	eggs.Name, eggs.SKU, eggs.Unit = "Eggs", "Eggs-001", "carton"
+	eggs.Sizes = []inventorySize{{ID: piece, Name: "piece", Factor: 1}, {ID: tray, Name: "tray", Factor: 30}, {ID: carton, Name: "carton", Factor: 180}}
+	riceRevision, eggsRevision := save(riceID, 0, rice), save(eggsID, 0, eggs)
+	save(teaID, 0, tea)
+	sale := func(line stockLine) transactionInput {
+		in := validTransaction()
+		line.Quantity, line.UnitMinor = 1000, in.AmountMinor
+		in.Stock = stockLines{line}
+		return in
+	}
+	arrived, first := "/transactions/"+uuid.NewString(), sale(stockLine{ProductID: riceID})
+	send(http.MethodPut, arrived, first, 200)
+	edit := sale(stockLine{ProductID: riceID})
+	edit.Note = "Paid in cash"
+	if err := f.pool.QueryRow(t.Context(), `SELECT revision FROM book_transactions WHERE mutation_id=$1`, first.MutationID).Scan(&edit.BaseRevision); err != nil {
+		t.Fatal(err)
+	}
+	send(http.MethodPut, arrived, edit, 200)
+
+	rice.Archived = true
+	save(riceID, riceRevision, rice)
+	eggs.Sizes = slices.Clone(eggs.Sizes)
+	eggs.Sizes[1].Retired = true
+	save(eggsID, eggsRevision, eggs)
+
+	lost(http.MethodPut, "/transactions/"+uuid.NewString(), sale(stockLine{ProductID: riceID}), "transaction_conflict")
+	lost(http.MethodPut, "/transactions/"+uuid.NewString(), sale(stockLine{ProductID: eggsID, sizeSnapshot: sizeSnapshot{tray, "tray", 30}}), "transaction_conflict")
+	checkout := uuid.NewString()
+	lost(http.MethodPost, "/transactions/checkouts/"+checkout, map[string]any{
+		"changes": []checkoutChange{checkoutSale(checkout, "USD", teaID), checkoutSale(checkout, "AFN", riceID)},
+	}, "transaction_conflict")
+	owed := linkedSale(person)
+	owed.Bill.Items[0].ProductID = riceID
+	owed.Stock = owed.Bill.stock()
+	event := billEvent(t, f, owed, EventEntryCreated, owed.Bill.EntryID)
+	lost(http.MethodPut, "/transactions/"+uuid.NewString()+"/bill", map[string]any{"transaction": owed, "event": event}, "transaction_conflict")
+	lost(http.MethodPut, "/inventory/adjustment/"+uuid.NewString(), map[string]any{
+		"base_revision": 0, "mutation_id": uuid.NewString(), "product_id": riceID, "delta_milli": -1000, "note": "Broken", "date": "2026-12-28",
+	}, "inventory_conflict")
+
+	// This one did arrive, and somebody changed it since. It is never called lost.
+	if code, saved, absent := send(http.MethodPut, arrived, first, 409); code != "transaction_conflict" || saved == 0 || absent {
+		t.Fatalf("a sale that arrived answered %q, saved %d, not saved %v", code, saved, absent)
 	}
 }
 
