@@ -3005,9 +3005,8 @@ async function postSignInHousekeeping(args: {
     }
   });
 
-  // Emit account_bound on first ever sign-in for this install. Idempotent
-  // at the local layer — appendAccountBound dedupes against the existing
-  // event_log row.
+  // Bind first sign-in and new work since sign-out. The append helper
+  // suppresses retries when the previous cutoff still covers our work.
   try {
     // ORDER BY HLC (pms, l, did) NOT appended_at: appended_at is the
     // local Date.now() at write time, which can drift backwards under
@@ -3015,8 +3014,9 @@ async function postSignInHousekeeping(args: {
     // system, so the retroactive cutoff must be the HLC-latest event,
     // otherwise a clock-anomaly write would land OUTSIDE the
     // re-attribution window even though it's causally before sign-in.
-    const last = await db.getFirstAsync<{ event_id: string; transfer_id?: string }>(
-      `SELECT event_id, CASE WHEN event_type='entry_created' AND json_valid(payload_json)
+    const last = await db.getFirstAsync<{ event_id: string; transfer_id?: string; local_device: string | null }>(
+      `SELECT event_id, CASE WHEN origin='local' AND actor_account_id IS NULL THEN device_id END AS local_device,
+          CASE WHEN event_type='entry_created' AND json_valid(payload_json)
           THEN json_extract(payload_json,'$.transfer_id') END AS transfer_id FROM event_log
         WHERE vault_id = ?
         ORDER BY hlc_physical_ms DESC, hlc_logical DESC, hlc_device_id DESC
@@ -3032,9 +3032,11 @@ async function postSignInHousekeeping(args: {
         accountId,
         // Synthetic zero-UUID when the log is empty — backend interprets
         // that as "no retroactive re-stamping needed."
-        // A pair needs its customers to have already synced. The binding
-        // itself is a signed, independently publishable cutoff in that case.
-        retroactiveThroughEventId: last?.transfer_id
+        // A transfer needs its customers first. An unsynced backup row
+        // signed by the old device cannot bootstrap a new device's cutoff
+        // either. The signed binding itself can be published independently.
+        retroactiveThroughEventId: last?.transfer_id ||
+          (last?.local_device && last.local_device !== await ensureInstallId())
           ? "binding"
           : (last?.event_id ?? "00000000-0000-0000-0000-000000000000"),
         vaultId,

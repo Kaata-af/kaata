@@ -1768,20 +1768,21 @@ export async function appendAccountBound(args: {
   retroactiveThroughEventId: string;
   vaultId: string;
 }): Promise<{ event_id: string } | null> {
-  // Idempotent at the local layer: don't emit a second account_bound for
-  // the same (target_id, vault_id, account_id) tuple. The account_id is
-  // load-bearing on the dedup key because a user may sign out and then
-  // sign in with a DIFFERENT Google account on the same install/vault —
-  // each switch must emit a fresh account_bound so the backend can
-  // re-attribute the events authored under the new account, even though
-  // the local-self user (fromUserId) is the same physical row.
+  // Signing back in needs another cutoff only for work signed locally
+  // while signed out. Do not claim a relayed event or widen a binding on
+  // an ordinary session refresh.
   const db = await getDb();
   const existing = await db.getFirstAsync<{ event_id: string }>(
-    `SELECT event_id FROM event_log
-      WHERE event_type = 'account_bound'
-        AND target_id  = ?
-        AND vault_id   = ?
-        AND actor_account_id = ?
+    `SELECT b.event_id FROM event_log b
+      WHERE b.event_type = 'account_bound'
+        AND b.target_id = ? AND b.vault_id = ? AND b.actor_account_id = ?
+        AND NOT EXISTS (
+          SELECT 1 FROM event_log e
+          WHERE e.vault_id=b.vault_id AND e.author_user_id_local_only=b.target_id
+            AND e.origin='local' AND e.actor_account_id IS NULL AND e.event_sig_b64 IS NOT NULL
+            AND e.server_acked_at IS NULL AND e.rejected_at IS NULL AND e.tombstone_reason IS NULL
+            AND (e.hlc_physical_ms,e.hlc_logical,e.hlc_device_id) >
+                (b.hlc_physical_ms,b.hlc_logical,b.hlc_device_id))
       LIMIT 1`,
     args.fromUserId,
     args.vaultId,

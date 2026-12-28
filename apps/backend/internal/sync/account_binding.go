@@ -32,7 +32,7 @@ import (
 //        - the HLC of the event identified by retroactive_through_event_id
 //          is >= E's HLC (event E is at or before the cut-off).
 //
-//   2. We scan the earliest 10 account_bound events in the vault by HLC
+//   2. We scan the earliest 10 bindings at or after E in the vault by HLC
 //      and pick the FIRST (earliest by HLC) whose cut-off covers E. Reason:
 //      a later account_bound (different google_sub) MAY have re-bound on
 //      this device; that later binding cannot retroactively claim events
@@ -224,10 +224,11 @@ func scanBindings(
 		  FROM events
 		 WHERE vault_id   = $1::uuid
 		   AND event_type = 'account_bound'
+		   AND (hlc_physical_ms, hlc_logical, hlc_device_id) >= ($2, $3, $4::uuid)
 		 ORDER BY hlc_physical_ms ASC, hlc_logical ASC, hlc_device_id ASC
 		 LIMIT 10
 	`
-	rows, err := tx.Query(ctx, q, vaultID)
+	rows, err := tx.Query(ctx, q, vaultID, evtPMS, evtLogical, evtDeviceID)
 	if err != nil {
 		return uuid.Nil, false, fmt.Errorf("scan account_bound events: %w", err)
 	}
@@ -279,10 +280,11 @@ func scanBindingsPool(
 		  FROM events
 		 WHERE vault_id   = $1::uuid
 		   AND event_type = 'account_bound'
+		   AND (hlc_physical_ms, hlc_logical, hlc_device_id) >= ($2, $3, $4::uuid)
 		 ORDER BY hlc_physical_ms ASC, hlc_logical ASC, hlc_device_id ASC
 		 LIMIT 10
 	`
-	rows, err := pool.Query(ctx, q, vaultID)
+	rows, err := pool.Query(ctx, q, vaultID, evtPMS, evtLogical, evtDeviceID)
 	if err != nil {
 		return uuid.Nil, false, fmt.Errorf("scan account_bound events: %w", err)
 	}
