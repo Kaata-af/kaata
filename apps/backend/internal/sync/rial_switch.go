@@ -66,9 +66,17 @@ var errRialDenied = errors.New("Rial switch unavailable")
 
 func (s *Service) prepareRial(ctx context.Context, tx pgx.Tx, vault, from string, undo bool, offset int) (*rialPlan, error) {
 	var cur, def, legacy string
-	var used bool
-	if err := tx.QueryRow(ctx, `SELECT currency,default_entry_currency,legacy_currency,(`+rialUsedSQL+`)
-      FROM vaults WHERE vault_id=$1`, vault).Scan(&cur, &def, &legacy, &used); err != nil {
+	// Preserve the original web-only test until the rollout is explicitly enabled.
+	var used, web bool
+	if err := tx.QueryRow(ctx, `SELECT currency,default_entry_currency,legacy_currency,(`+rialUsedSQL+`),
+ NOT EXISTS(SELECT 1 FROM vault_members m WHERE m.vault_id=$1 AND m.revoked_at IS NULL AND m.accepted_at IS NOT NULL AND
+ (NOT EXISTS(SELECT 1 FROM installs i WHERE i.account_id=m.account_id AND i.platform='web')
+ OR EXISTS(SELECT 1 FROM installs i WHERE i.account_id=m.account_id AND i.platform IS DISTINCT FROM 'web')))
+ AND NOT EXISTS (SELECT 1 FROM vault_devices d LEFT JOIN installs i ON i.install_id=d.device_id
+ WHERE d.vault_id=$1 AND i.platform IS DISTINCT FROM 'web')
+ AND NOT EXISTS(SELECT 1 FROM events e LEFT JOIN installs i ON i.install_id=e.device_id
+ WHERE e.vault_id=$1 AND i.platform IS DISTINCT FROM 'web')
+ FROM vaults WHERE vault_id=$1`, vault).Scan(&cur, &def, &legacy, &used, &web); err != nil {
 		return nil, err
 	}
 	events, seq, err := loadVaultEvents(ctx, tx, vault)
@@ -116,7 +124,7 @@ func (s *Service) prepareRial(ctx context.Context, tx pgx.Tx, vault, from string
 		return nil, err
 	}
 	var reviewPhones []string
-	preview.PhonesClosed = len(preview.Phones) > 0 && !s.rialPhones
+	preview.PhonesClosed = (!web || len(preview.Phones) > 0) && !s.rialPhones
 	if preview.PhonesClosed {
 		w.block(vault, "phone")
 	}

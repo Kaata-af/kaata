@@ -78,4 +78,6 @@ func TestRialPhoneReadiness(t *testing.T) {
 	check("sync", true)
 	run("INSERT INTO auth_credentials(install_id,account_id,provider,provider_sub,revoked_at) VALUES($1,$2,'google','fixture',now())", phone, owner)
 	check("", false)
+	f.svc.EnableRialPhones(false)
+	check("", true) // Historical Android events still require the rollout flag.
 }
