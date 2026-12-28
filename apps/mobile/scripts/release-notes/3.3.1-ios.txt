@@ -2,7 +2,6 @@
 • Buy by the carton, sell by the piece. The stock counts both.
 • Give each customer a number, and find them by it.
 • Move a balance to another customer.
-• Turn old Rial entries into Toman, and back.
 • The form closes as soon as an entry is saved, so you can write one after another without waiting.
 • Statements list tallies by date.
 • A clearer Backup page, and Home shows when everything is saved.

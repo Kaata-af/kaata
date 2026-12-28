@@ -3,7 +3,6 @@
 • Buy by the carton, sell by the piece. The stock counts both.
 • Give each customer a number, and find them by it.
 • Move a balance to another customer.
-• Turn old Rial entries into Toman, and back.
 • Statements list tallies by date.
 • A clearer Backup page, and Kaata starts reliably during a backup.
 • “Start fresh” warns before it deletes unsent entries.
