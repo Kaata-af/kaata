@@ -185,3 +185,12 @@ test("the outbox freezes simultaneous adds, signs corrections and recognizes a l
     browser.restore();
   }
 });
+
+test("the number of a removed customer does not empty the list", () => {
+  const people = [person("Ahmad"), person("Karim"), { ...person("Gone", "25"), archived_at: 2 }];
+  const names = (query: string, archived?: boolean) =>
+    peopleInView(people, new Map(), query, "all", "en", { sort: "name_asc", archived }).map((p) => p.name);
+  assert.deepEqual(names("25"), ["Ahmad", "Karim"]);
+  assert.deepEqual(names("025"), []);
+  assert.deepEqual(names("25", true), ["Gone"]);
+});

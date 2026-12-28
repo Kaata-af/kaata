@@ -148,12 +148,14 @@ export function peopleInView(
     person.is_settled === true && !options.keepSettledIds?.has(person.relationship_id);
   let needle = asciiDigits(query).trim().toLocaleLowerCase(locale);
   const rank = numberSearch(needle, options.showNumbers !== false);
+  const inThisList = (person: WebPerson) => (person.archived_at != null) === !!options.archived;
   // One or two digits can also be the start of a phone number. With no such
-  // name, the list stays as it is.
-  if (rank && needle.replace(/\D/g, "").length < 3 && !people.some(rank)) needle = "";
+  // name in this list, the list stays as it is.
+  if (rank && needle.replace(/\D/g, "").length < 3 && !people.some((p) => inThisList(p) && rank(p)))
+    needle = "";
   return people
     .filter((person) => {
-      if ((person.archived_at != null) !== !!options.archived) return false;
+      if (!inThisList(person)) return false;
       if (!needle && !options.archived && inSettledList(person) &&
         options.hiddenSettledIds?.has(person.relationship_id)) return false;
       if (options.group === null && person.group_ids?.length) return false;
