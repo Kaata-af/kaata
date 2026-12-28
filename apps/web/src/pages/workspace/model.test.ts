@@ -397,6 +397,14 @@ test("unknown shared balances cannot appear settled and contact search normalize
   assert.equal(peopleInView(people, new Map(), "۷۰۰", "all")[0].name, "Ahmad");
 });
 
+test("statement CSV uses business dates even when a tally was entered later", () => {
+  const csv = statementCSV(person("a"), [
+    entry("1", "a", "12", { created_at: 200, recorded_at_ms: 200, note: "second" }),
+    entry("2", "a", "10", { created_at: 100, recorded_at_ms: 300, note: "first" }),
+  ]);
+  assert.ok(csv.indexOf("first") >= 0 && csv.indexOf("first") < csv.indexOf("second"));
+});
+
 test("CSV identifies current, settled and disputed history across currencies and safely localizes exports", () => {
   const contact = person("a", { name: '=HYPERLINK("bad")' });
   const rows = [

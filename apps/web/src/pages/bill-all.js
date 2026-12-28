@@ -7,33 +7,61 @@
 // as a plain <script>. Comments stay on lines of their own, and nothing is
 // imported.
 
-// `books` has each currency's tallies: `current` is what the bill shows of it,
-// `all` has the settled ones too. A closed list goes by date, like the list of
-// one currency. An open one goes by when a tally was recorded, because the
-// lines that rule off settled tallies stand in that order.
+// Recording time determines which settlement covers a tally. Within each
+// period show the business dates, even on bills sent by older phones.
 export function mergeTallies(books, open) {
+  const lists = books.map((book, from) => {
+    const rows = (open ? book.all : book.current).map((row, place) => ({
+      kind: "entry",
+      from,
+      place,
+      at: row.entry.date,
+      row,
+      settled: book.boundary != null && row.at <= book.boundary,
+    }));
+    const newest = (a, b) => b.at - a.at || a.place - b.place;
+    if (!open || !book.boundaries.length) return rows.sort(newest);
+    rows.sort((a, b) => b.row.at - a.row.at);
+    const list = [];
+    let start = 0;
+    for (const at of [...book.boundaries].sort((a, b) => b - a)) {
+      let end = start;
+      while (end < rows.length && rows[end].row.at > at) end++;
+      if (end === rows.length) break;
+      if (end === start && list.length) continue;
+      list.push(...rows.slice(start, end).sort(newest));
+      list.push({ kind: "marker", from, place: -1, at });
+      start = end;
+    }
+    return list.concat(rows.slice(start).sort(newest));
+  });
+  // Merge the next available dates without crossing a currency's own markers.
+  const next = lists.map(() => 0);
   const items = [];
-  books.forEach((book, from) => {
-    (open ? book.all : book.current).forEach((row, place) => {
-      const settled = book.boundary != null && row.at <= book.boundary;
-      const at = open ? row.at : row.entry.date;
-      items.push({ kind: "entry", from, place, at, row, settled });
+  for (;;) {
+    let best;
+    lists.forEach((list, i) => {
+      const item = list[next[i]];
+      if (item && (!best || item.at > best.at)) best = item;
     });
-    if (open) book.boundaries.forEach((at) => items.push({ kind: "marker", from, place: -1, at }));
+    if (!best) return items;
+    items.push(best);
+    next[best.from]++;
+  }
+}
+
+// Historical rows run oldest first. Markers refer to positions in the saved
+// snapshot, so split before sorting and leave the markers in those positions.
+export function historicalEntries(entries, markers) {
+  const ordered = [];
+  let start = 0;
+  entries.forEach((entry, i) => {
+    if (markers.has(i) || i === entries.length - 1) {
+      ordered.push(...entries.slice(start, i + 1).sort((a, b) => a.date - b.date));
+      start = i + 1;
+    }
   });
-  items.sort((a, b) => b.at - a.at || a.from - b.from || a.place - b.place);
-  // A line without older tallies of its currency rules off nothing, and two in
-  // a row say the same thing.
-  const last = {};
-  const ruled = {};
-  items.forEach((item, index) => {
-    if (item.kind === "entry") last[item.from] = index;
-  });
-  return items.filter((item, index) => {
-    const kept = item.kind === "entry" || (index < last[item.from] && !ruled[item.from]);
-    ruled[item.from] = item.kind === "marker";
-    return kept;
-  });
+  return ordered;
 }
 
 // `rates` is the answer of GET /v1/shared/rates: what `count` of `unit` come to

@@ -23,6 +23,7 @@ import {
   aboutTotal,
   bySource,
   daysAgo,
+  historicalEntries,
   mergeTallies,
   priceText,
   readRates,
@@ -664,32 +665,11 @@ type StatementView = ReturnType<typeof readStatement>;
 
 /** The tallies on the page for one currency, with its settled history open or closed. */
 function statementItems(view: StatementView, open: boolean): Item[] {
-  const collapsed = view.coherent && !open;
-  const shownRows = open ? view.all : view.current;
-  const entry = ({ entry, key, at }: Recorded): Item => ({
-    kind: "entry",
-    key,
-    entry,
-    settled: view.boundary != null && at <= view.boundary,
-  });
-  if (collapsed || view.boundaries.length === 0) return shownRows.map(entry);
-  // Expanded history interleaves each dated ruled-off line at its
-  // chronological position (entries arrive newest-first) — the visible
-  // lines of a paper khata, not one continuous list. Adjacent markers
-  // (concurrent double-settle artifact) collapse to one.
-  const lines = [...view.boundaries].sort((a, b) => b - a);
-  const items: Item[] = [];
-  let next = 0;
-  for (const row of [...shownRows].sort((a, b) => b.at - a.at)) {
-    while (next < lines.length && lines[next] >= row.at) {
-      if (items[items.length - 1]?.kind !== "marker") {
-        items.push({ kind: "marker", key: "m" + lines[next], date: lines[next] });
-      }
-      next += 1;
-    }
-    items.push(entry(row));
-  }
-  return items;
+  return mergeTallies([view], open || !view.coherent).map((item): Item =>
+    item.kind === "marker"
+      ? { kind: "marker", key: "m" + item.at, date: item.at }
+      : { kind: "entry", key: item.row.key, entry: item.row.entry, settled: item.settled },
+  );
 }
 
 /** The first letter of the shop's name, for the round mark beside it. */
@@ -1628,7 +1608,7 @@ function HistoricalLedger({
     | { kind: "marker"; date: number }
   )[] = [];
   if (markers.has(-1)) items.push({ kind: "marker", date: markers.get(-1)! });
-  for (const [position, entry] of group.entries.entries()) {
+  for (const [position, entry] of historicalEntries(group.entries, markers).entries()) {
     minor += (entry.type === "payment" ? -1 : 1) * Math.round(entry.amount * 100);
     items.push({ kind: "entry", entry, balance: minor / 100 });
     if (markers.has(position)) items.push({ kind: "marker", date: markers.get(position)! });

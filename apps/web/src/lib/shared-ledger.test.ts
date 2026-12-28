@@ -622,7 +622,7 @@ test("v3 shares entry and clearance limits across current/history while preservi
   assert.equal(parseSharedLedger(old), old, "v2 retains its original per-section marker bound");
 });
 
-test("actual v3 SPA keeps current100 separate and honors saved history order and clearance anchors", () => {
+test("v3 bills keep current totals separate and sort history inside clearance anchors", () => {
   const bill = historyFixture();
   const html = render(parseSharedLedger(bill)!);
   const historicalAt = html.indexOf('aria-label="Before this shared account"');
@@ -654,11 +654,12 @@ test("actual v3 SPA keeps current100 separate and honors saved history order and
     historical.includes(formatBillDate(historyDay(1), "en", "gregorian", 0)),
     "edited earlier business date stays displayed",
   );
-  assert.ok(
-    historical.includes("70 USD") &&
-      historical.includes("-0.10 USD") &&
-      historical.includes("-0.05 USD"),
-  );
+  const gave = historical.indexOf("closed-gave");
+  const paid = historical.indexOf("closed-received");
+  assert.ok(gave >= 0 && gave < paid, "the earlier business date comes first");
+  assert.ok(historical.includes("70 USD"));
+  assert.match(historical.slice(gave, paid), />0\.05 USD</);
+  assert.match(historical.slice(paid), />-0\.05 USD</);
   assert.ok(!html.includes("169.95"), "historical balances never join the current headline");
   assert.ok(historical.includes("Earlier shared account"));
   for (const [locale, title] of [

@@ -145,8 +145,9 @@ function projectRows(source: readonly StatementRow[], options: NormalizedExportO
       // backdated tally). Its partial running balance is not a clearance.
       // Full history retains the actual boundaries; selected periods show
       // transactions and the correctly computed opening/closing balances.
-      if (!options.period)
-        rows.push({ ...row, balanceAfter: options.detail === "detailed" ? balance : row.balanceAfter });
+      // A backdated tally can precede this marker in the summary. The marker
+      // moves no money, so keep the running balance of the displayed rows.
+      if (!options.period) rows.push({ ...row, balanceAfter: balance });
       continue;
     }
     if (!within(row.entry.created_at, options)) continue;

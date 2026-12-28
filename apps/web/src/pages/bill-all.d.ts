@@ -19,6 +19,10 @@ export function mergeTallies<Row extends { at: number; entry: { date: number } }
   books: readonly BillBook<Row>[],
   open: boolean,
 ): MergedTally<Row>[];
+export function historicalEntries<Entry extends { date: number }>(
+  entries: readonly Entry[],
+  markers: ReadonlyMap<number, number>,
+): Entry[];
 export function aboutAmount(
   amount: number,
   from: string,

@@ -134,7 +134,8 @@ assert.deepEqual(
   [["old", 100], ["backdated", 90], ["selected", 130], ["pending", 130],
     ["accepted", 125], ["rejected", 125], "settled"],
 );
-assert.equal(all.rows[6].balanceAfter, 140, "the settlement retains its recorded balance");
+assert.equal(all.rows[6].balanceAfter, 125, "a marker does not change the displayed running balance");
+assert.equal(source.rows[2].balanceAfter, 140, "the saved settlement is unchanged");
 assert.equal(scopePersonStatement(source, { detail: "detailed" }).rows[2].kind, "settled");
 
 const sameTime = scopePersonStatement({

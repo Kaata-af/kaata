@@ -889,7 +889,9 @@ body{margin:0;background:#fff;text-rendering:optimizeLegibility}
       var open = false, drawn = false;
       // quiet is for printing: nothing may still be moving when the page is taken.
       function render(quiet){
-        var list = open ? all.slice().sort(function(a,b){ return recordedAt(b)-recordedAt(a); }) : current;
+        var list = open ? all : current;
+        var items = mergeTallies([{all: all.map(recorded), current: current.map(recorded),
+          boundaries: bounds, boundary: boundary}], open || !coherent);
         counts[index] = countSides([list].concat(history.map(function(group){ return group.entries; })));
         mixed[index] = isMixed(list);
         if(index === at) showPicked();
@@ -900,20 +902,10 @@ body{margin:0;background:#fff;text-rendering:optimizeLegibility}
         // Fresh page right after settling: the statement already says
         // "all settled" — no empty-state line here, just the history toggle.
         if(!list.length){ html = settled.length ? '' : '<div class="empty">'+esc(L.empty)+'</div>'; }
-        else if(open && bounds.length){
-          // Interleave each ruled-off line at its chronological position
-          // (adjacent markers from a concurrent double-settle collapse to one).
-          var bi = 0, lastWasMarker = false;
-          for(var k=0;k<list.length;k++){
-            while(bi < bounds.length && bounds[bi] >= recordedAt(list[k])){
-              if(!lastWasMarker){ html += markerHtml(bounds[bi], added(true)); lastWasMarker = true; }
-              bi++;
-            }
-            html += rowHtml(list[k], cur, sectioned, added(boundary != null && recordedAt(list[k]) <= boundary));
-            lastWasMarker = false;
-          }
-        }
-        else { for(var k2=0;k2<list.length;k2++){ html += rowHtml(list[k2], cur, sectioned); } }
+        else items.forEach(function(item){
+          html += item.kind === 'marker' ? markerHtml(item.at, added(true))
+            : rowHtml(item.row.entry, cur, sectioned, added(open && item.settled));
+        });
         if(settled.length) html += historyButton(open, chapters);
         el.innerHTML = html;
         if(drawn) el.setAttribute('data-still', '');
@@ -939,16 +931,19 @@ body{margin:0;background:#fff;text-rendering:optimizeLegibility}
         addPart(index, heading, true);
         var archived = document.createElement('div'); archived.className = 'rows historical-rows';
         if(lacks){ heading.setAttribute('data-lacks', lacks); archived.setAttribute('data-lacks', lacks); }
-        var markers = new Map();
-        (group.settlements || []).forEach(function(marker){ markers.set(marker.after_entry_id, marker.date); });
+        var markers = new Map(), positions = new Map();
+        group.entries.forEach(function(entry, i){ positions.set(entry.id, i); });
+        (group.settlements || []).forEach(function(marker){
+          markers.set(marker.after_entry_id == null ? -1 : positions.get(marker.after_entry_id), marker.date);
+        });
         var historyHtml = '<div class="histnote">' + esc(historyCopy.note) + '</div>';
-        if(markers.has(null)) historyHtml += markerHtml(markers.get(null));
+        if(markers.has(-1)) historyHtml += markerHtml(markers.get(-1));
         var running = 0;
-        group.entries.forEach(function(entry){
+        historicalEntries(group.entries, markers).forEach(function(entry, i){
           running += entry.type === 'payment' ? -moneyMinor(entry.amount) : moneyMinor(entry.amount);
           historyHtml += rowHtml(entry, cur, sectioned, '', '<div class="rbal">' + esc(historyCopy.balance) + ': <bdi dir="ltr">'
             + (running < 0 ? '−' : '') + fmtAmt(running / 100) + ' ' + esc(cur) + '</bdi></div>');
-          if(markers.has(entry.id)) historyHtml += markerHtml(markers.get(entry.id));
+          if(markers.has(i)) historyHtml += markerHtml(markers.get(i));
         });
         archived.innerHTML = historyHtml;
         addPart(index, archived, true);

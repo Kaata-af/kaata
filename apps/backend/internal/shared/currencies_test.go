@@ -447,7 +447,9 @@ async function run(payload){
  const frozenBackdated=JSON.stringify(backdated),recovered=await run(backdated);
  assert.equal(rows(recovered.groups[0]),2,'recorded chapter keeps both balanced new tallies visible');
  assert.ok(recovered.groups[0].innerHTML.includes('new backdated given')&&!recovered.groups[0].innerHTML.includes('old future given'));
+ assert.ok(recovered.groups[0].innerHTML.indexOf('new received')<recovered.groups[0].innerHTML.indexOf('new backdated given'),'show the latest business date first');
  const repairedPrint=recovered.print(),divider=repairedPrint.indexOf('class="chline"');
+ assert.ok(repairedPrint.indexOf('old future given')<repairedPrint.indexOf('old received'),'sort settled tallies by business date');
  assert.ok(repairedPrint.indexOf('new backdated given')<divider&&divider<repairedPrint.indexOf('old future given'),'printing preserves recorded settlement boundary despite reversed business dates');
  assert.equal(JSON.stringify(backdated),frozenBackdated,'display never changes an immutable saved bill');
  for(const [code,label] of [['USD','$ USD'],['USD','USD $'],['AUD','AUD A$']]){
@@ -485,6 +487,14 @@ async function run(payload){
  assert.ok(!attached.groups[1].innerHTML.includes('/media/'),'no spill across currencies');
  attached.groups[0].querySelector('.histbtn').listeners.click();
  assert.ok((attached.groups[0].innerHTML.match(/<audio /g)||[]).length>1,'settled files reappear on expansion');
+ const reordered=JSON.parse(JSON.stringify(historyPayload));
+ const earlier=reordered.currencies[0].history[1];
+ earlier.settlements=[];
+ const datedHistory=(await run(reordered)).histories[1].innerHTML;
+ const debit=datedHistory.indexOf('Earlier shared tally'),payment=datedHistory.indexOf('Backdated after clearance');
+ assert.ok(payment>=0 && payment<debit,'backdated payment appears first in its chapter');
+ assert.match(datedHistory.slice(payment,debit),/Historical balance[^<]*<bdi[^>]*>\u221250 /);
+ assert.match(datedHistory.slice(debit),/Historical balance[^<]*<bdi[^>]*>40 /);
  const historical=await run(historyPayload);
  for(const group of [historical.groups[0],...historical.histories]){
   const row=group.noteRow, events=historical.ids.entries.listeners;

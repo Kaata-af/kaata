@@ -5,6 +5,7 @@ import {
   aboutTotal,
   bySource,
   daysAgo,
+  historicalEntries,
   mergeTallies,
   priceText,
   readRates,
@@ -60,6 +61,19 @@ test("a line that rules off nothing is left out, and so is a second one", () => 
     book([row("a3", 26, 26), row("a1", 1)], [2]),
   ];
   assert.deepEqual(names(mergeTallies(books, true)), ["d4", "line 0", "a3", "d2", "line 1", "a1"]);
+});
+
+test("a late backdated tally stays in its own settlement period, sorted by date", () => {
+  const account = book([row("late", 60, 1), row("recent", 50, 45), row("old", 10, 70)], [30]);
+  assert.deepEqual(names(mergeTallies([account], true)), ["recent", "late", "line 0", "old"]);
+  assert.deepEqual(names(mergeTallies([account], false)), ["recent", "late"]);
+});
+
+test("earlier accounts run oldest first without moving an entry through a clearance", () => {
+  const entries = [40, 20, 30, 10].map((date) => ({ date }));
+  const sorted = historicalEntries(entries, new Map([[1, 50]]));
+  assert.deepEqual(sorted.map((e) => e.date), [20, 40, 10, 30]);
+  assert.deepEqual(entries.map((e) => e.date), [40, 20, 30, 10]);
 });
 
 const rates = [
