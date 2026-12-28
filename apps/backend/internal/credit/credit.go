@@ -98,11 +98,17 @@ func WithBookVersion(ctx context.Context, vault string, seq int64) context.Conte
 	return context.WithValue(ctx, versionKey{}, bookVersion{vault, seq})
 }
 
+// WithUnswitchedBooks records a negative membership check made before
+// decoding a push. The eventual book ID is only known inside the handler.
+func WithUnswitchedBooks(ctx context.Context) context.Context {
+	return context.WithValue(ctx, versionKey{}, bookVersion{})
+}
+
 // Lock serializes policy saves, event admission and shared-tab append for one
 // kaata. Always acquire before vault/tab row locks, after account locks.
 func Lock(ctx context.Context, tx pgx.Tx, vaultID string) error {
 	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, "credit-vault:"+vaultID)
-	if b, ok := ctx.Value(versionKey{}).(bookVersion); ok && err == nil && b.vault == vaultID {
+	if b, ok := ctx.Value(versionKey{}).(bookVersion); ok && err == nil && (b.vault == "" || b.vault == vaultID) {
 		var version int64
 		err = tx.QueryRow(ctx, "SELECT COALESCE(MAX(seq),0) FROM rial_switches WHERE vault_id=$1", vaultID).Scan(&version)
 		if err == nil && version != b.seq {

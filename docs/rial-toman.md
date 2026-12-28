@@ -16,7 +16,7 @@ Convert only IRR. Add existing IRT unchanged. Leave other currencies alone. Reve
 
 | Record | Rule and evidence |
 | --- | --- |
-| Private tallies and settled periods | Convert amounts and period units together. Keep IDs, dates, closed chapters and exclusions. Deleted and rejected rows stay excluded. Show originals in audit history. `M/projection/entries.ts`, `S/snapshot.go` |
+| Private tallies and settled periods | Convert amounts and period units together. Keep IDs, dates, closed chapters and exclusions. Deleted and rejected rows stay excluded. Keep deleted tallies, voids and cancellations in their original units through conversion and undo. Show originals in audit history. `M/projection/entries.ts`, `S/snapshot.go` |
 | Transactions and bills | Convert sales, purchases, income, expenses, line prices, totals, monetary discounts, paid and outstanding amounts. Preserve quantities and percentages. Recheck line arithmetic and the linked debt. `M/transaction-model.ts`, `S/bill_link.go` |
 | Links | Already sent bill snapshots stay exactly as issued. Live statements and new bills read converted amounts. `B/shared/service.go`, `S/live_link.go` |
 | Cash book and hawala | Convert day keys, openings, counts, matching marks, exchange legs, principal, commission and both settlement amounts. Rebuild from linked cash and ledger sources once. Preserve missing counts versus zero. `M/cash-book-model.ts`, `S/hawala.go` |
@@ -25,7 +25,7 @@ Convert only IRR. Add existing IRT unchanged. Leave other currencies alone. Reve
 | Own rates and balance conversions | Keep quotes already stored in IRT. Change the display unit. Scale only the affected transfer legs, never reprice the pair. Block cash or balance exchanges that would collapse to one unit. `B/rates/between.go`, `M/rates-model.ts`, `M/transfer-model.ts` |
 | Reminders | Keep personal schedules and due dates. Refresh amounts from current balances. Pause local recurring postings until upgrade and exact conversion of their templates. `M/customer-reminders.ts`, `M/recurring-store.ts` |
 
-**Shared accounts.** Refuse the whole switch for any shared account in any currency, including invitations and closed periods. Name each affected customer. A closed period's opening can still replace private history. Leave both parties' shared records untouched. (`B/tabs/groups.go`, `S/credit.go`, `M/entry-corrections.ts`)
+**Shared accounts.** Refuse the switch for a pending, open or closed IRR or IRT period, or when a customer whose records will change belongs to an active sharing group. Name each affected customer. An unrelated AFN invitation alone is safe. Leave both parties' shared records untouched. (`B/tabs/groups.go`, `S/rial_switch.go`)
 
 ## Proof and recovery
 

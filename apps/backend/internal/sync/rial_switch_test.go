@@ -2,10 +2,13 @@ package sync
 
 import (
 	"bytes"
+	"compress/gzip"
+	"context"
 	"encoding/json"
 	"errors"
 	"github.com/google/uuid"
 	"github.com/matee/kaata-backend/internal/auth"
+	"github.com/matee/kaata-backend/internal/credit"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -16,6 +19,66 @@ import (
 type lostRialReply struct{ *httptest.ResponseRecorder }
 
 func (lostRialReply) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
+
+func TestRialGateUnswitched(t *testing.T) {
+	f := newWebUsageFixture(t)
+	h := NewHandler(f.svc)
+	var compressed bytes.Buffer
+	gz := gzip.NewWriter(&compressed)
+	if _, err := gz.Write([]byte(`{"vault_id":"` + f.vaultID + `","events":[]}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var pushContext context.Context
+	for _, tc := range []struct {
+		path string
+		body []byte
+		gzip bool
+	}{
+		{"/v1/sync/credit-alerts/notifications?vault_id=" + f.vaultID, bytes.Repeat([]byte("x"), 1536*1024), false},
+		{"/v1/sync/push", compressed.Bytes(), true},
+	} {
+		req := httptest.NewRequest("POST", tc.path, bytes.NewReader(tc.body))
+		req.Header.Set("Authorization", "Bearer "+f.token)
+		if tc.gzip {
+			req.Header.Set("Content-Encoding", "gzip")
+		}
+		original := req.Body
+		rr := httptest.NewRecorder()
+		next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Body != original {
+				t.Fatal("gate replaced body", tc.path)
+			}
+			body, err := io.ReadAll(r.Body)
+			if err != nil || !bytes.Equal(tc.body, body) {
+				t.Fatal("gate consumed body", tc.path, err)
+			}
+			if tc.gzip {
+				pushContext = r.Context()
+			}
+			w.WriteHeader(http.StatusNoContent)
+		})
+		auth.RequireSession(testJWTSecret)(h.RialGate(next)).ServeHTTP(rr, req)
+		if rr.Code != http.StatusNoContent {
+			t.Fatal(tc.path, rr.Code)
+		}
+	}
+	// A switch committed after preflight but before the handler acquired its lock.
+	if _, err := f.pool.Exec(t.Context(), `INSERT INTO rial_switches(vault_id,seq,request_id,signature,period_units,before_rows,after_hash)
+	VALUES($1,1,gen_random_uuid(),'signature','{}','{}','hash')`, f.vaultID); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := f.pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(t.Context())
+	if err = credit.Lock(pushContext, tx, f.vaultID); err == nil || err.Error() != "book changed during save" {
+		t.Fatal("stale preflight", err)
+	}
+}
 
 func TestRialBookPostgres(t *testing.T) {
 	f := newWebUsageFixture(t)
@@ -151,6 +214,27 @@ func TestRialBookPostgres(t *testing.T) {
 			t.Fatal("stale or ambiguous write", rr.Code)
 		}
 	}
+	// Exercise the real write path twice. Roll back the test marks so that
+	// the intervening writes do not consume the right to undo the switch.
+	checkMark := func(unit string, amount int64) {
+		t.Helper()
+		tx, err := f.pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback(ctx)
+		in := cashbookInput{cashbookData: cashbookData{cashMark: &cashMark{Direction: "out", Currency: unit, AmountMinor: amount, OccurredAt: 1712345678000}}}
+		for _, cash := range []bool{true, false} {
+			in.MutationID = uuid.NewString()
+			in.Cash = cash
+			row, wrote, err := saveCashbook(ctx, tx, v, f.accountID, "private", *entry.TargetID, in)
+			if err != nil || !wrote || row.Cash != cash {
+				t.Fatalf("%s cash %t: %+v %v", unit, cash, row, err)
+			}
+			in.BaseRevision = row.Revision
+		}
+	}
+	checkMark("IRT", 1250)
 	u := preview(true)
 	if !u.CanUndo || len(u.Blocks) > 0 {
 		t.Fatalf("undo %+v", u)
@@ -162,6 +246,7 @@ func TestRialBookPostgres(t *testing.T) {
 	if err != nil || restored.Entries[*entry.TargetID].Currency != "IRR" || restored.Entries[*entry.TargetID].AmountAFN.String() != "125.00" {
 		t.Fatal(err, restored)
 	}
+	checkMark("IRR", 12500)
 	next := preview(false)
 	payload, _ := json.Marshal(sign(next))
 	for _, lost := range []bool{true, false} {
@@ -208,7 +293,24 @@ func TestRialBookPostgres(t *testing.T) {
 	if blocks := preview(false).Blocks; len(blocks) == 0 || blocks[0].Reason != "phone" {
 		t.Fatal(blocks)
 	}
-	seedSettlementInvitation(t, f.m1Fixture, rel, "USD")
+	seedSettlementInvitation(t, f.m1Fixture, rel, "AFN")
+	if blocks := preview(false).Blocks; len(blocks) != 1 || blocks[0].Reason != "phone" {
+		t.Fatal("unrelated AFN period", blocks)
+	}
+	exec(`INSERT INTO tab_groups(id,recording_mode,invite_token_hash,request_hash,a_vault_id,a_relationship_id)
+	 VALUES(gen_random_uuid(),'review',gen_random_uuid()::text,'request',$1,gen_random_uuid())`)
+	if blocks := preview(false).Blocks; len(blocks) != 1 {
+		t.Fatal("unaffected group", blocks)
+	}
+	exec("UPDATE tab_groups SET a_relationship_id=$2 WHERE a_vault_id=$1", rel)
+	if blocks := preview(false).Blocks; len(blocks) != 2 || blocks[1].Reason != "shared" {
+		t.Fatal("affected group", blocks)
+	}
+	exec("UPDATE tab_groups SET closed_at=now(),closed_by='a' WHERE a_vault_id=$1")
+	if blocks := preview(false).Blocks; len(blocks) != 1 {
+		t.Fatal("closed unrelated group", blocks)
+	}
+	seedSettlementInvitation(t, f.m1Fixture, rel, "IRT")
 	blocked := preview(false)
 	if len(blocked.Blocks) < 2 || blocked.Blocks[1].Reason != "shared" || blocked.Names[rel] != "Customer" {
 		t.Fatal("closed shared period", blocked)

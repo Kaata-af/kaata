@@ -29,7 +29,23 @@ func (h *Handler) RialGate(next http.Handler) http.Handler {
 			v, _, _ = strings.Cut(rest, "/")
 		}
 		write := r.Method != "GET" && r.Method != "HEAD"
-		if write && strings.HasPrefix(path, "/v1/sync/") && r.Body != nil && path != "/v1/sync/rial-toman" {
+		// Credit settings (including the 2 MiB notifications endpoint) use
+		// only the query ID. Never consume those bodies here. Only pushes
+		// have a body-scoped vault, and almost all accounts can bypass decoding.
+		if write && strings.HasPrefix(path, "/v1/sync/") && r.Body != nil &&
+			!strings.HasPrefix(path, "/v1/sync/credit-") && path != "/v1/sync/rial-toman" && path != "/v1/sync/live-ticket" {
+			var switched bool
+			err := h.svc.pool.QueryRow(r.Context(), `SELECT EXISTS (
+				SELECT 1 FROM vault_members m JOIN rial_switches s USING(vault_id)
+				WHERE m.account_id=$1 AND m.accepted_at IS NOT NULL AND m.revoked_at IS NULL)`, c.AccountID).Scan(&switched)
+			if err != nil {
+				httpx.Error(w, 503, "could not verify book")
+				return
+			}
+			if !switched {
+				next.ServeHTTP(w, r.WithContext(credit.WithUnswitchedBooks(r.Context())))
+				return
+			}
 			raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, MaxCompressedBodyBytes))
 			if err != nil {
 				httpx.Error(w, 413, "invalid request")

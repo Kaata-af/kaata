@@ -74,9 +74,6 @@ func prepareRial(ctx context.Context, tx pgx.Tx, vault, from string, undo bool, 
  FROM vaults WHERE vault_id=$1`, vault).Scan(&cur, &def, &legacy, &used, &web); err != nil {
 		return nil, err
 	}
-	if !used && legacy != "IRR" && cur != "IRR" && def != "IRR" {
-		return nil, errRialDenied
-	}
 	events, seq, err := loadVaultEvents(ctx, tx, vault)
 	if err != nil {
 		return nil, err
@@ -86,6 +83,9 @@ func prepareRial(ctx context.Context, tx pgx.Tx, vault, from string, undo bool, 
 		if err := applyOne(&p, &e); err != nil {
 			return nil, fmt.Errorf("incomplete source %s: %w", e.EventID, err)
 		}
+	}
+	if !used && legacy != "IRR" && cur != "IRR" && def != "IRR" && !p.hasRial() {
+		return nil, errRialDenied
 	}
 	rows, err := rialRows(ctx, tx, vault)
 	if err != nil {
@@ -122,7 +122,10 @@ func prepareRial(ctx context.Context, tx pgx.Tx, vault, from string, undo bool, 
 			preview.Names[id] = u.DisplayName
 		}
 	}
-	shared, err := tx.Query(ctx, `SELECT DISTINCT COALESCE(relationship_id::text,tab_id::text),COALESCE(label,'') FROM tab_parties WHERE vault_id=$1 ORDER BY 1`, vault)
+	// Pending, open and closed periods in either unit can own balances.
+	// Other units matter only for affected customers in an active group.
+	shared, err := tx.Query(ctx, `SELECT DISTINCT COALESCE(p.relationship_id::text,p.tab_id::text),COALESCE(p.label,'')
+ FROM tab_parties p JOIN tabs t ON t.id=p.tab_id WHERE p.vault_id=$1 AND t.currency IN ('IRR','IRT') ORDER BY 1`, vault)
 	if err != nil {
 		return nil, err
 	}
@@ -198,7 +201,7 @@ func prepareRial(ctx context.Context, tx pgx.Tx, vault, from string, undo bool, 
 	preview.Change = change
 	customers := map[string]bool{}
 	for id, e := range p.Entries {
-		if e.Currency != from || undo && !p.Rial.Entries[id] {
+		if e.IsDeleted || e.DeletedAt != nil || e.Currency != from || undo && !p.Rial.Entries[id] {
 			continue
 		}
 		preview.Entries++
@@ -206,6 +209,41 @@ func prepareRial(ctx context.Context, tx pgx.Tx, vault, from string, undo bool, 
 		preview.Names[id] = preview.Names[e.RelationshipID]
 	}
 	preview.Customers = len(customers)
+	affected := maps.Clone(customers)
+	for id, person := range p.Relationships {
+		if derefStr(person.DefaultEntryCurrency) == from && (!undo || p.Rial.People[id]) {
+			affected[id] = true
+		}
+	}
+	for _, ev := range events {
+		if ev.EventType == EventEntrySettled && ev.RelationshipID != nil && p.PeriodUnits[ev.EventID] == from && (!undo || p.Rial.Periods[ev.EventID]) {
+			affected[*ev.RelationshipID] = true
+		}
+	}
+	for _, row := range before {
+		if w.Changed[row.key()] && (row.Source == "alert" || row.Source == "limit") {
+			affected[row.ID] = true
+		}
+	}
+	groups, err := tx.Query(ctx, `SELECT a_relationship_id::text FROM tab_groups WHERE a_vault_id=$1 AND a_relationship_id IS NOT NULL AND closed_at IS NULL
+	 UNION SELECT b_relationship_id::text FROM tab_groups WHERE b_vault_id=$1 AND b_relationship_id IS NOT NULL AND closed_at IS NULL ORDER BY 1`, vault)
+	if err != nil {
+		return nil, err
+	}
+	for groups.Next() {
+		var id string
+		if err := groups.Scan(&id); err != nil {
+			groups.Close()
+			return nil, err
+		}
+		if affected[id] {
+			w.block(id, "shared")
+		}
+	}
+	groups.Close()
+	if err := groups.Err(); err != nil {
+		return nil, err
+	}
 	preview.Records = len(w.Changed)
 	if preview.Entries+preview.Records == 0 && cur != from && def != from && !undo {
 		w.block(vault, "empty")
@@ -283,6 +321,9 @@ func prepareRial(ctx context.Context, tx pgx.Tx, vault, from string, undo bool, 
 	}
 	a, z := boundaries(oldPeriods), boundaries(p.PeriodUnits)
 	for id, x := range p.Entries {
+		if x.IsDeleted || x.DeletedAt != nil {
+			continue
+		}
 		unit := x.Currency
 		if p.Rial.Entries[id] {
 			unit = from

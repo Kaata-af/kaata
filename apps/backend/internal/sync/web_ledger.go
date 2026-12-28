@@ -328,12 +328,7 @@ func (s *Service) WebLedger(ctx context.Context, accountID, installID, vaultID s
 	if projection.Rial != nil {
 		view.RialVersion = projection.Rial.Seq
 	}
-	view.HasRial = projection.Rial != nil || view.LegacyCurrency == "IRR" || view.DefaultEntryCurrency == "IRR"
-	for _, e := range projection.Entries {
-		if e.Currency == "IRR" || e.OriginalCurrency == "IRR" {
-			view.HasRial = true
-		}
-	}
+	view.HasRial = view.Currency == "IRR" || view.LegacyCurrency == "IRR" || view.DefaultEntryCurrency == "IRR" || projection.hasRial()
 	if !view.HasRial && !visibility.Limited() {
 		if err := tx.QueryRow(ctx, rialUsedSQL, vaultID).Scan(&view.HasRial); err != nil {
 			return nil, err

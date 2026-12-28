@@ -49,6 +49,28 @@ type rialState struct {
 	Periods map[string]bool `json:"periods"`
 }
 
+func (p *Projection) hasRial() bool {
+	if p.Rial != nil {
+		return true
+	}
+	for _, e := range p.Entries {
+		if e.Currency == "IRR" || e.OriginalCurrency == "IRR" {
+			return true
+		}
+	}
+	for _, r := range p.Relationships {
+		if derefStr(r.DefaultEntryCurrency) == "IRR" {
+			return true
+		}
+	}
+	for _, unit := range p.PeriodUnits {
+		if unit == "IRR" {
+			return true
+		}
+	}
+	return false
+}
+
 func applyRial(p *Projection, e *LedgerEvent) error {
 	var c rialChange
 	if json.Unmarshal(e.Payload, &c) != nil || rt.Other(c.From) == "" || len(c.Enabled) == 0 {
@@ -60,7 +82,7 @@ func applyRial(p *Projection, e *LedgerEvent) error {
 	}
 	state := &rialState{Clock: e.HLC, ID: e.EventID, Seq: e.ServerSeq, Change: c, Entries: map[string]bool{}, People: map[string]bool{}, Periods: map[string]bool{}}
 	for key, x := range p.Entries {
-		if x.Currency != c.From || c.Undo != "" && !prior.Entries[key] {
+		if x.IsDeleted || x.DeletedAt != nil || x.Currency != c.From || c.Undo != "" && !prior.Entries[key] {
 			continue
 		}
 		n, err := credit.Minor(x.AmountAFN.String())

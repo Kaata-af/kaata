@@ -28,9 +28,8 @@ UNION ALL SELECT 'alert','',relationship_id::text,updated_at_ms,jsonb_build_obje
 UNION ALL SELECT 'rates','','',revision,data FROM exchange_rate_settings WHERE vault_id=$1
 ORDER BY 1,2,3`
 
-const rialUsedSQL = `SELECT EXISTS(SELECT 1 FROM events WHERE vault_id=$1 AND redacted_at IS NULL AND
- (payload->>'currency'='IRR' OR payload->'changes'->>'currency'='IRR' OR event_type='rial_toman_switched'))
- OR EXISTS (SELECT 1 FROM book_transactions WHERE vault_id=$1 AND currency='IRR')
+// Event-backed units come from the projection we already have in memory.
+const rialUsedSQL = `SELECT EXISTS (SELECT 1 FROM book_transactions WHERE vault_id=$1 AND currency='IRR')
  OR EXISTS (SELECT 1 FROM book_hawalas WHERE vault_id=$1 AND data->>'currency'='IRR')
  OR EXISTS (SELECT 1 FROM cashbook_records WHERE vault_id=$1 AND (id LIKE 'IRR-%' OR data->>'currency'='IRR' OR data->>'from_currency'='IRR' OR data->>'to_currency'='IRR'))
  OR EXISTS (SELECT 1 FROM inventory_records WHERE vault_id=$1 AND data->>'currency'='IRR')
@@ -110,10 +109,23 @@ func (w *rialWork) block(id, reason string) {
 	w.Preview.Blocks = append(w.Preview.Blocks, rt.Block{ID: id, Reason: reason})
 }
 
+// Removed records retain their original amount and unit for history and undo.
+func (r rialRow) removed() bool {
+	return r.Data["deleted"] == true || r.Data["voided"] == true || r.Data["cancelled"] == true
+}
+
 func (w *rialWork) convertRows(p *Projection) {
 	to := rt.Other(w.From)
 	for i := range w.Rows {
 		r := &w.Rows[i]
+		if r.removed() {
+			continue
+		}
+		if r.Source == "cash" && r.Kind == "private" {
+			if e := p.Entries[r.ID]; e != nil && (e.IsDeleted || e.DeletedAt != nil) {
+				continue
+			}
+		}
 		key := r.key()
 		m := r.Data
 		unit := str(m["currency"])
@@ -243,7 +255,7 @@ func (w *rialWork) atoms(p *Projection, rows []rialRow) []rt.Atom {
 	factor := map[string]int64{}
 	for _, r := range rows {
 		m := r.Data
-		if r.Source == "inventory" && r.Kind == "product" {
+		if !r.removed() && r.Source == "inventory" && r.Kind == "product" {
 			var product inventoryProduct
 			b, _ := json.Marshal(m)
 			if json.Unmarshal(b, &product) != nil {
@@ -256,15 +268,15 @@ func (w *rialWork) atoms(p *Projection, rows []rialRow) []rt.Atom {
 	}
 	for _, r := range rows {
 		m := r.Data
+		if r.removed() {
+			continue
+		}
 		id := r.key()
 		u := str(m["currency"])
 		switch r.Source {
 		case "inventory", "sale":
 			if r.Source == "inventory" && r.Kind == "private" {
 				stock[r.ID] = true
-			}
-			if m["deleted"] == true || m["voided"] == true {
-				continue
 			}
 			if r.Kind == "adjustment" {
 				k := str(m["product_id"])
@@ -357,9 +369,6 @@ func (w *rialWork) atoms(p *Projection, rows []rialRow) []rt.Atom {
 				}
 			}
 		case "hawala":
-			if m["cancelled"] == true {
-				continue
-			}
 			var h hawalaInput
 			b, _ := json.Marshal(m)
 			if json.Unmarshal(b, &h) != nil {
@@ -381,7 +390,7 @@ func (w *rialWork) atoms(p *Projection, rows []rialRow) []rt.Atom {
 		}
 	}
 	for _, r := range rows {
-		if r.Source != "inventory" || r.Kind != "product" || r.Data["archived"] == true || onhand[r.ID] <= 0 || factor[r.ID] <= 0 {
+		if r.removed() || r.Source != "inventory" || r.Kind != "product" || r.Data["archived"] == true || onhand[r.ID] <= 0 || factor[r.ID] <= 0 {
 			continue
 		}
 		v := new(big.Int).Mul(big.NewInt(onhand[r.ID]), big.NewInt(number(r.Data["cost_minor"])))
@@ -396,6 +405,9 @@ func (w *rialWork) atoms(p *Projection, rows []rialRow) []rt.Atom {
 	}
 	for _, id := range slices.Sorted(maps.Keys(p.Entries)) {
 		x := p.Entries[id]
+		if x.IsDeleted || x.DeletedAt != nil {
+			continue
+		}
 		n, err := credit.Minor(x.AmountAFN.String())
 		if err != nil {
 			w.block(id, "range")
@@ -407,7 +419,7 @@ func (w *rialWork) atoms(p *Projection, rows []rialRow) []rt.Atom {
 			side = "receive"
 			dir = "in"
 		}
-		if x.IsDeleted || x.DeletedAt != nil || x.DisputedAt != nil {
+		if x.DisputedAt != nil {
 			side = ""
 		}
 		add(id, x.Currency, side, x.RelationshipID, n)

@@ -36,36 +36,42 @@ func checkCashTally(ctx context.Context, tx pgx.Tx, vault, kind, id string, mark
 	return nil
 }
 
-// Replay only the matching entry's events with the ledger's field-wise
-// conflict rules. A new note cannot supersede a winning price or date.
+// Only the matching entry and whole-book switches affect this amount.
+// Replay HLC-ordered intervals between server-sequence switch boundaries,
+// including compensating switches, just as we do for the full ledger.
 func checkPrivateCashTally(ctx context.Context, tx pgx.Tx, vault, id string, mark *cashMark) error {
 	rows, err := tx.Query(ctx, `SELECT e.event_id::text,e.event_type,e.hlc_physical_ms,e.hlc_logical,
-		e.hlc_device_id::text,e.payload,v.legacy_currency
+		e.hlc_device_id::text,e.payload,v.legacy_currency,e.server_seq
 		FROM events e JOIN vaults v ON v.vault_id=e.vault_id
 		WHERE e.vault_id=$1::uuid AND e.redacted_at IS NULL AND (
+			e.event_type='rial_toman_switched' OR
 			(e.event_type='entry_created' AND e.payload->>'entry_id'=$2) OR
 			(e.event_type IN ('entry_amended','entry_deleted') AND COALESCE(e.local_target_id,e.target_id::text)=$2))
-		ORDER BY e.hlc_physical_ms,e.hlc_logical,e.hlc_device_id,e.server_seq`, vault, id)
+		ORDER BY e.server_seq`, vault, id)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
-	p := NewProjection()
+	var events []LedgerEvent
 	for rows.Next() {
 		event := LedgerEvent{VaultID: vault, TargetID: id}
 		if err := rows.Scan(&event.EventID, &event.EventType, &event.HLC.PMS, &event.HLC.L,
-			&event.HLC.DID, &event.Payload, &event.LegacyCurrency); err != nil {
+			&event.HLC.DID, &event.Payload, &event.LegacyCurrency, &event.ServerSeq); err != nil {
 			return err
 		}
+		events = append(events, event)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	p := NewProjection()
+	for _, event := range orderedLedger(events) {
 		if event.EventType == EventEntryCreated && p.Entries[id] != nil {
 			return errCashbookConflict
 		}
 		if err := applyOne(&p, &event); err != nil {
 			return errCashbookConflict
 		}
-	}
-	if err := rows.Err(); err != nil {
-		return err
 	}
 	entry := p.Entries[id]
 	if entry == nil {
