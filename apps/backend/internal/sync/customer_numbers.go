@@ -129,7 +129,12 @@ func applyCustomerNumbers(p *Projection, events []LedgerEvent) {
 // Only the full, private ledger calls this. Include archived relationships
 // even when they aren't displayed and compute the maximum from current values.
 func populateCustomerNumbers(view *WebLedger, p *Projection) {
-	view.AutoCustomerNumbers = p.AutoNumbers != nil && p.AutoNumbers.Value == "true"
+	// Let a new page distinguish an untouched book from an older server.
+	view.CustomerNumbersSupported = true
+	if n := p.AutoNumbers; n != nil {
+		view.AutoCustomerNumbers = n.Value == "true"
+		view.AutoNumbersHLC, view.AutoNumbersEventID = &n.Clock, n.ID
+	}
 	for _, rel := range p.Relationships {
 		if rel.Number != nil {
 			value, _ := strconv.Atoi(rel.Number.Value)

@@ -1,7 +1,8 @@
 import { hawalaSettlement, type HawalaInput } from "./mobile-domain";
 import { minorUnits } from "./web-balances";
 import type { WebEntry, WebLedger, WebPerson } from "./web-ledger";
-import type { WebHLC } from "./web-ledger-protocol";
+import { nextWebHLC, type WebHLC } from "./web-ledger-protocol";
+import { highestCustomerNumber, webCustomerNumbersAvailable } from "./web-customer-numbers";
 
 /** One event that the downloaded ledger does not have yet. */
 export type LedgerChange = {
@@ -11,6 +12,7 @@ export type LedgerChange = {
   relationship?: string | null;
   payload: unknown;
   hlc: WebHLC;
+  customer_number_verified?: boolean;
   /** What the journal says about an entry of a hawala. */
   hawala?: HawalaInput;
 };
@@ -24,7 +26,11 @@ type Payload = Record<string, unknown>;
  *
  * `web-outbox.server.test.ts` compares the result with the real server.
  */
-export function applyLedgerChanges(ledger: WebLedger, changes: readonly LedgerChange[]): WebLedger {
+export function applyLedgerChanges(
+  ledger: WebLedger,
+  changes: readonly LedgerChange[],
+  source: "sync" | "outbox" = "sync",
+): WebLedger {
   if (!changes.length) return ledger;
   const next: WebLedger = {
     ...ledger,
@@ -35,6 +41,7 @@ export function applyLedgerChanges(ledger: WebLedger, changes: readonly LedgerCh
   };
   const touched = new Set<string>();
   for (const change of changes) apply(next, change, touched);
+  if (webCustomerNumbersAvailable(next)) projectNumbers(ledger, next, changes, source === "outbox");
   for (const id of touched) refreshActivity(next, id);
   next.people.sort((a, b) => compare(a.relationship_id, b.relationship_id));
   next.entries.sort(newestFirst);
@@ -46,6 +53,62 @@ export function applyLedgerChanges(ledger: WebLedger, changes: readonly LedgerCh
 const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 const newestFirst = (a: WebEntry, b: WebEntry) =>
   b.created_at - a.created_at || compare(a.id, b.id);
+
+// Fold after adds, so a correction or clear can arrive before its relationship.
+// A pending draft has no device clock yet. Its stable event ID links later edits.
+function projectNumbers(before: WebLedger, next: WebLedger, changes: readonly LedgerChange[], local: boolean) {
+  let changed = false;
+  for (const change of changes) {
+    if (change.customer_number_verified !== true && (!local || change.customer_number_verified === false)) continue;
+    const { event_id: id, relationship, target, type } = change;
+    const payload = change.payload as Payload | null;
+    if (!payload) continue;
+    function newer(clock?: WebHLC, previous?: string) {
+      const h = change.hlc;
+      if (previous === id) return;
+      if (!clock) return h;
+      if (local && !h.did) return nextWebHLC(clock, "", h.pms);
+      const order = h.pms - clock.pms || h.l - clock.l || compare(h.did, clock.did) || compare(id, previous ?? "");
+      if (order > 0) return h;
+    }
+    let rel, value;
+    if (type === "person_added") {
+      if (payload.user_id !== target || !relationship || !payload.customer_number) continue;
+      // An acknowledged add without a verified number must stay blank.
+      if (local && before.people.some((p) => p.relationship_id === relationship)) continue;
+      rel = relationship;
+      value = payload.customer_number;
+    } else if (type === "vault_setting_set" && target === next.vault_id && !relationship) {
+      value = payload.value;
+      if (payload.key === "auto_customer_numbers") {
+        if (value !== "true" && value !== "false") continue;
+        const clock = newer(next.auto_customer_numbers_hlc, next.auto_customer_numbers_event_id);
+        if (!clock) continue;
+        next.auto_customer_numbers = value === "true";
+        next.auto_customer_numbers_hlc = clock;
+        next.auto_customer_numbers_event_id = id;
+        continue;
+      }
+      if (typeof payload.key !== "string" || !payload.key.startsWith("customer_number:")) continue;
+      rel = payload.key.slice("customer_number:".length);
+    } else continue;
+    if (typeof value !== "string" || (value && !/^[1-9]\d{0,5}$/.test(value))) continue;
+    const index = next.people.findIndex((p) => p.relationship_id === rel);
+    const person = next.people[index];
+    if (!person || (type === "person_added" && person.user_id !== target)) continue;
+    const clock = newer(person.customer_number_hlc, person.customer_number_event_id);
+    if (!clock) continue;
+    next.people[index] = {
+      ...person, customer_number: value || undefined, customer_number_hlc: clock, customer_number_event_id: id,
+    };
+    changed = true;
+  }
+  if (changed) {
+    const highest = before.max_customer_number ?? 0;
+    const hidden = highest > highestCustomerNumber(before.people) ? highest : 0;
+    next.max_customer_number = Math.max(hidden, highestCustomerNumber(next.people));
+  }
+}
 
 function apply(next: WebLedger, change: LedgerChange, touched: Set<string>) {
   const payload = (change.payload ?? {}) as Payload;

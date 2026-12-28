@@ -172,7 +172,8 @@ func TestCustomerNumbersSignedRecovery(t *testing.T) {
 	view := func(maximum int) map[string]WebLedgerPerson {
 		t.Helper()
 		v, err := f.svc.WebLedger(ctx, f.ownerAcct, f.anchorDeviceID, f.vaultID)
-		if err != nil || !v.AutoCustomerNumbers || v.MaxCustomerNumber != maximum || len(v.People) != 3 {
+		if err != nil || !v.CustomerNumbersSupported || !v.AutoCustomerNumbers || v.MaxCustomerNumber != maximum || len(v.People) != 3 ||
+			v.AutoNumbersHLC == nil || v.AutoNumbersHLC.PMS != auto.HLC.PhysicalMS || v.AutoNumbersEventID != auto.EventID {
 			t.Fatalf("ledger: %v %+v", err, v)
 		}
 		rows := map[string]WebLedgerPerson{}

@@ -31,6 +31,7 @@ import {
   type WebOperation,
 } from "./web-operations";
 import { applyLedgerChanges, type LedgerChange } from "./web-projection";
+import { nextWebCustomerNumber, webCustomerNumbersAvailable } from "./web-customer-numbers";
 import {
   canonicalGroupIds,
   hawalaRecord,
@@ -350,8 +351,9 @@ export function projectOutbox(
       for (const { record } of item.op.changes) unsent.add(record.id);
     const changes = itemChanges(ledger, item);
     if (!changes) continue;
-    ledger = applyLedgerChanges(ledger, changes);
+    ledger = applyLedgerChanges(ledger, changes, "outbox");
     if (!live(item)) continue;
+    if (item.op.action === "person-number") unsent.add(item.op.person.relationship_id);
     for (const { target, relationship } of changes) {
       unsent.add(target);
       if (relationship) unsent.add(relationship);
@@ -412,6 +414,8 @@ function references(op: WebOperation): string[] {
   if (op.action === "entries-delete")
     for (const entry of op.entries) ids.push(entry.id, entry.current_event_id);
   if (op.action === "person-note" && op.person.note_event_id) ids.push(op.person.note_event_id);
+  if ((op.action === "person-number" || op.action === "auto-customer-numbers") && op.previous)
+    ids.push(op.previous);
   if (op.action === "person-groups") ids.push(...op.previous, ...op.groups);
   if ((op.action === "group-save" || op.action === "group-archive") && op.original)
     ids.push(op.original.id);
@@ -645,8 +649,18 @@ export async function queueOperation(
         if (row?.id !== replaces || !/^(waiting|refused)$/.test(row.state)) throw staleHawala();
         store("outbox").delete(row.n);
       }
-      for (const item of planned)
+      for (const item of planned) {
+        const work = item.op;
+        // Two tabs can save against the same stale page. Allocate under the
+        // IndexedDB write lock, then keep this choice even on a later retry.
+        if ((work.action === "person-create" || work.action === "person-discovered") &&
+            work.customer_number === undefined && webCustomerNumbersAvailable(ledger)) {
+          const rows = await stored<OutboxItem[]>(store("outbox").getAll());
+          const current = projectOutbox(ledger, rows).ledger;
+          item.op = { ...work, customer_number: nextWebCustomerNumber(current) ?? null };
+        }
         added.push({ ...item, n: Number(await stored(store("outbox").add(item))) });
+      }
     });
   } catch (error) {
     if (error instanceof WebStoreUpgradeBlocked) throw error;
@@ -1152,7 +1166,7 @@ async function sendItem(
     const ledger = ledgers.get(item.vault);
     if (ledger && events.length)
       ledgers.set(item.vault, {
-        ...applyLedgerChanges(ledger, events.map(eventChange)),
+        ...applyLedgerChanges(ledger, events.map(eventChange), "outbox"),
         hlc_last: eventChange(events.at(-1)!).hlc,
       });
     await put(session, [{ ...item, state: "sent" }]);
@@ -1406,6 +1420,11 @@ function hasArrived(ledger: WebLedger, { events }: OutboxItem): boolean {
         return person?.name === payload.name;
       case "person_phone_changed":
         return !!person && (person.phone_e164 ?? null) === payload.phone_e164;
+      case "vault_setting_set":
+        if (payload.key === "auto_customer_numbers")
+          return ledger.auto_customer_numbers_event_id === event.event_id;
+        return people.some((row) => payload.key === "customer_number:" + row.relationship_id &&
+          row.customer_number_event_id === event.event_id);
       case "person_note_set":
         return person?.note_event_id === event.event_id;
       case "person_group_set":

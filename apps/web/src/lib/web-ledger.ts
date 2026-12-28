@@ -88,6 +88,7 @@ import {
 } from "./web-transfer";
 import { balanceMap } from "./web-balances";
 import { outboxEnabled, queueOperation } from "./web-outbox";
+import { requireWebCustomerNumbers } from "./web-customer-numbers";
 import {
   bytesToWebBase64,
   canonicalWebEvent,
@@ -146,6 +147,9 @@ export type WebPerson = {
   note?: string | null;
   note_hlc?: WebHLC | null;
   note_event_id?: string | null;
+  customer_number?: string;
+  customer_number_hlc?: WebHLC;
+  customer_number_event_id?: string;
   archived_at: number | null;
   read_only: boolean;
   read_only_reason: "shared_tab" | "archived" | null;
@@ -213,6 +217,12 @@ export type WebEntry = {
   balance_exchange?: "source" | "destination" | null;
 };
 export type WebLedger = {
+  // Only a full ledger from a server that verifies number writes advertises this.
+  customer_numbers_supported?: boolean;
+  auto_customer_numbers?: boolean;
+  auto_customer_numbers_hlc?: WebHLC;
+  auto_customer_numbers_event_id?: string;
+  max_customer_number?: number;
   rial_version?: number;
   has_rial?: boolean;
   vault_id: string;
@@ -865,6 +875,13 @@ async function replayPending(
   assertSession(session);
   if (retry && !pending.create) {
     const latest = await getWebLedger(pending.vaultID);
+    for (const event of pending.events) {
+      const payload = event.payload as { customer_number?: string; key?: string } | null;
+      if ((event.event_type === "person_added" && payload?.customer_number) ||
+          (event.event_type === "vault_setting_set" &&
+            (payload?.key === "auto_customer_numbers" || payload?.key?.startsWith("customer_number:"))))
+        requireWebCustomerNumbers(latest);
+    }
     if ((pending.rial_version ?? 0) !== (latest.rial_version ?? 0))
       throw new WebLedgerError("Review this pending change in its original currency.", "book_changed");
   }
@@ -1195,7 +1212,7 @@ export async function pushWebOperation(
   return pushEvents(session, vaultID, events, hawala, undefined, offline);
 }
 
-type WebPersonInput = { name: string; phone_e164?: string | null };
+type WebPersonInput = { name: string; phone_e164?: string | null; customer_number?: string | null };
 
 function personCreateOperation(input: WebPersonInput): WebOperation {
   return { action: "person-create", ...input };
@@ -1219,6 +1236,23 @@ export function pendingWebPersonID(ledger: WebLedger, input: WebPersonInput): st
 
 export function createWebPerson(ledger: WebLedger, input: WebPersonInput): Promise<string> {
   return save(ledger, personCreateOperation(input));
+}
+
+export async function setWebCustomerNumber(ledger: WebLedger, original: WebPerson, input: string | null) {
+  await save(ledger, {
+    action: "person-number",
+    person: personRef(original),
+    previous: original.customer_number_event_id,
+    value: input,
+  });
+}
+
+export async function setWebAutoCustomerNumbers(ledger: WebLedger, enabled: boolean) {
+  await save(ledger, {
+    action: "auto-customer-numbers",
+    previous: ledger.auto_customer_numbers_event_id,
+    enabled,
+  });
 }
 
 export function addDiscoveredWebPerson(

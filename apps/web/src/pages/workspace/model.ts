@@ -7,6 +7,7 @@ import {
 import { minorUnits, type PersonBalanceMap } from "../../lib/web-balances";
 import { formatBillDate, localDigits } from "../../lib/customer-dates";
 import { missingHawalaDescription } from "../../lib/web-hawala-notes";
+import { normalizeWebCustomerNumber } from "../../lib/web-customer-numbers";
 import type { Lang } from "../../lib/i18n";
 import { quotePair, quoteUnit } from "./exchange-quote";
 export { balanceMap, minorUnits, type PersonBalanceMap } from "../../lib/web-balances";
@@ -109,9 +110,11 @@ function compareNames(a: string, b: string, locale: string): number {
  * country code is written. Null when the search isn't a number. */
 function numberSearch(needle: string): ((person: WebPerson) => number) | null {
   if (!/^[\d\s+().-]*\d[\d\s+().-]*$/.test(needle)) return null;
+  const customerNumber = normalizeWebCustomerNumber(needle);
   const typed = needle.replace(/\D/g, "");
   const local = typed.replace(/^0+/, "");
   return (person) => {
+    if (customerNumber && customerNumber === person.customer_number) return 4;
     const numbers: string[] = asciiDigits(person.name).match(/\d+/g) ?? [];
     if (numbers.includes(typed)) return 3;
     if (numbers.some((number) => number.includes(typed))) return 2;

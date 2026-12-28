@@ -13,6 +13,7 @@ import {
   type TransferDraft,
 } from "./mobile-domain";
 import { getWebSession } from "./web-auth";
+import { nextWebCustomerNumber, normalizeWebCustomerNumber, requireWebCustomerNumbers } from "./web-customer-numbers";
 import { balanceMap } from "./web-balances";
 import { hawalaNoteKey, type HawalaNotes } from "./web-hawala-notes";
 import type { WebCustomerGroup, WebEntry, WebEntryInput, WebLedger, WebPerson } from "./web-ledger";
@@ -47,8 +48,10 @@ type NoteRef = PersonRef & {
 type SeenBalances = Record<string, Record<string, string>>;
 
 export type WebOperation =
-  | { action: "person-create"; name: string; phone_e164?: string | null }
-  | { action: "person-discovered"; account: string; name: string }
+  | { action: "person-create"; name: string; phone_e164?: string | null; customer_number?: string | null }
+  | { action: "person-discovered"; account: string; name: string; customer_number?: string | null }
+  | { action: "person-number"; person: PersonRef; previous?: string; value: string | null }
+  | { action: "auto-customer-numbers"; previous?: string; enabled: boolean }
   | {
       action: "person-edit";
       person: PersonRef & Pick<WebPerson, "name" | "phone_e164">;
@@ -129,6 +132,9 @@ export function operationPermission(op: WebOperation): WebLedgerPermission {
     case "person-create":
     case "person-discovered":
       return "person.add";
+    case "person-number":
+    case "auto-customer-numbers":
+      return "vault.settings";
     case "person-edit":
     case "people-archive":
     case "people-restore":
@@ -177,6 +183,7 @@ export function operationPeople(op: WebOperation): string[] {
       return [...new Set([op.from.relationship_id, op.to.relationship_id])];
     case "person-create":
     case "person-discovered":
+    case "auto-customer-numbers":
     case "group-save":
     case "group-archive":
       return [];
@@ -202,7 +209,7 @@ export function buildOperation(
   switch (op.action) {
     case "person-create": {
       const person = validatePersonInput(fresh, op.name, op.phone_e164);
-      return addPerson(ctx.id("person"), ctx.id("relationship"), person);
+      return addPerson(ctx.id("person"), ctx.id("relationship"), person, numberForAdd(fresh, op, ctx));
     }
     case "person-discovered": {
       const known = discoveredWebPerson(fresh, op.account);
@@ -214,8 +221,12 @@ export function buildOperation(
         discoveredID("person", fresh, op.account),
         discoveredID("relationship", fresh, op.account),
         validatePersonInput(fresh, op.name, null),
+        numberForAdd(fresh, op, ctx),
       );
     }
+    case "person-number":
+    case "auto-customer-numbers":
+      return changeNumber(fresh, op);
     case "person-edit":
       return editPerson(fresh, op);
     case "people-archive": {
@@ -293,10 +304,49 @@ function saveRecords(fresh: WebLedger, op: Op<"records">, ctx: BuildContext): Bu
   return { result, drafts: [billDraft(sale, recordedAt, op.billBalanceCorrection)] };
 }
 
+function numberForAdd(fresh: WebLedger, op: Op<"person-create" | "person-discovered">, ctx: BuildContext) {
+  // An older outbox item without this field was saved without a number.
+  if (op.customer_number === undefined) return ctx.saved ? undefined : nextWebCustomerNumber(fresh);
+  const number = normalizeWebCustomerNumber(op.customer_number ?? "");
+  if (number) requireWebCustomerNumbers(fresh);
+  return number;
+}
+
+function changeNumber(fresh: WebLedger, op: Op<"person-number" | "auto-customer-numbers">): BuiltOperation {
+  requireWebCustomerNumbers(fresh);
+  let key = "auto_customer_numbers";
+  let previous = fresh.auto_customer_numbers_event_id;
+  let current = String(!!fresh.auto_customer_numbers);
+  let result = fresh.vault_id;
+  let value: string;
+  if (op.action === "person-number") {
+    const person = fresh.people.find((p) => p.relationship_id === op.person.relationship_id);
+    if (!person || person.user_id !== op.person.user_id || person.archived_at != null ||
+        (person.read_only && person.read_only_reason !== "shared_tab"))
+      throw new WebLedgerError("This customer cannot be changed.", "person_read_only");
+    result = person.relationship_id;
+    key = "customer_number:" + result;
+    previous = person.customer_number_event_id;
+    current = person.customer_number ?? "";
+    value = normalizeWebCustomerNumber(op.value ?? "") ?? "";
+    if (op.value?.trim() && !value)
+      throw new WebLedgerError("Invalid customer number.", "invalid_customer_number");
+  } else {
+    value = String(op.enabled);
+  }
+  if (previous !== op.previous)
+    throw new WebLedgerError("The customer number setting changed. Refresh and review.", "stale_person");
+  return {
+    result,
+    drafts: current === value ? [] : [{ type: "vault_setting_set", target: fresh.vault_id, payload: { key, value } }],
+  };
+}
+
 function addPerson(
   userID: string,
   relationshipID: string,
   person: { name: string; phone_e164: string | null },
+  number?: string | null,
 ): BuiltOperation {
   return {
     result: relationshipID,
@@ -305,7 +355,7 @@ function addPerson(
         type: "person_added",
         target: userID,
         relationship: relationshipID,
-        payload: { user_id: userID, ...person, relationship_context: "peer" },
+        payload: { user_id: userID, ...person, relationship_context: "peer", ...(number ? { customer_number: number } : {}) },
       },
     ],
   };
@@ -544,6 +594,7 @@ export function emptyWebPeople(ledger: WebLedger): (person: WebPerson) => boolea
     // A shared history that could not be read is still a history.
     person.read_only_reason !== "shared_tab" &&
     !person.note &&
+    !person.customer_number &&
     !used.has(person.relationship_id);
 }
 
