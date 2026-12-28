@@ -480,7 +480,6 @@ func (s *Service) rialSwitch(ctx context.Context, v, account, device, from strin
 				blocks = append(blocks, b)
 			}
 			plan.Preview.Phones = nil
-			plan.Preview.PhonesClosed = false
 			plan.Preview.Names = names
 			plan.Preview.Records = 0
 			plan.Preview.Blocks = blocks

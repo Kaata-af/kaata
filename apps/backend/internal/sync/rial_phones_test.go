@@ -92,6 +92,14 @@ func TestRialPhoneReadiness(t *testing.T) {
 	check("", false)
 	f.svc.EnableRialPhones(false)
 	check("", true) // Historical Android events still require the rollout flag.
+	run("UPDATE vault_members SET role='manager' WHERE vault_id=$1 AND account_id=$2", v, owner)
+	result, err := f.svc.rialSwitch(ctx, v, owner, f.deviceID, "IRR", false, 270, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := result.(*rialPreview); !p.PhonesClosed || len(p.Phones) != 0 {
+		t.Fatal("manager should see only the closed state")
+	}
 }
 
 func TestRialLimitedReadiness(t *testing.T) {
