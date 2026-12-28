@@ -63,7 +63,8 @@ async function run() {
     sql.prepare("INSERT INTO relationships VALUES(?,?,'customer',NULL)").run(id, id);
   }
   const guard = async (s: typeof session, work: () => Promise<unknown>) => {
-    assert.equal(s, session);
+    if ("rialFeedVersion" in s) assert.deepEqual(s, { ...session, rialFeedVersion: "0" });
+    else assert.equal(s, session);
     return work();
   };
   const common = {

@@ -646,6 +646,7 @@ for (const [file, exported] of [
   ["SponsorButton", "SponsorButton"],
   ["SponsorSlot", "SponsorSlot"],
   ["UpdateBanner", "UpdateBanner"],
+  ["RialReview", "RialReview"],
   ["LostHawalas", "LostHawalas"],
   ["HomeSafetyLine", "HomeSafetyLine"],
   ["VaultPickerSheet", "VaultPickerSheet"],

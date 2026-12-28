@@ -1326,7 +1326,8 @@ async function main() {
     limited = false,
     role: string | null = "owner";
   const guard = async (s: typeof session, run: () => Promise<unknown>) => {
-    assert.equal(s, session);
+    if ("rialFeedVersion" in s) assert.deepEqual(s, { ...session, rialFeedVersion: "0" });
+    else assert.equal(s, session);
     return run();
   };
   const common = {
