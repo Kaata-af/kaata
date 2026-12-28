@@ -140,7 +140,8 @@ func (a *SessionAuthenticator) Middleware() func(http.Handler) http.Handler {
 // Authorization header is missing OR the token is invalid, the request
 // proceeds without claims on the context. /v1/check-in uses this so a
 // signed-in install gets JWT refresh while a local-only install keeps
-// working unchanged.
+// working unchanged. A session that can't be checked right now is not a
+// missing one: it answers 503, so a signed-in phone tries again.
 func (a *SessionAuthenticator) OptionalMiddleware() func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -154,7 +155,12 @@ func (a *SessionAuthenticator) OptionalMiddleware() func(http.Handler) http.Hand
 				next.ServeHTTP(w, r)
 				return
 			}
-			if revoked, err := a.isRevoked(r.Context(), claims); err != nil || revoked {
+			revoked, err := a.isRevoked(r.Context(), claims)
+			if err != nil {
+				httpx.Error(w, http.StatusServiceUnavailable, "session check unavailable")
+				return
+			}
+			if revoked {
 				next.ServeHTTP(w, r)
 				return
 			}
