@@ -6,6 +6,13 @@ async function check(lang: string, held: boolean) {
   let submitted = 0,
     dismissed = 0,
     reset = () => {};
+  let aside = false;
+  const count = {
+    id: "IRR-2026-01-01",
+    opening_minor: 700,
+    counted_minor: 4000,
+    mutation_id: "cash",
+  };
   const waiting = [
     { id: "1", name: "Private", from: "IRR", minor: 12500, converted: 1250, direction: "debt" },
   ];
@@ -48,8 +55,19 @@ async function check(lang: string, held: boolean) {
         status: held ? "3:IRR" : null,
         waiting: held || submitted ? [] : waiting,
         answered: submitted ? waiting : [],
-        held: held ? [{ name: "Private", kind: "bill", unit: "IRR", minor: 1300 }] : [],
+        counts: aside ? [count] : [],
+        held: held
+          ? [
+              { name: "Private", kind: "bill", unit: "IRR", minor: 1300 },
+              ...(aside ? [] : [{ kind: "cash", count }]),
+            ]
+          : [],
       }),
+      setAsideCashCount: async (v: string, row: unknown) => {
+        assert.equal(v, "v");
+        assert.equal(row, count);
+        aside = true;
+      },
       postRialReview: async (v: string, rows: unknown) => {
         assert.equal(v, "v");
         assert.equal(rows, waiting);
@@ -78,6 +96,14 @@ async function check(lang: string, held: boolean) {
   assert.doesNotMatch(content, /کاته|[۰-۹٠-٩]/);
   if (held) {
     assert.match(content, /13 IRR/);
+    assert.match(content, /7 IRR/);
+    assert.match(content, /40 IRR/);
+    assert.equal(actions().length, 3);
+    actions()[1].props.onPress();
+    assert.equal(aside, false);
+    actions()[1].props.onPress();
+    await settleUI();
+    assert.equal(aside, true);
     assert.equal(actions().length, 2);
   } else {
     assert.match(content, /125 IRR → 12\.5 IRT/);

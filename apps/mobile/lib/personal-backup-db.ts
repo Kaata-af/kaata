@@ -1344,7 +1344,7 @@ async function sanitize(db: DB, target?: Meta): Promise<void> {
     // only their install on verified import, preserving owner and book.
     const [kind,vault,account,install,event,...extra] = key.split(":");
     if (kind === "rial_version" && UUID.test(vault) && !account) continue;
-    if (kind === "rial_review" && !extra.length && [vault,account,install,event].every(id => UUID.test(id))) {
+    if ((kind === "rial_review" || kind === "rial_cash_review") && !extra.length && [vault,account,install,event].every(id => UUID.test(id))) {
       if (target) {
         const destination = target.get("install_id");
         if (!destination || !UUID.test(destination)) fail("invalid");

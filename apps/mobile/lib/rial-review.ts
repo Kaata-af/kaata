@@ -18,6 +18,7 @@ import { fromMinorUnits, toMinorUnits } from "./money";
 import { otherUnit, scaleMinor } from "./rial-toman";
 import { isValidCurrencyCode } from "./currency-scope";
 import { requireEnabledCurrencies } from "./currency-settings";
+import type { CashRecord } from "./cash-book-model";
 import type { Snapshot } from "./restore";
 import { uuidv5 } from "./uuid-v5";
 
@@ -114,11 +115,7 @@ export async function stageRialReview(db: SQLiteTx, s: Snapshot, previous: numbe
     account,
     getInstallIdSync(),
   );
-  if (!drafts.length) return;
-  const keep: string[] = [];
-  const known = new Set(s.entries.map((e) => e.id));
-  const people = new Map(s.relationships.map((p) => [p.id, p]));
-  for (const row of drafts) {
+  const verified = (row: Source, type: "entry_created" | "person_added") => {
     const p = readRecord(row.payload_json);
     if (
       !p ||
@@ -126,7 +123,7 @@ export async function stageRialReview(db: SQLiteTx, s: Snapshot, previous: numbe
       !verifyEventSignature(
         {
           event_id: row.event_id,
-          event_type: "entry_created",
+          event_type: type,
           vault_id: v,
           target_id: row.target_id,
           relationship_id: row.relationship_id,
@@ -141,6 +138,53 @@ export async function stageRialReview(db: SQLiteTx, s: Snapshot, previous: numbe
       ).valid
     )
       throw hold();
+    return p;
+  };
+  const keep: string[] = [];
+  const known = new Set(s.entries.map((e) => e.id));
+  const people = new Map<
+    string,
+    Pick<Snapshot["relationships"][number], "archived_at" | "user_b_id">
+  >(s.relationships.map((p) => [p.id, p]));
+  // A simple private contact has no monetary fields. Keep its signed
+  // creation in place, ahead of any later posting from the review.
+  const contacts = await db.getAllAsync<Source & { phone: string | null }>(
+    `SELECT e.*,u.display_name name,u.id person,u.phone_e164 phone
+       FROM event_log e JOIN relationships rel ON rel.id=e.relationship_id AND rel.vault_id=e.vault_id
+       JOIN users u ON u.id=rel.user_b_id AND u.id=e.target_id
+      WHERE e.vault_id=? AND e.actor_account_id=? AND e.device_id=? AND e.origin='local'
+       AND e.event_type='person_added' AND e.applied_at IS NOT NULL AND e.rejected_at IS NULL
+       AND e.server_acked_at IS NULL AND e.tombstone_reason IS NULL
+       AND e.event_sig_b64 IS NOT NULL AND e.signer_device_pubkey IS NOT NULL
+       AND rel.archived_at IS NULL AND rel.default_entry_currency IS NULL AND u.is_local_self=0
+       AND NOT EXISTS (SELECT 1 FROM tab_links WHERE vault_id=e.vault_id AND relationship_id=e.relationship_id)`,
+    v,
+    account,
+    getInstallIdSync(),
+  );
+  for (const row of contacts) {
+    const p = verified(row, "person_added");
+    if (
+      p.user_id !== row.person ||
+      p.name !== row.name ||
+      p.phone_e164 !== row.phone ||
+      p.relationship_context !== "peer" ||
+      Object.keys(p).some(
+        (key) =>
+          !["user_id", "name", "phone_e164", "relationship_context", "customer_number"].includes(
+            key,
+          ),
+      ) ||
+      people.has(row.relationship_id) ||
+      s.users.some((u) => u.id === row.person || (row.phone && u.phone_e164 === row.phone)) ||
+      s.events.some((e) => e.target_id === row.person || e.relationship_id === row.relationship_id)
+    )
+      throw hold();
+    people.set(row.relationship_id, { user_b_id: row.person, archived_at: null });
+    keep.push(row.event_id);
+  }
+  for (const row of drafts) {
+    const p = verified(row, "entry_created");
     const convert = !skipped && p.currency === r.from;
     const rel = people.get(row.relationship_id);
     const next = replacement(row.event_id);
@@ -246,7 +290,84 @@ function check(v: string, account: string | null): asserts account is string {
     throw hold();
 }
 
+type Count = Extract<CashRecord, { kind: "day" }>;
+const cashPrefix = (v: string, account: string) =>
+  "rial_cash_review:" + v + ":" + account + ":" + getInstallIdSync() + ":";
+
+// Counts depend on the old day's movements. Never scale or post one.
+// A separate, explicit decision can retain an unsent count as a note
+// so the user can compare it with the rebuilt cash book.
+export async function setAsideCashCount(v: string, seen: Count) {
+  const session = await captureCurrentSession();
+  const { withBookStore, markBackupChange } = await import("./transaction-store");
+  const { cashRecord } = await import("./cash-book-model");
+  await withBookStore(session, v, "write", async (db, caps) => {
+    check(v, session.accountId);
+    if (
+      !caps.canAccessTransactions ||
+      !(caps.canCreate || caps.canEdit) ||
+      !(await getAppMetaInTx(db, "rial_hold:" + v)) ||
+      (await getAppMetaInTx(db, "portable_pull:" + v)) ||
+      (await getAppMetaInTx(db, "vault_restore:" + v))
+    )
+      throw hold();
+    const row = await db.getFirstAsync<{ pending: string; confirmed: string | null }>(
+      `SELECT pending,confirmed FROM book_cashbook WHERE vault_id=? AND account_id=? AND kind='day'
+       AND id=? AND pending IS NOT NULL AND sending IS NULL`,
+      v,
+      session.accountId,
+      seen.id,
+    );
+    if (!row) throw hold();
+    const count = cashRecord(JSON.parse(row.pending), true);
+    if (count.kind !== "day" || JSON.stringify(count) !== JSON.stringify(seen)) throw hold();
+    await db.runAsync(
+      "INSERT INTO app_meta(key,value) VALUES(?,?)",
+      cashPrefix(v, session.accountId) + count.mutation_id,
+      JSON.stringify({ count, answered: false }),
+    );
+    const action =
+      row.confirmed === null
+        ? "DELETE FROM book_cashbook"
+        : "UPDATE book_cashbook SET pending=NULL,problem=NULL,account_id=''";
+    const result = await db.runAsync(
+      action +
+        " WHERE vault_id=? AND kind='day' AND id=? AND account_id=? AND pending=? AND sending IS NULL",
+      v,
+      count.id,
+      session.accountId,
+      row.pending,
+    );
+    if (result.changes !== 1) throw hold();
+    await markBackupChange(db);
+  });
+}
+
+export async function acknowledgeCashCount(v: string, count: Count) {
+  const session = await captureCurrentSession();
+  const { withBookStore, markBackupChange } = await import("./transaction-store");
+  await withBookStore(session, v, "write", async (db, caps) => {
+    check(v, session.accountId);
+    if (
+      !caps.canAccessTransactions ||
+      (await getAppMetaInTx(db, "rial_hold:" + v)) ||
+      (await getAppMetaInTx(db, "portable_pull:" + v)) ||
+      (await getAppMetaInTx(db, "vault_restore:" + v))
+    )
+      throw hold();
+    const result = await db.runAsync(
+      "UPDATE app_meta SET value=? WHERE key=? AND value=?",
+      JSON.stringify({ count, answered: true }),
+      cashPrefix(v, session.accountId) + count.mutation_id,
+      JSON.stringify({ count, answered: false }),
+    );
+    if (result.changes !== 1) throw hold();
+    await markBackupChange(db);
+  });
+}
+
 export type HeldItem = {
+  count?: Count;
   kind: "tally" | "bill" | "cash" | "hawala" | "stock" | "other";
   name: string;
   unit?: string;
@@ -284,11 +405,11 @@ async function heldItems(db: SQLiteTx, v: string, account: string): Promise<Held
     }
     lines.push({ kind: "other", name: e.name ?? "" });
   }
-  const stores = await db.getAllAsync<{ kind: HeldItem["kind"]; data: string }>(
-    `SELECT 'bill' kind,pending data FROM book_transactions WHERE vault_id=? AND account_id=? AND pending IS NOT NULL
-     UNION ALL SELECT 'cash',pending FROM book_cashbook WHERE vault_id=? AND account_id=? AND pending IS NOT NULL
-     UNION ALL SELECT 'stock',pending FROM book_inventory WHERE vault_id=? AND account_id=? AND pending IS NOT NULL
-     UNION ALL SELECT 'hawala',input FROM hawala_outbox WHERE vault_id=? AND account_id=?`,
+  const stores = await db.getAllAsync<{ kind: HeldItem["kind"]; data: string; safe: number }>(
+    `SELECT 'bill' kind,pending data,0 safe FROM book_transactions WHERE vault_id=? AND account_id=? AND pending IS NOT NULL
+     UNION ALL SELECT 'cash',pending,kind='day' AND sending IS NULL FROM book_cashbook WHERE vault_id=? AND account_id=? AND pending IS NOT NULL
+     UNION ALL SELECT 'stock',pending,0 FROM book_inventory WHERE vault_id=? AND account_id=? AND pending IS NOT NULL
+     UNION ALL SELECT 'hawala',input,0 FROM hawala_outbox WHERE vault_id=? AND account_id=?`,
     v,
     account,
     v,
@@ -298,13 +419,22 @@ async function heldItems(db: SQLiteTx, v: string, account: string): Promise<Held
     v,
     account,
   );
-  for (const { kind, data } of stores) {
+  for (const { kind, data, safe } of stores) {
     const row = readRecord(data);
     if (!row) {
       lines.push({ kind, name: "" });
       continue;
     }
     const day = kind === "cash" && row.kind === "day" && typeof row.id === "string";
+    let count: Count | undefined;
+    if (day && safe) {
+      try {
+        const validated = (await import("./cash-book-model")).cashRecord(row, true);
+        if (validated.kind === "day") count = validated;
+      } catch {
+        /* invalid counts stay held */
+      }
+    }
     const name = day
       ? row.id.slice(4)
       : row.bill?.customer ||
@@ -314,6 +444,7 @@ async function heldItems(db: SQLiteTx, v: string, account: string): Promise<Held
     const unit = day ? row.id.slice(0, 3) : (row.currency ?? row.from_currency);
     lines.push({
       kind,
+      count,
       name: typeof name === "string" ? name : "",
       unit: typeof unit === "string" ? unit : undefined,
       minor: day
@@ -371,11 +502,28 @@ export async function readRialReview(v: string) {
     const notice = await getAppMetaInTx(db, "rial_notice:" + v);
     const held = status ? await heldItems(db, v, session.accountId) : [];
     for (let i = 0; i < unreadable; i++) held.push({ kind: "other", name: "" });
+    const counts: Count[] = [];
+    const saved = await db.getAllAsync<{ value: string }>(
+      "SELECT value FROM app_meta WHERE key GLOB ?",
+      cashPrefix(v, session.accountId) + "*",
+    );
+    for (const { value } of saved) {
+      try {
+        const row = JSON.parse(value);
+        if (row.answered === true) continue;
+        const count = (await import("./cash-book-model")).cashRecord(row.count, true);
+        if (count.kind !== "day") throw hold();
+        counts.push(count);
+      } catch {
+        held.push({ kind: "other", name: "" });
+      }
+    }
     const version = await getAppMetaInTx(db, "rial_version:" + v);
     return {
       status,
       notice,
       held,
+      counts,
       version,
       waiting: drafts.filter((d) => !d.answered),
       answered: drafts.filter((d) => d.answered),
@@ -486,23 +634,23 @@ export async function postRialReview(v: string, seen: Draft[]) {
 // The explicit "do not record" answer never deletes or resends the signed row.
 export async function skipRialDraft(v: string, draft: Draft) {
   const session = await captureCurrentSession();
-  await applyForCurrentSession(session, async () => {
-    const { applyEventMutex } = await import("./projection");
-    await applyEventMutex.runExclusive(async () => {
-      check(v, session.accountId);
-      const db = await getDb();
-      const key = prefix(v, session.accountId) + draft.id;
-      const result = await db.runAsync(
-        `UPDATE app_meta SET value=? WHERE key=? AND value=?
-         AND NOT EXISTS (SELECT 1 FROM app_meta WHERE key IN (?,?))`,
-        JSON.stringify({ ...draft, answered: true, skipped: true }),
-        key,
-        JSON.stringify(draft),
-        "portable_pull:" + v,
-        "vault_restore:" + v,
-      );
-      if (result.changes !== 1) throw hold();
-    });
+  const { withBookStore, markBackupChange } = await import("./transaction-store");
+  await withBookStore(session, v, "write", async (db) => {
+    check(v, session.accountId);
+    const key = prefix(v, session.accountId) + draft.id;
+    if (draft.answered || !(await readCurrentTallyNoteRole(db, v, session.accountId))) throw hold();
+    const result = await db.runAsync(
+      `UPDATE app_meta SET value=? WHERE key=? AND value=?
+       AND NOT EXISTS (SELECT 1 FROM app_meta WHERE key IN (?,?,?))`,
+      JSON.stringify({ ...draft, answered: true, skipped: true }),
+      key,
+      JSON.stringify(draft),
+      "portable_pull:" + v,
+      "vault_restore:" + v,
+      "rial_hold:" + v,
+    );
+    if (result.changes !== 1) throw hold();
+    await markBackupChange(db);
   });
 }
 

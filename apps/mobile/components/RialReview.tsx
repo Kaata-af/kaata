@@ -15,6 +15,8 @@ import { getLocale } from "../lib/i18n";
 import { useLedgerRefresh } from "../lib/ledger-events";
 import { formatMinorAmount } from "../lib/money";
 import {
+  acknowledgeCashCount,
+  setAsideCashCount,
   dismissRialNotice,
   postRialReview,
   readRialReview,
@@ -48,6 +50,12 @@ const copy = {
     tally: "Tally",
     bill: "Bill",
     cash: "Cash book",
+    opening: "Opening",
+    counted: "Counted",
+    setAside: "Keep as a note only",
+    confirmAside: "Keep the note and cancel sending this count",
+    compare: "Count kept as a note. Check it against the cash book with the owner.",
+    checked: "I checked this count",
     stock: "Goods",
     hawala: "Hawala",
     other: "Other changes",
@@ -73,6 +81,12 @@ const copy = {
     tally: "ثبت",
     bill: "بل",
     cash: "کتاب نقدی",
+    opening: "اول روز",
+    counted: "شمارش‌شده",
+    setAside: "فقط به شکل یادداشت نگه دار",
+    confirmAside: "یادداشت را نگه دار و فرستادن این شمارش را لغو کن",
+    compare: "شمارش به شکل یادداشت ماند. آن را با صاحب کاتا در کتاب نقدی بررسی کنید.",
+    checked: "این شمارش را بررسی کردم",
     stock: "کالا",
     hawala: "حواله",
     other: "تغییرات دیگر",
@@ -98,6 +112,12 @@ const copy = {
     tally: "ثبت",
     bill: "بل",
     cash: "د نغدو کتاب",
+    opening: "د ورځې پیل",
+    counted: "شمېرل شوې",
+    setAside: "یوازې د یادښت په توګه یې وساته",
+    confirmAside: "یادښت وساته او د دې شمېر لېږل لغوه کړه",
+    compare: "شمېر د یادښت په توګه پاتې شو. د کاتا له خاوند سره یې د نغدو په کتاب کې وګورئ.",
+    checked: "دا شمېر مې وکوت",
     stock: "توکي",
     hawala: "حواله",
     other: "نور بدلونونه",
@@ -166,7 +186,15 @@ export function RialReview({ vault }: { vault: string }) {
       };
     }, [read]),
   );
-  if (!data || (!data.status && !data.held.length && !data.notice && !data.waiting.length && !open))
+  if (
+    !data ||
+    (!data.status &&
+      !data.held.length &&
+      !data.notice &&
+      !data.counts.length &&
+      !data.waiting.length &&
+      !open)
+  )
     return null;
   const previous = data.notice?.split(":")[1];
   const changed = previous
@@ -178,7 +206,7 @@ export function RialReview({ vault }: { vault: string }) {
       ? c.help
       : data.waiting.length
         ? [changed, c.waiting].filter(Boolean).join(" ")
-        : changed || c.answered;
+        : changed || (data.counts.length ? c.compare : c.answered);
   const close = () => {
     if (busy) return;
     setOpen(false);
@@ -205,6 +233,54 @@ export function RialReview({ vault }: { vault: string }) {
       read();
     }
   }
+  async function countAction(count: Review["counts"][number], saved: boolean) {
+    if (busy) return;
+    if (!saved && skip !== count.mutation_id) {
+      setSkip(count.mutation_id);
+      return;
+    }
+    setBusy(true);
+    setFailed(false);
+    try {
+      if (saved) await acknowledgeCashCount(vault, count);
+      else await setAsideCashCount(vault, count);
+    } catch {
+      setFailed(true);
+    } finally {
+      setBusy(false);
+      setSkip(null);
+      read();
+    }
+  }
+  const countRow = (count: Review["counts"][number], saved: boolean) => {
+    const unit = count.id.slice(0, 3);
+    return (
+      <View key={count.mutation_id} style={styles.row}>
+        <Text style={[styles.title, dir]}>
+          {c.cash} · {ltrIsolate(count.id.slice(4))}
+        </Text>
+        {saved && <Text style={[styles.text, dir]}>{c.compare}</Text>}
+        {(
+          [
+            [c.opening, count.opening_minor],
+            [c.counted, count.counted_minor],
+          ] as const
+        ).map(([label, n]) => (
+          <Text key={label} style={[styles.text, dir]}>
+            {label} · {n === null ? "—" : ltrIsolate(money(n, unit))}
+          </Text>
+        ))}
+        {(!saved || !data.status) && (
+          <Button
+            variant="muted"
+            disabled={busy}
+            label={saved ? c.checked : skip === count.mutation_id ? c.confirmAside : c.setAside}
+            onPress={() => void countAction(count, saved)}
+          />
+        )}
+      </View>
+    );
+  };
   async function save(rows: Review) {
     if (busy) return;
     setBusy(true);
@@ -224,7 +300,11 @@ export function RialReview({ vault }: { vault: string }) {
     <View style={styles.card} testID="rial-review">
       <Text style={[styles.title, dir]}>{info}</Text>
       {paused && <Text style={[styles.text, dir]}>{c.paused}</Text>}
-      {data.status || data.held.length || data.waiting.length || data.answered.length ? (
+      {data.status ||
+      data.held.length ||
+      data.counts.length ||
+      data.waiting.length ||
+      data.answered.length ? (
         <Button size="pill" variant="muted" label={c.review} onPress={() => setOpen(true)} />
       ) : (
         <Button size="pill" variant="muted" label={c.done} onPress={close} />
@@ -235,16 +315,21 @@ export function RialReview({ vault }: { vault: string }) {
           <ScrollView contentContainerStyle={styles.items}>
             <Text style={[styles.title, dir]}>{info}</Text>
             {!!data.status && <Text style={[styles.text, dir]}>{c.help}</Text>}
-            {data.held.map((line, index) => (
-              <View style={styles.row} key={index}>
-                <Text style={[styles.title, dir]}>
-                  {c[line.kind]} · {bidiIsolate(line.name)}
-                </Text>
-                {line.unit && Number.isSafeInteger(line.minor) && (
-                  <Text style={styles.text}>{ltrIsolate(money(line.minor!, line.unit))}</Text>
-                )}
-              </View>
-            ))}
+            {data.counts.map((count) => countRow(count, true))}
+            {data.held.map((line, index) =>
+              line.count ? (
+                countRow(line.count, false)
+              ) : (
+                <View style={styles.row} key={index}>
+                  <Text style={[styles.title, dir]}>
+                    {c[line.kind]} · {bidiIsolate(line.name)}
+                  </Text>
+                  {line.unit && Number.isSafeInteger(line.minor) && (
+                    <Text style={styles.text}>{ltrIsolate(money(line.minor!, line.unit))}</Text>
+                  )}
+                </View>
+              ),
+            )}
             {[
               data.waiting,
               data.answered.filter((d) => !d.skipped),

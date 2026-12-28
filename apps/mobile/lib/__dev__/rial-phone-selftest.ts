@@ -196,6 +196,9 @@ async function exercise() {
     const data = await review.readRialReview(v);
     assert.equal(data.version, String(page.web.rial_version));
     assert.equal(data.waiting.length, mode === "restoredAnswered" ? 0 : 1);
+    assert.equal(data.counts.length, 1);
+    assert.equal(data.counts[0].counted_minor, 14000);
+    assert.ok(data.counts[0].id.startsWith("IRR-"));
     if (data.waiting.length) await review.postRialReview(v, data.waiting);
     assert.equal((await review.readRialReview(v)).answered.length, 1);
     assert.equal(one("SELECT count(*) n FROM entries WHERE is_deleted=0").n, 2);
@@ -295,7 +298,15 @@ async function exercise() {
   }
   if (mode === "exportReview") {
     await form();
+    sql
+      .prepare(
+        "UPDATE book_cashbook SET account_id=?,pending=json_set(confirmed,'$.counted_minor',14000,'$.mutation_id',?) WHERE kind='day'",
+      )
+      .run(page.account, randomUUID());
     page = read("switched");
+    await assert.rejects(pull(), /rial_local_work_pending/);
+    const item = (await review.readRialReview(v)).held.find((r: any) => r.kind === "cash");
+    await review.setAsideCashCount(v, item.count);
     await pull();
     const data = await review.readRialReview(v);
     assert.equal(data.waiting.length, 1);
@@ -336,7 +347,11 @@ async function exercise() {
     const remaining = await review.readRialReview(v);
     assert.equal(remaining.waiting.length, 1);
     assert.equal(remaining.waiting[0].id, sorted[0].id);
+    const changes = () =>
+      Number(one("SELECT value FROM app_meta WHERE key='book_transactions_changes'")?.value ?? 0);
+    const before = changes();
     await review.skipRialDraft(v, remaining.waiting[0]);
+    assert.ok(changes() > before, "retain the explicit choice in the next backup");
     await review.postRialReview(v, sorted);
     assert.equal((await review.readRialReview(v)).waiting.length, 0);
     assert.equal(one("SELECT count(*) n FROM entries WHERE is_deleted=0").n, 2);
@@ -436,6 +451,70 @@ async function exercise() {
     assert.deepEqual(value(), { amount_afn: 13, currency: "IRT" });
     await lib("db").softDeleteEntry(id);
     assert.deepEqual(value(), { amount_afn: 13, currency: "IRT" });
+    return;
+  }
+  if (mode === "newCustomer") {
+    await lib("db").createPerson("New", null, null);
+    const id = one("SELECT id FROM users WHERE display_name='New'").id;
+    await lib("db").createEntryDetailed(id, "debt", 125, "draft", {
+      session,
+      vaultId: v,
+      currency: "IRR",
+    });
+    const source = () =>
+      one(
+        "SELECT event_id,payload_json,event_sig_b64 FROM event_log WHERE event_type='person_added' AND server_acked_at IS NULL AND rejected_at IS NULL",
+      );
+    const original = source();
+    assert.ok(original.event_sig_b64);
+    page = read("switched");
+    await pull();
+    assert.deepEqual(source(), original);
+    const data = await review.readRialReview(v);
+    assert.equal(data.waiting.length, 1);
+    assert.equal(data.waiting[0].name, "New");
+    await review.postRialReview(v, data.waiting);
+    assert.deepEqual(
+      one(
+        "SELECT amount_afn,currency,note FROM entries WHERE relationship_id=?",
+        data.waiting[0].relationship,
+      ),
+      { amount_afn: 12.5, currency: "IRT", note: "draft" },
+    );
+    return;
+  }
+  if (mode === "cashCount") {
+    const mutation = randomUUID();
+    sql
+      .prepare(
+        "UPDATE book_cashbook SET account_id=?,pending=json_set(confirmed,'$.counted_minor',14000,'$.mutation_id',?) WHERE kind='day'",
+      )
+      .run(page.account, mutation);
+    page = read("switched");
+    await assert.rejects(pull(), /rial_local_work_pending/);
+    const held = (await review.readRialReview(v)).held.find((r: any) => r.kind === "cash");
+    assert.ok(held.count);
+    sql.exec("UPDATE book_cashbook SET sending=pending WHERE kind='day'");
+    await assert.rejects(review.setAsideCashCount(v, held.count));
+    sql.exec(
+      "UPDATE book_cashbook SET sending=NULL,pending=json_set(pending,'$.counted_minor',15000) WHERE kind='day'",
+    );
+    await assert.rejects(review.setAsideCashCount(v, held.count));
+    const now = (await review.readRialReview(v)).held.find((r: any) => r.kind === "cash");
+    await review.setAsideCashCount(v, now.count);
+    await assert.rejects(review.setAsideCashCount(v, now.count));
+    await pull();
+    await secondary();
+    assert.equal(current(), "IRT");
+    const data = await review.readRialReview(v);
+    assert.equal(data.held.length, 0);
+    assert.equal(data.counts.length, 1);
+    assert.equal(data.counts[0].counted_minor, 15000);
+    assert.ok(data.counts[0].id.startsWith("IRR-"));
+    assert.equal(one("SELECT count(*) n FROM book_cashbook WHERE pending IS NOT NULL").n, 0);
+    await review.acknowledgeCashCount(v, data.counts[0]);
+    assert.equal((await review.readRialReview(v)).counts.length, 0);
+    assert.equal(one("SELECT count(*) n FROM app_meta WHERE key GLOB 'rial_cash_review:*'").n, 1);
     return;
   }
   if (["other", "mixed", "skippedUndo", "absorbed"].includes(mode)) {
@@ -836,6 +915,8 @@ function suite() {
         : [
             "refusedEdit",
             "refusedMove",
+            "newCustomer",
+            "cashCount",
             "other",
             "mixed",
             "skippedUndo",
