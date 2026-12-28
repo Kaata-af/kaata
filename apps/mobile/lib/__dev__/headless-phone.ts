@@ -32,11 +32,21 @@ globals.fetch = async (input: unknown, init: RequestInit = {}) => {
 };
 
 const tick = () => new Promise<void>((done) => setImmediate(done));
-const values = (args: any[]) =>
-  (args.length === 1 && Array.isArray(args[0]) ? args[0] : args).map((value: unknown) => {
-    if (value === undefined) throw new Error("undefined bound to SQLite");
-    return typeof value === "boolean" ? Number(value) : value;
-  });
+const bound = (value: unknown) => {
+  if (value === undefined) throw new Error("undefined bound to SQLite");
+  return typeof value === "boolean" ? Number(value) : value;
+};
+const values = (args: any[]) => {
+  const [first] = args;
+  // Named values: expo-sqlite wants {$vault: …}, better-sqlite3 the name alone.
+  if (args.length === 1 && first && Object.getPrototypeOf(first) === Object.prototype)
+    return [
+      Object.fromEntries(
+        Object.entries(first).map(([name, value]) => [name.replace(/^[$:@]/, ""), bound(value)]),
+      ),
+    ];
+  return (args.length === 1 && Array.isArray(first) ? first : args).map(bound);
+};
 
 function openDatabase(name: string) {
   const file = path.join(phone.dir, path.basename(name));
