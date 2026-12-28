@@ -3,10 +3,13 @@ package sync
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/matee/kaata-backend/internal/httpx"
 )
 
 type inventorySize struct {
@@ -87,6 +90,28 @@ func (p inventoryProduct) accepts(l stockLine, retained bool) bool {
 	return false
 }
 
+// A page from before the sizes sends a purchase of two trays back as "2", which
+// means two of the original unit. The amount can't be trusted then, because the
+// page also showed it that way, so the change is refused instead of guessed. An
+// amount without a size stays fine where one is stored already, or where every
+// size of the product is still there.
+func (lines stockLines) loseSizes(previous stockLines) bool {
+	has := func(all stockLines, product, size string) bool {
+		return slices.ContainsFunc(all, func(l stockLine) bool { return l.ProductID == product && l.SizeID == size })
+	}
+	for _, line := range lines {
+		if line.SizeID != "" || has(previous, line.ProductID, "") {
+			continue
+		}
+		for _, old := range previous {
+			if old.ProductID == line.ProductID && !has(lines, old.ProductID, old.SizeID) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // Product edits and movement admissions serialize on the book lock. Include
 // all prior revisions so a reversal or deletion cannot unlock a conversion.
 func checkSizeChange(ctx context.Context, tx pgx.Tx, vault, id string, old, next *inventoryProduct) error {
@@ -100,7 +125,7 @@ func checkSizeChange(ctx context.Context, tx pgx.Tx, vault, id string, old, next
 		return nil
 	}
 	if old.Sizes != nil && next.Sizes == nil {
-		return errInventoryConflict
+		return errInventorySizeLost
 	}
 	if old.Sizes == nil && (len(next.Sizes) < 2 || next.Sizes[1].Retired) {
 		return errInventoryConflict
@@ -166,13 +191,26 @@ func checkSizesAllowed(ctx context.Context, tx pgx.Tx, vault, account string) er
 
 type legacyUnitsKey struct{}
 type legacyWriteKey struct{}
+type browserKey struct{}
 
 var errLegacyUnitVisibility = errors.New("update Kaata to view this book with inventory sizes")
 var errLegacyUnitsWrite = errors.New("update Kaata to sync inventory sizes")
+var errOldPageUnits = fmt.Errorf("reload this page to save here: %w", errLegacyUnitsWrite)
+
+// An old phone keeps its work and tries again. So does an old page, and with
+// 426 it also offers to reload, which is all it needs.
+func writeUnitsUpgrade(w http.ResponseWriter, err error) {
+	status := http.StatusServiceUnavailable
+	if errors.Is(err, errOldPageUnits) {
+		status = http.StatusUpgradeRequired
+	}
+	httpx.ErrorCode(w, status, "inventory_upgrade_required", err.Error())
+}
 
 func unitsContext(r *http.Request) context.Context {
 	ctx := context.WithValue(r.Context(), legacyWriteKey{}, r.Method != "GET")
-	return context.WithValue(ctx, legacyUnitsKey{}, r.Header.Get("X-Kaata-Inventory-Units") != "1")
+	ctx = context.WithValue(ctx, browserKey{}, r.Header.Get("Origin") != "")
+	return context.WithValue(ctx, legacyUnitsKey{}, !httpx.KnowsInventorySizes(r))
 }
 func checkLegacyUnits(ctx context.Context, tx pgx.Tx, vault string, denial error) error {
 	if ctx.Value(legacyUnitsKey{}) != true {
@@ -187,6 +225,9 @@ func checkLegacyUnits(ctx context.Context, tx pgx.Tx, vault string, denial error
 		// If another phone activated sizes between GET and PUT, a permanent
 		// rejection would mark an unsent sale as blocked. Ask for a retry.
 		if ctx.Value(legacyWriteKey{}) == true {
+			if ctx.Value(browserKey{}) == true {
+				return errOldPageUnits
+			}
 			return errLegacyUnitsWrite
 		}
 		return denial

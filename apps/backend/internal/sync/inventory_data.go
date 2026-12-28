@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -22,9 +23,11 @@ var (
 	errStockProductMissing    = errors.New("product not found")
 	errInventoryParentMissing = errors.New("tally not found")
 	errInventoryConflict      = errors.New("inventory changed, refresh before trying again")
-	errInventorySKU           = errors.New("SKU already in use")
-	errInventoryDenied        = errors.New("inventory permission required")
-	errInvalidStock           = errors.New("invalid product lines")
+	// An ordinary conflict for every client, with a reason for those that read it.
+	errInventorySizeLost = fmt.Errorf("the size of a product is missing, open it again and repeat the change: %w", errInventoryConflict)
+	errInventorySKU      = errors.New("SKU already in use")
+	errInventoryDenied   = errors.New("inventory permission required")
+	errInvalidStock      = errors.New("invalid product lines")
 )
 
 // Stock uses thousandths of the chosen size (original unit if absent).

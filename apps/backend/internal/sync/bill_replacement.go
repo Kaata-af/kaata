@@ -102,6 +102,9 @@ func checkBillReplacement(ctx context.Context, tx pgx.Tx, vault, account, id str
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return err
 	}
+	if input.Stock.loseSizes(old.Stock) {
+		return errInventorySizeLost
+	}
 	return nil
 }
 

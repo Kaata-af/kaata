@@ -45,5 +45,8 @@ func writeRecordConflict(w http.ResponseWriter, code, message string, err error)
 	if errors.As(err, &saved) {
 		fields["saved_revision"] = saved.revision
 	}
+	if errors.Is(err, errInventorySizeLost) {
+		fields["reason"], message = "size_conflict", errInventorySizeLost.Error()
+	}
 	httpx.ErrorFields(w, http.StatusConflict, code, message, fields)
 }

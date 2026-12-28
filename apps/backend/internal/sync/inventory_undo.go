@@ -72,6 +72,8 @@ func (h *Handler) UndoInventoryAdjustment(w http.ResponseWriter, r *http.Request
 		httpx.ErrorCode(w, http.StatusNotFound, "product_missing", err.Error())
 	case errors.Is(err, errInventoryConflict):
 		writeRecordConflict(w, "inventory_conflict", errInventoryConflict.Error(), err)
+	case errors.Is(err, errLegacyUnitsWrite):
+		writeUnitsUpgrade(w, err)
 	case errors.Is(err, errInventoryDenied):
 		httpx.ErrorCode(w, http.StatusForbidden, "inventory_forbidden", err.Error())
 	case errors.Is(err, gold.ErrRequired):

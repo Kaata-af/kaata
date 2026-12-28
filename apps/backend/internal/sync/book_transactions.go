@@ -225,7 +225,7 @@ func writeTransactionResponse(w http.ResponseWriter, result any, err error) {
 	case errors.Is(err, errLegacyUnitVisibility):
 		httpx.ErrorCode(w, http.StatusForbidden, "visibility_restricted", err.Error())
 	case errors.Is(err, errLegacyUnitsWrite):
-		httpx.ErrorCode(w, http.StatusServiceUnavailable, "inventory_upgrade_required", err.Error())
+		writeUnitsUpgrade(w, err)
 	case errors.Is(err, errBillPending):
 		httpx.ErrorCode(w, http.StatusServiceUnavailable, "bill_pending", err.Error())
 	case errors.Is(err, errBillCustomerMissing):
@@ -485,6 +485,11 @@ func prepareTransaction(ctx context.Context, tx pgx.Tx, vault, account, id strin
 	err := tx.QueryRow(ctx, `SELECT `+transactionColumns+`,base_revision,COALESCE(account_id::text,'')
  FROM book_transactions WHERE vault_id=$1::uuid AND id=$2::uuid AND is_current`, vault, id).
 		Scan(append(current.columns(), &base, &actor)...)
+	// Before the checks below, which would refuse some of these without a reason.
+	if err == nil && !current.Deleted && current.MutationID != input.MutationID &&
+		current.Revision == input.BaseRevision && input.Stock.loseSizes(current.Stock) {
+		return bookTransaction{}, false, errInventorySizeLost
+	}
 	// An old client cannot distinguish removing a product from leaving it
 	// unchanged. Omission preserves lines, [] explicitly removes them. Never
 	// let a legacy edit silently reverse the movement or relabel its prices.

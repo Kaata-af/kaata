@@ -118,7 +118,7 @@ func (h *Handler) Inventory(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case errors.Is(err, errLegacyUnitsWrite):
-		httpx.ErrorCode(w, http.StatusServiceUnavailable, "inventory_upgrade_required", err.Error())
+		writeUnitsUpgrade(w, err)
 	case errors.Is(err, gold.ErrRequired):
 		httpx.ErrorCode(w, http.StatusForbidden, gold.RequiredCode, err.Error())
 	case errors.Is(err, errInventoryConflict):
@@ -415,6 +415,9 @@ func saveInventory(ctx context.Context, tx pgx.Tx, vault, account, kind, id stri
 		}
 		if previous.inventoryTally != nil && previous.Voided {
 			return saved, false, errInventoryConflict
+		}
+		if previous.inventoryTally != nil && in.Stock.loseSizes(previous.Stock) {
+			return saved, false, errInventorySizeLost
 		}
 	}
 	switch kind {

@@ -242,7 +242,7 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	// A listing must not re-enable old cached books after the inventory or
 	// transaction endpoint has refused an incompatible client. Membership
 	// itself and the customer ledger are unaffected.
-	if r.Header.Get("X-Kaata-Inventory-Units") != "1" {
+	if !httpx.KnowsInventorySizes(r) {
 		for i := range vaults {
 			if vaults[i].hasInventorySizes {
 				vaults[i].CanAccessTransactions = false
