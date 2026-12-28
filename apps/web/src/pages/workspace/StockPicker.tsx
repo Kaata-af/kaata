@@ -5,6 +5,9 @@ import {
   metalUnitLabel,
   parseExchangeRate,
   parseQuantity,
+  sizeFields,
+  stockKey,
+  type Product,
   type StockLine,
 } from "../../lib/mobile-domain";
 import type { TallyStock } from "../../lib/web-inventory";
@@ -16,10 +19,14 @@ import { RateField } from "./RateField";
 import { saleBoard, saleRateDefaults } from "./rates-model";
 import {
   amountFor,
+  draftKey,
   parseDrafts,
   ratesFor,
   repriced,
+  savedDrafts,
+  stockAfter,
   suggestedPrice,
+  wholePieces,
   withCosts,
   type Direction,
   type Rates,
@@ -30,6 +37,7 @@ import { useRates } from "./useExchangeRates";
 import { useOnline } from "./use-feed";
 import { InventoryModuleVisible, useInventory } from "./use-inventory";
 import { ProductPhoto, useProductPhotos } from "./ProductPhoto";
+import { StockCount } from "./StockCount";
 import { GoldLink } from "./WebPro";
 import { Icon } from "./WorkspaceUI";
 import { unsentCopy } from "./unsent-copy";
@@ -82,14 +90,8 @@ export function useStockPicker({
   const linked =
     (saved?.kind === "private" || saved?.kind === "shared") && !saved.voided ? saved : null;
   const original = txLines ?? linked?.stock ?? [];
-  const originals = new Map(original.map((line) => [line.product_id, line]));
-  const rawDrafts: StockDraft[] =
-    edited ??
-    original.map((line) => ({
-      id: line.product_id,
-      quantity: formatQuantity(line.qty_milli),
-      price: priceText(line.unit_minor),
-    }));
+  const originals = new Map(original.map((line) => [stockKey(line), line]));
+  const rawDrafts = edited ?? savedDrafts(original);
   const [manual, setManual] = useState(false);
   const items = useMemo(
     () => new Map(inventory.view?.products.map((p) => [p.id, p])),
@@ -138,6 +140,7 @@ export function useStockPicker({
   const invalid =
     (!allowed && edited !== null) ||
     !lines ||
+    drafts.some((d) => !wholePieces(items.get(d.id), d.quantity, d.size_id)) ||
     quoted.some(({ code }) => badRate(rates[code])) ||
     (allowed &&
       hasLines &&
@@ -171,15 +174,13 @@ export function useStockPicker({
     !inventory.failed
   );
   const before = source.kind === "transaction" ? source.previous : linked?.direction;
-  const nextQty = (id: string, qty: number) =>
-    (items.get(id)?.on_hand_milli ?? 0) -
-    (before === "out" ? -1 : 1) * (originals.get(id)?.qty_milli ?? 0) +
-    (direction === "out" ? -1 : 1) * qty;
+  const after = (product: Product) => stockAfter(product, original, before, drafts, direction);
   const negative =
     lines &&
-    [...new Set([...originals.keys(), ...lines.map((l) => l.product_id)])].some(
-      (id) => nextQty(id, lines.find((l) => l.product_id === id)?.qty_milli ?? 0) < 0,
-    );
+    [...new Set([...original, ...lines].map((line) => line.product_id))].some((id) => {
+      const product = items.get(id);
+      return !!product && after(product) < 0;
+    });
   function updateAutomaticAmount(
     previous: number | null,
     updated: number | null,
@@ -254,8 +255,13 @@ export function useStockPicker({
       {drafts.map((d) => {
         const p = items.get(d.id);
         const qty = parseQuantity(d.quantity);
+        const key = draftKey(d);
+        const whole = wholePieces(p, d.quantity, d.size_id);
+        const sizeGone = !!p?.sizes?.some((size) => size.id === d.size_id && size.retired);
+        const revise = (patch: Partial<StockDraft>) =>
+          change(rawDrafts.map((l) => (draftKey(l) === key ? { ...l, ...patch } : l)));
         return (
-          <div className="stock-line" key={d.id}>
+          <div className="stock-line" key={key}>
             <div className="stock-line-heading">
               <strong>
                 <bdi>{p?.name ?? t.product}</bdi>
@@ -269,29 +275,25 @@ export function useStockPicker({
               <button
                 type="button"
                 className="workspace-icon-button"
-                aria-label={t.unlink + " · " + p?.name}
+                aria-label={[t.unlink, p?.name, d.size].filter(Boolean).join(" · ")}
                 disabled={disabled || !allowed}
-                onClick={() => change(rawDrafts.filter((l) => l.id !== d.id))}
+                onClick={() => change(rawDrafts.filter((l) => draftKey(l) !== key))}
               >
                 <Icon name="close" />
               </button>
             </div>
             <div className="inventory-pair">
               <label>
-                {t.qty} · {p?.unit}
+                {t.qty} · {d.size ?? p?.unit}
                 <input
                   dir="ltr"
                   required
                   inputMode="decimal"
                   maxLength={16}
                   value={d.quantity}
-                  aria-invalid={!qty}
-                  disabled={disabled || !allowed || p?.archived}
-                  onChange={(e) =>
-                    change(
-                      rawDrafts.map((l) => (l.id === d.id ? { ...l, quantity: e.target.value } : l)),
-                    )
-                  }
+                  aria-invalid={!qty || !whole}
+                  disabled={disabled || !allowed || p?.archived || sizeGone}
+                  onChange={(e) => revise({ quantity: e.target.value })}
                 />
               </label>
               <label>
@@ -304,22 +306,30 @@ export function useStockPicker({
                   value={d.price}
                   aria-invalid={unitPrice(d.price) === null && !needsRate(d)}
                   disabled={disabled || !allowed}
-                  onChange={(e) =>
-                    change(
-                      rawDrafts.map((l) =>
-                        l.id === d.id ? { ...l, price: e.target.value, suggested: false } : l,
-                      ),
-                    )
-                  }
+                  onChange={(e) => revise({ price: e.target.value, suggested: false })}
                 />
               </label>
             </div>
             {needsRate(d) && <small>{t.different}</small>}
-            {p?.archived && <small>{t.archived}</small>}
-            {p && !!qty && (
+            {p?.archived ? (
+              <small>{t.archived}</small>
+            ) : (
+              sizeGone && <small>{t.sizeGone}</small>
+            )}
+            {!whole && (
+              <small className="inventory-error" role="alert">
+                {t.wholeOnly}
+              </small>
+            )}
+            {p && !!qty && whole && (
               <small>
-                {t.balance} <bdi dir="ltr">{formatQuantity(p.on_hand_milli)}</bdi> · {t.after}{" "}
-                <bdi dir="ltr">{formatQuantity(nextQty(p.id, qty))}</bdi> <bdi>{p.unit}</bdi>
+                {t.balance}{" "}
+                {p.sizes ? (
+                  <StockCount product={p} milli={p.on_hand_milli} />
+                ) : (
+                  <bdi dir="ltr">{formatQuantity(p.on_hand_milli)}</bdi>
+                )}{" "}
+                · {t.after} <StockCount product={p} milli={after(p)} />
               </small>
             )}
           </div>
@@ -369,7 +379,12 @@ export function useStockPicker({
           {t.negativeHint}
         </p>
       )}
-      {drafts.some((d) => !needsRate(d) && !parseDrafts([d])) && (
+      {drafts.some(
+        (d) =>
+          !needsRate(d) &&
+          wholePieces(items.get(d.id), d.quantity, d.size_id) &&
+          !parseDrafts([d]),
+      ) && (
         <p className="inventory-error" role="alert">
           {t.invalid}
         </p>
@@ -421,7 +436,10 @@ export function useStockPicker({
                       disabled={disabled || drafts.some((d) => d.id === p.id)}
                       onClick={() => {
                         const price = suggestedPrice(p, direction, currency, enteredRates);
-                        change([...rawDrafts, { id: p.id, quantity: "1", price, suggested: true }]);
+                        change([
+                          ...rawDrafts,
+                          { id: p.id, quantity: "1", price, suggested: true, ...sizeFields(p) },
+                        ]);
                         setSelecting(false);
                       }}
                     >
@@ -434,7 +452,7 @@ export function useStockPicker({
                         )}
                       </span>
                       <span>
-                        <bdi dir="ltr">{formatQuantity(p.on_hand_milli)}</bdi> <bdi>{p.unit}</bdi>
+                        <StockCount product={p} milli={p.on_hand_milli} />
                       </span>
                     </button>
                   </li>

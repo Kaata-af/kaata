@@ -415,7 +415,7 @@ function BillLine({
   const p = posCopy[lang];
   const words = useTallyWords();
   const quantity = parseQuantity(line.quantity);
-  const name = line.name || b.item;
+  const name = [line.name || b.item, line.size && `(${line.size})`].filter(Boolean).join(" ");
   const { qty_milli, unit_minor } = readBillLine(line);
   const value =
     qty_milli && unit_minor ? stockTotal([{ product_id: "", qty_milli, unit_minor }]) : 0;
@@ -428,7 +428,7 @@ function BillLine({
       <div className="pos-line-name">
         {line.productId ? (
           <strong>
-            <bdi>{line.name}</bdi>
+            <bdi>{name}</bdi>
           </strong>
         ) : (
           <input
@@ -461,7 +461,7 @@ function BillLine({
             maxLength={18}
             aria-label={`${b.quantity} · ${name}`}
             value={line.quantity}
-            aria-invalid={!quantity}
+            aria-invalid={!quantity || (!!line.size_id && quantity % 1000 !== 0)}
             disabled={locked}
             onChange={(event) => onChange({ quantity: asciiDigits(event.target.value) })}
           />

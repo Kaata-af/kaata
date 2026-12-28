@@ -1,7 +1,6 @@
 import { useState } from "react";
 import {
   billNumber,
-  formatQuantity,
   transactionTime,
   type InventoryRecord,
   type Movement,
@@ -14,6 +13,7 @@ import { BookLine, type LinePanel } from "./BookLine";
 import { inventoryCopy } from "./inventory-copy";
 import { transactionsCopy } from "./transactions-copy";
 import { recordBarButton } from "./RecordActions";
+import { changeText } from "./StockCount";
 import type { OpenTally } from "./Transactions";
 import { useTallyWords } from "./tally-words";
 import { UnsentMark } from "./UnsentWork";
@@ -124,9 +124,10 @@ export function StockHistory({
   return (
     <ul className="inventory-history">
       {movements.map((m) => {
-        const key = m.kind + ":" + m.id;
+        // One tally or sale can move two sizes of the same product.
+        const key = m.kind + ":" + m.id + (m.size_id ? ":" + m.size_id : "");
         const name = m.kind === "sale" || m.kind === "purchase" ? tc[m.kind] : t[m.kind];
-        const change = (m.delta_milli > 0 ? "+" : "") + formatQuantity(m.delta_milli);
+        const change = changeText(product, m);
         const date = m.date && words.date(transactionTime(m.date));
         return (
           <BookLine
@@ -144,7 +145,7 @@ export function StockHistory({
               <UnsentMark id={m.id} />
               {m.note && <p dir="auto">{m.note}</p>}
             </div>
-            <strong dir="ltr">{change}</strong>
+            <strong dir={product.sizes ? undefined : "ltr"}>{change}</strong>
           </BookLine>
         );
       })}

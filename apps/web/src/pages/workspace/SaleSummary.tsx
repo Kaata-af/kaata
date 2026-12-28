@@ -96,7 +96,7 @@ function SaleLines({ sale, copy: b }: { sale: Transaction; copy: (typeof billBoo
         {bill.items.map((item, index) => (
           <li key={index}>
             <span>
-              <bdi>{item.name}</bdi>{" "}
+              <bdi>{item.size ? `${item.name} (${item.size})` : item.name}</bdi>{" "}
               <small>
                 <bdi dir="ltr">
                   {formatQuantity(item.qty_milli)} × {money(BigInt(item.unit_minor))}

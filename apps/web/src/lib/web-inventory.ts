@@ -42,7 +42,7 @@ export function inventoryKey(row: Pick<InventoryRecord, "kind" | "id">) {
 export async function checkInventoryDevices(ctx: Context) {
   const value = await webRequest<unknown>(route(ctx) + "?unit_check=1", {
     signal: ctx.signal,
-    headers: { "X-Kaata-Inventory-Units": "1" },
+    headers: { "X-Kaata-Inventory-Units": "2" },
   });
   route(ctx);
   return inventoryDevices(value);
@@ -51,7 +51,7 @@ export async function readInventory(ctx: Context, after: number) {
   const rows: InventoryRecord[] = [];
   for (;;) {
     const page = await webRequest<Page>(route(ctx) + "?after=" + after, {
-      headers: { "X-Kaata-Inventory-Units": "1" },
+      headers: { "X-Kaata-Inventory-Units": "2" },
       signal: ctx.signal,
     });
     route(ctx);
@@ -113,7 +113,7 @@ export async function saveInventory(ctx: Context, change: InventoryChange) {
     {
       method: "PUT",
       body: JSON.stringify(body),
-      headers: { "X-Kaata-Inventory-Units": "1" },
+      headers: { "X-Kaata-Inventory-Units": "2" },
       signal: ctx.signal,
     },
   );

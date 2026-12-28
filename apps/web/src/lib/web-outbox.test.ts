@@ -1327,6 +1327,59 @@ test("a correction of something that changed on another device is refused", asyn
   assert.equal(outbox.canRedoItem(ledger, outbox.outboxItems()[1]), false);
 });
 
+const trays = (productID: string) => [
+  { ...lines(productID)[0], size_id: crypto.randomUUID(), size: "tray", size_factor: 30 },
+];
+
+test("a purchase in trays stays in trays through every save, also without internet", async () => {
+  const eggs = await saves.saveStock(place(), product("Eggs"));
+  const stock = trays(eggs.id);
+  const row = await sell(sale({ kind: "purchase", stock }));
+  offline();
+  await sell(sale({ kind: "purchase", stock: row.stock, note: "Market" }, row), row);
+  const waiting = list("sales").get(row.id)!;
+  assert.deepEqual(waiting.stock, stock);
+  await sell(sales.transactionChange(waiting, null), waiting);
+  await online();
+  assert.deepEqual(states(), ["sent", "sent", "sent", "sent"]);
+  assert.deepEqual(
+    bodies()
+      .slice(1)
+      .map((body) => body.stock),
+    [stock, stock, stock],
+  );
+});
+
+test("work of an old page that lost a size is refused, and says so", async () => {
+  const eggs = await saves.saveStock(place(), product("Eggs"));
+  const row = await sell(sale({ kind: "purchase", stock: trays(eggs.id) }));
+  offline();
+  await sell(sale({ kind: "purchase", stock: lines(eggs.id), note: "Market" }, row), row);
+  answers = [
+    () =>
+      Response.json(
+        { error_code: "transaction_conflict", reason: "size_conflict" },
+        { status: 409 },
+      ),
+  ];
+  await online();
+  assert.deepEqual(states(), ["sent", "sent", "size_conflict"]);
+  assert.deepEqual(list("sales").get(row.id)?.stock, row.stock);
+  // The same lines would lose the size again.
+  assert.equal(outbox.canRedoItem(ledger, outbox.outboxItems()[2]), false);
+});
+
+test("a page that is too old for sizes keeps its work and asks to reload", async () => {
+  offline();
+  const row = await sell();
+  answers = [status(426, "inventory_upgrade_required")];
+  await online();
+  assert.equal(outbox.outboxProblem(), "reload");
+  assert.equal(list("sales").has(row.id), true);
+  await outbox.sendOutbox();
+  assert.deepEqual(states(), ["sent"]);
+});
+
 test("a refused new sale can be recorded again", async () => {
   offline();
   await sell();

@@ -8,11 +8,13 @@ import {
   billNumber,
   calculateBill,
   formatQuantity,
+  lineMilli,
   metalUnitLabel,
   parseQuantity,
   productSearch,
   sameProductCode,
   setBillRate,
+  stockKey,
   stockTotal,
   type BillDraft,
   type Product,
@@ -55,6 +57,8 @@ import { RateField } from "./RateField";
 import { ratesCopy } from "./rates-copy";
 import { saleBoard } from "./rates-model";
 import { SaleSummary } from "./SaleSummary";
+import { wholePieces } from "./stock-draft";
+import { StockCount } from "./StockCount";
 import { transactionsCopy } from "./transactions-copy";
 import { notKept, unsentCopy } from "./unsent-copy";
 import { useRates } from "./useExchangeRates";
@@ -68,6 +72,10 @@ import "./InventoryPOS.css";
 const pageSize = 60;
 // Below this the cart no longer fits beside the products and opens as a sheet.
 const NARROW = "(max-width: 759px)";
+
+// One line per product and size.
+const lineKey = (line: BillDraft["items"][number]) =>
+  stockKey({ product_id: line.productId ?? "", size_id: line.size_id });
 
 type Props = {
   ledger: WebLedger;
@@ -125,10 +133,10 @@ export function InventoryPOS({
         splitPrices?: Record<string, unknown>;
       };
       const splitPrices = new Map<string, string>();
-      for (const { productId } of draft.items) {
-        if (!productId) continue;
-        const price = saved.splitPrices?.[productId];
-        if (typeof price === "string" && price.length <= 20) splitPrices.set(productId, price);
+      for (const line of draft.items) {
+        if (!line.productId) continue;
+        const price = saved.splitPrices?.[lineKey(line)];
+        if (typeof price === "string" && price.length <= 20) splitPrices.set(lineKey(line), price);
       }
       return {
         pending,
@@ -156,9 +164,9 @@ export function InventoryPOS({
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
   const [quantityToAdd, setQuantityToAdd] = useState("1");
-  const [addIssue, setAddIssue] = useState<"invalidQuantity" | "cartQuantity" | "limit" | null>(
-    null,
-  );
+  const [addIssue, setAddIssue] = useState<
+    "invalidQuantity" | "wholeOnly" | "cartQuantity" | "limit" | null
+  >(null);
   const quantityMessage = useId();
   const [category, setCategory] = useState("");
   const [limit, setLimit] = useState(pageSize);
@@ -230,6 +238,7 @@ export function InventoryPOS({
   const mode = draft.paid === null ? "full" : draft.payment === "unpaid" ? "unpaid" : "partial";
   const blocked = !canSell || !!pending || busy || initial.unavailable;
   const validQuantityToAdd = !!parseQuantity(quantityToAdd);
+  const quantityIssue = addIssue === "invalidQuantity" || addIssue === "wholeOnly";
   const amount = (minor: number, code = draft.currency) => (
     <bdi dir="ltr">
       {money(BigInt(minor))} {metalUnitLabel(code, lang)}
@@ -273,14 +282,14 @@ export function InventoryPOS({
   function revise(id: string, patch: Partial<BillDraft["items"][number]>) {
     setDraft((current) => ({
       ...current,
-      items: current.items.map((line) => (line.productId === id ? { ...line, ...patch } : line)),
+      items: current.items.map((line) => (lineKey(line) === id ? { ...line, ...patch } : line)),
     }));
     setError("");
     setAddIssue(null);
   }
   function remove(id: string) {
-    update({ items: draft.items.filter((line) => line.productId !== id) });
-    setSplitPrices((current) => new Map([...current].filter(([productId]) => productId !== id)));
+    update({ items: draft.items.filter((line) => lineKey(line) !== id) });
+    setSplitPrices((current) => new Map([...current].filter(([line]) => line !== id)));
   }
   function step(id: string, quantity: string, by: number) {
     const next = (parseQuantity(quantity) ?? 0) + by * 1000;
@@ -291,6 +300,10 @@ export function InventoryPOS({
     if (blocked || sending.current) return false;
     if (!validQuantityToAdd) {
       setAddIssue("invalidQuantity");
+      return false;
+    }
+    if (product.sizes && parseQuantity(quantityToAdd)! % 1000 !== 0) {
+      setAddIssue("wholeOnly");
       return false;
     }
     const next = addPOSProduct(draft, product, currencies, quantityToAdd);
@@ -455,21 +468,23 @@ export function InventoryPOS({
     pricedItem: (typeof single.items)[number],
     currency: string,
   ) => {
-    const id = item.productId!;
-    const product = byID.get(id);
+    const id = lineKey(item);
+    const product = byID.get(item.productId!);
     const quantity = parseQuantity(item.quantity);
     const value =
-      pricedItem.unit_minor && quantity ? stockTotal([{ ...pricedItem, product_id: id }]) : null;
+      pricedItem.unit_minor && quantity
+        ? stockTotal([{ ...pricedItem, product_id: item.productId! }])
+        : null;
     const listed = item.catalog;
     return (
       <li key={id}>
         <div className="pos-line-name">
           <strong>
             <bdi>{item.name}</bdi>
-            {product?.unit && (
+            {(item.size ?? product?.unit) && (
               <small>
                 {" · "}
-                <bdi>{product.unit}</bdi>
+                <bdi>{item.size ?? product?.unit}</bdi>
               </small>
             )}
           </strong>
@@ -491,7 +506,7 @@ export function InventoryPOS({
               maxLength={18}
               aria-label={b.quantity + " · " + item.name}
               value={item.quantity}
-              aria-invalid={!quantity}
+              aria-invalid={!quantity || !wholePieces(product, item.quantity, item.size_id)}
               onChange={(event) => revise(id, { quantity: event.currentTarget.value })}
             />
             <button
@@ -528,7 +543,9 @@ export function InventoryPOS({
             {t.price} · {amount(listed.minor, listed.currency)}
           </small>
         )}
-        {product && quantity && product.on_hand_milli < quantity ? (
+        {product &&
+        quantity &&
+        product.on_hand_milli < lineMilli(product, { ...item, qty_milli: quantity }) ? (
           <small className="pos-short">{t.negativeHint}</small>
         ) : null}
       </li>
@@ -896,8 +913,8 @@ export function InventoryPOS({
                   maxLength={18}
                   value={quantityToAdd}
                   disabled={blocked}
-                  aria-invalid={addIssue === "invalidQuantity" || undefined}
-                  aria-describedby={addIssue === "invalidQuantity" ? quantityMessage : undefined}
+                  aria-invalid={quantityIssue || undefined}
+                  aria-describedby={quantityIssue ? quantityMessage : undefined}
                   onFocus={(event) => event.currentTarget.select()}
                   onChange={(event) => {
                     setQuantityToAdd(event.currentTarget.value);
@@ -920,7 +937,7 @@ export function InventoryPOS({
             </div>
             {addIssue && (
               <div id={quantityMessage}>
-                <Notice error>{p[addIssue]}</Notice>
+                <Notice error>{addIssue === "wholeOnly" ? t.wholeOnly : p[addIssue]}</Notice>
               </div>
             )}
             {categories.length > 1 && (
@@ -963,17 +980,27 @@ export function InventoryPOS({
                         </strong>
                         <span>
                           {product.price_minor > 0 && amount(product.price_minor, product.currency)}
+                          {product.price_minor > 0 && product.sizes && (
+                            <>
+                              {" "}
+                              / <bdi>{product.unit}</bdi>
+                            </>
+                          )}
                         </span>
                         <small data-short={product.on_hand_milli <= 0 || undefined}>
-                          {p.stock.split("{count}").flatMap((part, index) =>
-                            index
-                              ? [
-                                  <bdi key="count" dir="ltr">
-                                    {formatQuantity(product.on_hand_milli)}
-                                  </bdi>,
-                                  part,
-                                ]
-                              : [part],
+                          {product.sizes ? (
+                            <StockCount product={product} milli={product.on_hand_milli} />
+                          ) : (
+                            p.stock.split("{count}").flatMap((part, index) =>
+                              index
+                                ? [
+                                    <bdi key="count" dir="ltr">
+                                      {formatQuantity(product.on_hand_milli)}
+                                    </bdi>,
+                                    part,
+                                  ]
+                                : [part],
+                            )
                           )}
                         </small>
                         {inCart && (

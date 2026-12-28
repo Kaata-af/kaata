@@ -14,6 +14,7 @@ import {
 import {
   formatQuantity,
   metalUnitLabel,
+  originalFactor,
   parseQuantity,
   type InventoryRecord,
   type Movement,
@@ -29,6 +30,8 @@ import { AmountLabel, Icon } from "./WorkspaceUI";
 import { ProductPhoto } from "./ProductPhoto";
 import { tallyMediaCopy } from "./tally-media-copy";
 import { notKept, unsentCopy } from "./unsent-copy";
+import { correction, keptSizes } from "./stock-draft";
+import { changeText, countText, StockCount } from "./StockCount";
 import { StockHistory, type StockLinks } from "./StockHistory";
 import { undoInventoryAdjustment } from "../../lib/web-inventory-undo";
 import { removeProductQuestion, undoAdjustQuestion } from "./book-questions";
@@ -113,7 +116,9 @@ export function InventoryDialog({
   const stale = !!product && current?.mutation_id !== product.mutation_id && !retry;
   const qty = parseQuantity(amount);
   const delta = (qty ?? 0) * (direction === "receive" ? 1 : -1);
-  const after = (current?.on_hand_milli ?? 0) + delta;
+  // A correction counts in the unit of the product, its stock in the smallest size.
+  const after = (current?.on_hand_milli ?? 0) + delta * (current ? originalFactor(current) : 1);
+  const whole = !product?.sizes || !qty || qty % 1000 === 0;
   const currencies = [...new Set([...enabled, currency])];
   const chooseCurrency = currencies.length > 1;
   const disabled = busy || !canWrite || stale || photoConflict;
@@ -147,13 +152,7 @@ export function InventoryDialog({
   function build() {
     if (adjust && product)
       return inventoryChange(
-        {
-          kind: "adjustment",
-          product_id: product.id,
-          delta_milli: delta,
-          date,
-          note: reason.trim(),
-        },
+        correction(product, delta, date, reason.trim()),
         crypto.randomUUID(),
         0,
       );
@@ -170,6 +169,7 @@ export function InventoryDialog({
         opening_milli: parseQuantity(opening) ?? -1,
         low_milli: parseQuantity(low) ?? -1,
         archived,
+        ...keptSizes(current, currency),
       },
       product?.id ?? crypto.randomUUID(),
       current?.revision ?? 0,
@@ -217,6 +217,7 @@ export function InventoryDialog({
   async function submit(event?: FormEvent, listOnly = false) {
     event?.preventDefault();
     if (disabled || sending.current || history) return;
+    if (adjust && !whole) return setError(t.wholeOnly);
     let submission: InventorySubmission;
     try {
       submission = retry ?? (listOnly && current
@@ -292,8 +293,9 @@ export function InventoryDialog({
           titleId="inventory-question"
           words={words}
           question={undo ? undoAdjustQuestion(
-            formatQuantity(undo.m.delta_milli) + " " + product.unit,
-            formatQuantity(undo.after) + " " + product.unit, undo.m.date, undo.m.note,
+            product.sizes ? changeText(product, undo.m)
+              : formatQuantity(undo.m.delta_milli) + " " + product.unit,
+            countText(product, undo.after, lang), undo.m.date, undo.m.note,
           ) : removeProductQuestion(product)}
           error={stale ? t.conflict : !canWrite ? c.forbidden : error}
           disabled={disabled}
@@ -324,8 +326,7 @@ export function InventoryDialog({
               <bdi>{current.name}</bdi>
             </strong>
             <span>
-              {t.balance} <bdi dir="ltr">{formatQuantity(current.on_hand_milli)}</bdi>{" "}
-              <bdi>{current.unit}</bdi>
+              {t.balance} <StockCount product={current} milli={current.on_hand_milli} />
             </span>
           </div>
         )}
@@ -417,11 +418,11 @@ export function InventoryDialog({
                     onChange={(e) => setReason(e.target.value)}
                   />
                 </label>
-                {!!qty && (
+                {!!qty && whole && (
                   <div className="inventory-result" data-negative={after < 0} aria-live="polite">
                     {t.after}{" "}
                     <strong>
-                      <bdi dir="ltr">{formatQuantity(after)}</bdi> <bdi>{product?.unit}</bdi>
+                      {current && <StockCount product={current} milli={after} />}
                     </strong>
                     {after < 0 && <p>{t.negativeHint}</p>}
                   </div>

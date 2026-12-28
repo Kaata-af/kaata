@@ -5,7 +5,6 @@ import { Link, useNavigate } from "react-router-dom";
 import { useI18n } from "../../lib/i18n";
 import { useToast } from "../../components/Toast";
 import {
-  formatQuantity,
   metalUnitLabel,
   type InventoryRecord,
   type Product,
@@ -43,6 +42,7 @@ import { ProductPhoto, useProductPhotos } from "./ProductPhoto";
 import { unsentCopy } from "./unsent-copy";
 import { UnsentMark, UnsentRows, useOutbox } from "./UnsentWork";
 import { GoldLink } from "./WebPro";
+import { StockCount } from "./StockCount";
 import { Empty, Icon, Notice } from "./WorkspaceUI";
 import "./Inventory.css";
 
@@ -400,18 +400,25 @@ export function Inventory({
                         </div>
                         <div className="inventory-stock" data-state={state}>
                           <span>
-                            <bdi dir="ltr">{formatQuantity(p.on_hand_milli)}</bdi>{" "}
-                            <bdi>{p.unit}</bdi>
+                            <StockCount product={p} milli={p.on_hand_milli} />
                           </span>
                           <small>{t[state]}</small>
                         </div>
                         <div className="inventory-prices">
                           {(["price", "cost"] as const).map((key) => (
                             <div key={key} className={"inventory-" + key}>
-                              <bdi dir="ltr">
-                                {money(BigInt(key === "price" ? p.price_minor : p.cost_minor))}{" "}
-                                {metalUnitLabel(p.currency, lang)}
-                              </bdi>
+                              <span>
+                                <bdi dir="ltr">
+                                  {money(BigInt(key === "price" ? p.price_minor : p.cost_minor))}{" "}
+                                  {metalUnitLabel(p.currency, lang)}
+                                </bdi>
+                                {p.sizes && (
+                                  <>
+                                    {" "}
+                                    / <bdi>{p.unit}</bdi>
+                                  </>
+                                )}
+                              </span>
                               <small>{t[key]}</small>
                             </div>
                           ))}

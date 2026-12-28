@@ -160,7 +160,7 @@ export async function undoInventoryAdjustment(
         `/v1/vaults/${vault}/inventory/adjustment/${id}/undo`,
         {
           method: "PUT",
-          headers: { "X-Kaata-Inventory-Units": "1" },
+          headers: { "X-Kaata-Inventory-Units": "2" },
           body: JSON.stringify(reservation),
           signal: options.signal,
         },

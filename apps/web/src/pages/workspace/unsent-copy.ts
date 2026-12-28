@@ -67,6 +67,8 @@ const en = {
   personGone: "This customer was archived or is now a shared account.",
   changedFirst:
     "Somebody changed this first on another device. Look at it, then do it again if needed.",
+  sizeLost:
+    "This was changed on an old page that did not know trays and cartons yet. Open it and change it again.",
   leaving: "If you leave now, work that is not sent is deleted from this device.",
   media: "Photos and voice notes need internet. Remove them to save this entry now.",
   missing:
@@ -136,6 +138,8 @@ const fa: Copy = {
   personGone: "این مشتری بایگانی شده یا حسابش حالا مشترک است.",
   changedFirst:
     "پیش از شما، این در دستگاه دیگری تغییر کرده است. آن را ببینید و اگر لازم بود دوباره انجام دهید.",
+  sizeLost:
+    "این تغییر در صفحهٔ کهنه‌ای ثبت شد که هنوز کارتن و دانه را نمی‌شناخت. آن را باز کنید و دوباره تغییر دهید.",
   leaving: "اگر حالا خارج شوید، کارهای فرستاده‌نشده از این دستگاه پاک می‌شوند.",
   media: "عکس و پیام صوتی انترنت می‌خواهد. برای ثبت در همین حالا، آن‌ها را حذف کنید.",
   missing: "این بخش هنوز در این دستگاه نیست. یک بار با انترنت بازش کنید تا بدون انترنت هم کار کند.",
@@ -200,6 +204,8 @@ const ps: Copy = {
   noAccess: "تاسو نور دې کاټې ته لاسرسی نه لرئ.",
   personGone: "دا پېرودونکی ارشیف شوی یا یې حساب اوس ګډ دی.",
   changedFirst: "دا له تاسو مخکې په بله وسیله کې بدل شوی دی. ویې ګورئ، او که اړتیا وي بیا یې وکړئ.",
+  sizeLost:
+    "دا بدلون په زړه پاڼه کې شوی، چې کارتن او دانه یې لا نه پېژندل. ویې پرانیزئ او بیا یې بدل کړئ.",
   leaving: "که اوس ووځئ، نالېږل شوی کار له دې وسیلې پاکېږي.",
   media: "انځور او غږیز پیغام انټرنېټ غواړي. د اوس ثبتولو لپاره یې لرې کړئ.",
   missing:
@@ -338,6 +344,7 @@ export function refusalText(
     if (reason === "cashbook_currency_disabled") return t.currencyOff;
     if (/^(customer_missing|bill_requires_private_customer)$/.test(reason ?? ""))
       return t.personGone;
+    if (reason === "size_conflict") return t.sizeLost;
     if (reason === "tally_missing" || recordConflict(reason)) return t.changedFirst;
   }
   if (action === "shared") {

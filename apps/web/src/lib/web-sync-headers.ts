@@ -3,7 +3,8 @@
 export const WEB_SYNC_HEADERS = {
   "X-Kaata-Rial-Toman": "1",
   "X-Kaata-Hawala": "2",
-  "X-Kaata-Inventory-Units": "1",
+  // "2" promises that this page shows and returns every line in its own size.
+  "X-Kaata-Inventory-Units": "2",
   "X-Kaata-Currencies": "1",
   "X-Kaata-Entry-Currency-Edit": "1",
   "X-Kaata-Balance-Exchange": "1",

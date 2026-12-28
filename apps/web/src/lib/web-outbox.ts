@@ -1532,7 +1532,11 @@ function judgeRecords(error: unknown, tried: boolean, form: boolean): Verdict {
     const { code, status, details } = error;
     const saved = Number(details?.saved_revision);
     if (status === 409 && saved > 0) return { do: "saved", revision: saved };
-    if (RECORD_REFUSAL.test(code)) return { do: "refuse", reason: code };
+    if (RECORD_REFUSAL.test(code)) {
+      // Written on an older page that dropped the size of a product.
+      const lost = error.reason === "size_conflict";
+      return { do: "refuse", reason: lost ? "size_conflict" : code };
+    }
     // Gold ended. It can come back, and the form says so while it is open.
     if (code === "pro_required") return { do: form ? "refuse" : "hold", reason: code };
     if (code === "bill_pending") return { do: "hold", reason: "future_hlc" };

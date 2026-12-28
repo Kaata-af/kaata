@@ -1,11 +1,14 @@
 import {
+  formatQuantity,
   originalFactor,
   readSizeFields,
+  sizeFields,
   suggestPriceMinor,
   stockKey,
   type SizeFields,
   catalogPriceMinor,
   parseQuantity,
+  projectedStock,
   stockTotal,
   type Product,
   type StockLine,
@@ -25,6 +28,72 @@ export type Direction = "in" | "out";
 // How much of a product's currency buys one unit of the entry's own.
 export type Rates = Readonly<Record<string, string>>;
 type Products = ReadonlyMap<string, Product>;
+
+/** The lines of something saved, as its form shows them. The size stays with the
+ *  line, because two trays without it are two of the product's own unit. */
+export function savedDrafts(lines: readonly StockLine[]): StockDraft[] {
+  return lines.map((line) => ({
+    id: line.product_id,
+    quantity: formatQuantity(line.qty_milli),
+    price: priceText(line.unit_minor),
+    ...readSizeFields(line, line.qty_milli),
+  }));
+}
+
+export const draftKey = ({ id, size_id }: Pick<StockDraft, "id" | "size_id">) =>
+  stockKey({ product_id: id, size_id });
+
+/** A product with sizes is counted in whole pieces. A line from before its
+ *  sizes may still be half a carton, as long as that comes to whole pieces. */
+export function wholePieces(product: Product | undefined, quantity: string, size_id?: string) {
+  const milli = parseQuantity(quantity);
+  if (!milli || !product?.sizes) return true;
+  return (milli * (size_id ? 1 : originalFactor(product))) % 1000 === 0;
+}
+
+/** A correction is typed in the unit that its form names, the product's own. */
+export const correction = (product: Product, delta_milli: number, date: string, note: string) => ({
+  kind: "adjustment" as const,
+  product_id: product.id,
+  delta_milli,
+  date,
+  note,
+  ...sizeFields(product),
+});
+
+/** This page can't change the sizes yet, so an edited product takes them along.
+ *  The price of a size was written in the product's currency and ends with it. */
+export function keptSizes(product: Product | null | undefined, currency: string) {
+  if (!product?.sizes) return {};
+  return {
+    sizes:
+      currency === product.currency
+        ? product.sizes
+        : product.sizes.map(({ price_minor: _, ...size }) => size),
+  };
+}
+
+/** What is left once `drafts` are saved in place of `original`. */
+export function stockAfter(
+  product: Product,
+  original: readonly StockLine[],
+  before: Direction | undefined,
+  drafts: readonly StockDraft[],
+  direction: Direction | null,
+) {
+  const lines = drafts.flatMap(({ id, quantity, size_id, size, size_factor }) => {
+    const qty_milli = parseQuantity(quantity);
+    return qty_milli
+      ? [{ product_id: id, qty_milli, unit_minor: 0, size_id, size, size_factor }]
+      : [];
+  });
+  return projectedStock(
+    product,
+    { lines: original, direction: before ?? "in" },
+    lines,
+    direction === "out" ? "out" : "in",
+  );
+}
 
 export function parseDrafts(drafts: readonly StockDraft[]) {
   const lines: StockLine[] = [];

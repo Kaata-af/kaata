@@ -6,7 +6,16 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { withUnsentHawalas } from "../pages/workspace/hawala-journal-model";
-import { hawalaInputOf, makeHawala, type HawalaDraft, type HawalaRecord } from "./mobile-domain";
+import { correction, keptSizes, parseDrafts, savedDrafts } from "../pages/workspace/stock-draft";
+import {
+  hawalaInputOf,
+  makeHawala,
+  sizeFields,
+  type HawalaDraft,
+  type HawalaRecord,
+  type Product,
+  type StockLine,
+} from "./mobile-domain";
 import { fakeBrowser } from "./web-outbox.fixture";
 import type { FeedRow } from "./web-feeds";
 import type { RecordFeed } from "./web-records";
@@ -106,7 +115,9 @@ function comparable(ledger: Ledger) {
     device_pubkey: _k,
     ...rest
   } = ledger;
-  return JSON.parse(JSON.stringify(rest));
+  return JSON.parse(
+    JSON.stringify(rest, (name, value) => (name === "deletion_history" ? undefined : value)),
+  );
 }
 
 async function settle(rounds = 60) {
@@ -458,6 +469,14 @@ function shownShop(shop: Shop, ledger: Ledger) {
   };
 }
 
+const eggSizes = () => [
+  { id: crypto.randomUUID(), name: "piece", factor: 1, price_minor: 1100 },
+  { id: crypto.randomUUID(), name: "tray", factor: 30 },
+  { id: crypto.randomUUID(), name: "carton", factor: 180 },
+];
+/** What the form of something saved sends when nobody touches its products. */
+const untouched = (lines: readonly StockLine[]) => parseDrafts(savedDrafts(lines))!;
+
 async function randomShopWork(shop: Shop, ledger: Ledger, next: () => number, steps: number) {
   const pick = <T>(rows: readonly T[]) => rows[Math.floor(next() * rows.length)] as T | undefined;
   const day = () =>
@@ -479,10 +498,17 @@ async function randomShopWork(shop: Shop, ledger: Ledger, next: () => number, st
     const person = pick(people);
     const currency = next() < 0.7 ? "AFN" : "USD";
     const lines = () => {
-      const [product] = [pick(usable)];
-      return product && next() < 0.6
-        ? [{ product_id: product.id, qty_milli: 1000 * Math.ceil(next() * 3), unit_minor: 5000 }]
-        : [];
+      const product = pick(usable);
+      if (!product || next() >= 0.6) return [];
+      const line = (size?: string) => ({
+        product_id: product.id,
+        qty_milli: 1000 * Math.ceil(next() * 3),
+        unit_minor: 5000,
+        ...sizeFields(product, size),
+      });
+      const [small, middle] = product.sizes ?? [];
+      // Sometimes two sizes of one product, as a phone can write them.
+      return next() < 0.3 && small ? [line(small.id), line(middle.id)] : [line(middle?.id)];
     };
     const sale = (values: object = {}) => ({
       kind: "sale" as Transaction["kind"],
@@ -542,8 +568,15 @@ async function randomShopWork(shop: Shop, ledger: Ledger, next: () => number, st
         const { date, note, payment_method } = sale();
         const [one, two] = usable;
         if (!two) return;
-        const part = (code: string, { id, name }: typeof one) =>
-          sales.transactionChange(
+        const part = (code: string, product: typeof one) => {
+          const { id, name } = product;
+          const item = {
+            product_id: id,
+            qty_milli: 1000,
+            unit_minor: 5000,
+            ...sizeFields(product),
+          };
+          return sales.transactionChange(
             null,
             sale({
               currency: code,
@@ -556,11 +589,12 @@ async function randomShopWork(shop: Shop, ledger: Ledger, next: () => number, st
                 checkout_size: 2,
                 paid_minor: 5000,
                 discount_minor: 0,
-                items: [{ name, product_id: id, qty_milli: 1000, unit_minor: 5000 }],
+                items: [{ name, ...item }],
               },
-              stock: [{ product_id: id, qty_milli: 1000, unit_minor: 5000 }],
+              stock: [item],
             }),
           );
+        };
         return saves.saveSales(place, [part("AFN", one), part("USD", two)]);
       },
       "edit sale": () => {
@@ -572,7 +606,7 @@ async function randomShopWork(shop: Shop, ledger: Ledger, next: () => number, st
           ? { ...row, note: `note ${step}` }
           : next() < 0.5
             ? sale({ kind, currency: row.currency })
-            : sale({ kind, ...(moved ? { stock: moved } : {}) });
+            : sale({ kind, ...(moved ? { stock: untouched(moved) } : {}) });
         return saves.saveSales(place, [sales.transactionChange(row, values)], row);
       },
       "delete sale": () => {
@@ -581,12 +615,13 @@ async function randomShopWork(shop: Shop, ledger: Ledger, next: () => number, st
       },
       product: () => {
         const old = next() < 0.4 ? pick(products) : undefined;
+        const sized = old ? !!old.sizes : step === 1 || next() < 0.5;
         const change = stock.inventoryChange(
           {
             kind: "product",
             name: `Rice ${step}`,
             sku: next() < 0.5 ? "" : `S${step}-${Math.floor(next() * 1e9)}`,
-            unit: "kg",
+            unit: sized ? "carton" : "kg",
             category: "",
             currency: old?.currency ?? currency,
             price_minor: 5000,
@@ -594,6 +629,7 @@ async function randomShopWork(shop: Shop, ledger: Ledger, next: () => number, st
             opening_milli: old?.opening_milli ?? 100_000,
             low_milli: 0,
             archived: old ? next() < 0.3 : false,
+            ...(old ? keptSizes(old as Product, old.currency) : sized && { sizes: eggSizes() }),
           },
           old?.id ?? crypto.randomUUID(),
           old?.revision ?? 0,
@@ -604,13 +640,7 @@ async function randomShopWork(shop: Shop, ledger: Ledger, next: () => number, st
         const product = pick(usable);
         if (!product) return;
         const change = stock.inventoryChange(
-          {
-            kind: "adjustment",
-            product_id: product.id,
-            delta_milli: next() < 0.5 ? 2000 : -1000,
-            note: "Counted",
-            date: day(),
-          },
+          correction(product as Product, next() < 0.5 ? 2000 : -1000, day(), "Counted"),
           crypto.randomUUID(),
           0,
         );
@@ -632,7 +662,14 @@ async function randomShopWork(shop: Shop, ledger: Ledger, next: () => number, st
         const old = list("stock").find((row) => row.kind === "private" && row.id === entry.id);
         const inventory =
           old && next() < 0.5
-            ? { ...link(type), base_revision: old.revision, base_mutation: old.mutation_id }
+            ? {
+                ...link(
+                  type,
+                  next() < 0.5 ? lines() : untouched((old as { stock: StockLine[] }).stock),
+                ),
+                base_revision: old.revision,
+                base_mutation: old.mutation_id,
+              }
             : undefined;
         return client.updateWebEntry(now, entry, { ...tally(type), inventory });
       },

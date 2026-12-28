@@ -24,6 +24,7 @@ import { isTransferAccount } from "../../lib/web-transfer";
 import type { WebLedger, WebPerson } from "../../lib/web-ledger";
 import { transactionChange, type TransactionChange } from "../../lib/web-transactions";
 import { turned } from "./exchange-quote";
+import { wholePieces } from "./stock-draft";
 
 export {
   billRateCurrencies as posRateCurrencies,
@@ -105,8 +106,10 @@ export function addPOSProduct(
       : current;
   const size = sizeFields(product, sizeId);
   if (size.size_id && added % 1000 !== 0) return current;
+  // A cart from before the sizes has lines without one, in the product's own unit.
+  const own = sizeFields(product).size_id;
   const line = draft.items.find(
-    (item) => item.productId === product.id && item.size_id === size.size_id,
+    (item) => item.productId === product.id && (item.size_id ?? own) === size.size_id,
   );
   if (!line) {
     const key = 1 + Math.max(0, ...draft.items.map((item) => item.key));
@@ -146,6 +149,10 @@ export function preparePOS(
     })
   )
     return { error: "productChanged" } as const;
+  const broken = draft.items.findIndex(
+    (line) => !wholePieces(products.get(line.productId!), line.quantity, line.size_id),
+  );
+  if (broken >= 0) return { error: "invalidItem", line: broken + 1 };
   const customer = people.find(
     (person) => person.user_id === draft.customerId && isTransferAccount(person),
   );
