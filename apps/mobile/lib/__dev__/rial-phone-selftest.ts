@@ -455,7 +455,7 @@ async function exercise() {
     });
     return;
   }
-  if (mode === "refusedEdit" || mode === "refusedMove") {
+  if (mode === "refusedEdit" || mode === "refusedMove" || mode === "twoRefusals") {
     const wire = page["/v1/sync/pull"].events.find(
       (e: any) => e.event_type === "entry_created" && e.event_sig_b64,
     );
@@ -467,7 +467,24 @@ async function exercise() {
     const id = wire.target_id;
     const value = () => one("SELECT amount_afn,currency FROM entries WHERE id=?", id);
     assert.deepEqual(value(), { amount_afn: 12.5, currency: "IRT" });
-    if (mode === "refusedEdit") {
+    if (mode === "twoRefusals") {
+      for (const amount of [20, 30]) await lib("db").updateEntry(id, amount, null);
+      const edits = sql
+        .prepare(
+          "SELECT event_id FROM event_log WHERE target_id=? AND event_type='entry_amended' ORDER BY rowid",
+        )
+        .all(id) as { event_id: string }[];
+      assert.equal(edits.length, 2);
+      for (const e of edits)
+        assert.ok(
+          await lib("credit-admission").revertRefusedClerkTally(
+            db,
+            e.event_id,
+            "credit_limit_exceeded",
+            Date.now(),
+          ),
+        );
+    } else if (mode === "refusedEdit") {
       await lib("db").updateEntry(id, 20, null);
       const edit = one(
         "SELECT event_id FROM event_log WHERE target_id=? AND event_type='entry_amended'",
@@ -1038,6 +1055,7 @@ function suite() {
             "remoteEdit",
             "writerDelete",
             "remoteDelete",
+            "twoRefusals",
             "payments",
             "paymentUndo",
             "tailEdit",

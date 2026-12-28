@@ -381,7 +381,7 @@ export async function revertRefusedClerkTally(
     } as LedgerEvent;
     // A later refusal of a pending edit or deletion must restore the rebuilt
     // amount, even if it originally captured the losing creation's amount.
-    if (refusedCreation && event.event_type !== "entry_created" && event.server_acked_at == null) {
+    if ((refusedCreation || converted) && event.event_type !== "entry_created" && event.server_acked_at == null) {
       const before = await tx.getFirstAsync("SELECT * FROM entries WHERE id=? AND vault_id=?", entryId, row.vault_id);
       await tx.runAsync("UPDATE credit_mutation_baselines SET row_json=? WHERE event_id=?",
         JSON.stringify(before), event.event_id);
