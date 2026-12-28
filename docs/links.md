@@ -43,5 +43,5 @@ A test from another phone therefore counts at once, and a test that does not cou
 
 - `/v1/visit` must stay a plain-text request. A JSON one makes the browser ask first and drop the visit without a word. That lost every visit until 2026-12-26.
 - The app in people's hands knows only `facebook_ads`, `organic_posts` and `bill_share`. Every other link must say `organic_posts` in `kaata_source`, or Google Play's proof is lost.
-- `X-Kaata-Visitor-IP` can be written by anyone. It may describe a click and nothing else.
+- `X-Kaata-Visitor-IP` can be written by anyone. It describes clicks and separates live-link visitors within the request address’s own rate limit. It never decides who has access.
 - Apple's own campaign totals are typed in on the page. Apple shows a campaign only after it brought at least five people.

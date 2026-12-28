@@ -61,7 +61,7 @@
 		reverse_proxy https://api.kaata.af {
 			header_up Host api.kaata.af
 			header_up X-Kaata-Visitor-IP {header.CF-Connecting-IP}
-			@failed status 5xx
+			@failed status 429 5xx
 			handle_response @failed {
 				import live_unavailable
 			}

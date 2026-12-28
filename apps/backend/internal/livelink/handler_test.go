@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -56,28 +57,64 @@ func TestFullStatementCache(t *testing.T) {
 }
 
 func TestReaderLimits(t *testing.T) {
-	router := chi.NewRouter()
-	New(nil, "", "").Public(router)
-	check := func(ip, token string, want int) {
-		t.Helper()
-		req := httptest.NewRequest("GET", publicPath+token, nil)
-		req.RemoteAddr = ip + ":4000"
-		req.Header.Set("X-Kaata-Visitor-IP", uuid.NewString())
-		w := httptest.NewRecorder()
-		router.ServeHTTP(w, req)
-		if w.Code != want || w.Header().Get("Referrer-Policy") != "no-referrer" {
-			t.Fatalf("got %d, want %d", w.Code, want)
+	// Keep every request in the same minute, even on a slow builder.
+	synctest.Test(t, func(t *testing.T) {
+		router := chi.NewRouter()
+		router.Use(httpx.RealIP)
+		New(nil, "", "").Public(router)
+		check := func(ip, visitor, token string, want int) {
+			t.Helper()
+			req := httptest.NewRequest("GET", publicPath+token, nil)
+			req.RemoteAddr = ip + ":4000"
+			if visitor != "" {
+				req.Header.Set("X-Kaata-Visitor-IP", visitor)
+			}
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, req)
+			if w.Code != want || w.Header().Get("Referrer-Policy") != "no-referrer" {
+				t.Fatalf("address %s visitor %q link %s got %d, want %d", ip, visitor, token, w.Code, want)
+			}
 		}
-	}
-	for i := 0; i < 300; i++ {
-		check("192.0.2.1", "invalid", 404)
-	}
-	check("192.0.2.1", "another", 429)
-	for i := 0; i < 300; i++ {
-		check("192.0.2.2", "invalid", 404)
-	}
-	check("192.0.2.3", "invalid", 429)
-	check("192.0.2.3", "another", 404)
+
+		// Two visitors behind the same website share only the link's 600 reads.
+		const site = "192.0.2.1"
+		const first = "198.51.100.1"
+		for range 300 {
+			check(site, first, "shared", 404)
+		}
+		check(site, first, "another", 429)
+		for range 300 {
+			check(site, "2001:db8:1::1", "shared", 404)
+		}
+		check(site, "2001:db8:1::2", "another", 429)
+		check(site, "2001:db8:2::1", "shared", 429)
+		check(site, "2001:db8:2::1", "another", 404)
+
+		// A forged header cannot spend another caller's visitor budget.
+		const direct = "192.0.2.2"
+		const stranger = "198.51.100.2"
+		for range 300 {
+			check(direct, stranger, "direct", 404)
+		}
+		check(direct, stranger, "another", 429)
+		check(site, stranger, "another", 404)
+		check(stranger, "", "another", 404)
+
+		// Missing and malformed addresses share the direct caller's budget.
+		for range 150 {
+			check(direct, "", "fallback", 404)
+			check(direct, uuid.NewString(), "fallback", 404)
+		}
+		check(direct, "", "another", 429)
+		check(direct, "198.51.100.1, 198.51.100.2", "another", 429)
+
+		// Change both the claimed visitor and the link to hit only the ceiling.
+		for i := range 3000 {
+			check("192.0.2.3", fmt.Sprintf("203.0.%d.%d", i/256, i%256), fmt.Sprintf("link-%d", i), 404)
+		}
+		check("192.0.2.3", first, "another", 429)
+		check("192.0.2.4", first, "another", 404)
+	})
 }
 
 func TestLiveLink(t *testing.T) {

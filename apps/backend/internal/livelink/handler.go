@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -39,13 +40,33 @@ func New(pool *pgxpool.Pool, web, share string) *Handler {
 	return &Handler{pool: pool, base: strings.TrimRight(share, "/")}
 }
 
+// Caddy forwards the visitor address, but a direct caller can write this
+// header too. Keep it inside the real address's budget. Rotating the header
+// can buy a caller up to 3,000 reads a minute, all on their own address.
+func visitorKey(r *http.Request) (string, error) {
+	address, err := httprate.KeyByIP(r) // httpx.RealIP already ran
+	values := r.Header.Values("X-Kaata-Visitor-IP")
+	if err != nil || len(values) != 1 {
+		return address, err
+	}
+	visitor := net.ParseIP(strings.TrimSpace(values[0]))
+	if visitor == nil {
+		return address, nil
+	}
+	if visitor.To4() == nil {
+		visitor = visitor.Mask(net.CIDRMask(64, 128)) // same IPv6 grouping as httprate
+	}
+	return address + "|" + visitor.String(), nil
+}
+
 func (h *Handler) Public(r chi.Router) {
+	perVisitor := httprate.Limit(300, time.Minute, httprate.WithKeyFuncs(visitorKey))
 	perLink := httprate.Limit(600, time.Minute, httprate.WithKeyFuncs(func(r *http.Request) (string, error) {
 		// Do not retain bearer addresses in the rate limiter.
 		sum := sha256.Sum256([]byte(chi.URLParam(r, "token")))
 		return string(sum[:]), nil
 	}))
-	r.With(headers, httpx.RateLimitPerIP(300, time.Minute), perLink).Get(publicPath+"{token}", h.view)
+	r.With(headers, httpx.RateLimitPerIP(3000, time.Minute), perVisitor, perLink).Get(publicPath+"{token}", h.view)
 }
 func (h *Handler) Protected(r chi.Router) {
 	links := r.With(httpx.RateLimitPerAccount(120, time.Minute))
