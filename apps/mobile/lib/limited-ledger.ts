@@ -61,6 +61,14 @@ export type LimitedBookView = {
   ledger: Ledger;
   members: VaultListingMember[];
   pending: boolean;
+  held?: HeldTally;
+};
+type HeldTally = {
+  id: string;
+  name: string;
+  currency: string;
+  amount: number;
+  type: LimitedEntry["type"];
 };
 type PushResult = {
   accepted: { event_id: string }[];
@@ -135,8 +143,10 @@ async function request<T>(session: SessionSnapshot, path: string, body?: unknown
 }
 
 async function readLedger(session: SessionSnapshot, id: string): Promise<Ledger> {
-  const pending = await applyForCurrentSession(session,async () =>
-    !!await getAppMetaInTx(await getDb(), journalKey(session,id)));
+  const pending = await applyForCurrentSession(
+    session,
+    async () => !!(await getAppMetaInTx(await getDb(), journalKey(session, id))),
+  );
   const ledger = await request<Ledger>(
     session,
     "/v1/sync/ledger?vault_id=" + encodeURIComponent(id) + "&rial_pending=" + (pending ? 1 : 0),
@@ -279,20 +289,26 @@ export async function loadLimitedBook(id: string): Promise<LimitedBookView> {
     listing.visibility.hide_totals !== visibility.hide_totals
   )
     throw new Error("limited_access_changed");
-  const pending = await applyForCurrentSession(session, async () => {
+  const journal = await applyForCurrentSession(session, async () => {
     if (
       !getLimitedState().books.some(
         (item) => item.id === id && item.active && item.owner === session.accountId,
       )
     )
       throw new Error("limited_access_changed");
-    return !!(await getAppMetaInTx(await getDb(), journalKey(session, id)));
+    const db = await getDb();
+    const key = journalKey(session, id);
+    const raw = await getAppMetaInTx(db, key);
+    if (!raw) return { pending: false };
+    const version = await getAppMetaInTx(db, key + ":version");
+    const { held } = inspectJournal(ledger, raw, version);
+    return { pending: true, held };
   });
   return {
     session,
     ledger,
     members: visibility.hide_members ? [] : (listing.members ?? []),
-    pending,
+    ...journal,
   };
 }
 
@@ -353,6 +369,68 @@ function createDraft(ledger: Ledger, input: LimitedInput): Draft {
   };
 }
 
+// A limited seat receives a complete filtered ledger instead of a snapshot.
+// Match IDs only. A missing target in a filtered view cannot prove rejection.
+function inspectJournal(
+  ledger: Ledger,
+  raw: string,
+  version: string | null,
+): { confirmed?: boolean; held?: HeldTally; invalid?: boolean } {
+  if ((version ?? "0") === String(ledger.rial_version ?? 0)) return {};
+  try {
+    const events: SignedEvents = JSON.parse(raw);
+    const e = events[0];
+    if (events.length !== 1 || !e?.target_id || !e.event_id || !e.relationship_id)
+      return { invalid: true };
+    if (e.event_type === "person_added")
+      return { confirmed: ledger.people.some((p) => p.relationship_id === e.relationship_id) };
+    if (e.event_type !== "entry_created") return { invalid: true };
+    if (ledger.entries.some((t) => t.id === e.target_id)) return { confirmed: true };
+    const p = e.payload as { currency: string; amount_afn: number; type: LimitedEntry["type"] };
+    if (ledger.enabled_currencies.includes(p.currency)) return {};
+    if (
+      !["IRR", "IRT"].includes(p.currency) ||
+      !Number.isFinite(p.amount_afn) ||
+      p.amount_afn <= 0 ||
+      !["debt", "payment"].includes(p.type)
+    )
+      return { invalid: true };
+    const person = ledger.people.find((r) => r.relationship_id === e.relationship_id);
+    return {
+      held: {
+        id: e.event_id,
+        name: person?.name ?? "",
+        currency: p.currency,
+        amount: p.amount_afn,
+        type: p.type,
+      },
+    };
+  } catch {
+    // Keep the book readable and the journal intact when a row is damaged.
+    return { invalid: true };
+  }
+}
+
+export async function omitLimitedChange(view: LimitedBookView) {
+  const { session, ledger, held } = view;
+  await applyForCurrentSession(session, async () => {
+    const db = await getDb();
+    const key = journalKey(session, ledger.vault_id);
+    const raw = await getAppMetaInTx(db, key);
+    if (
+      !held ||
+      !raw ||
+      !getLimitedState().books.some(
+        (b) => b.active && b.owner === session.accountId && b.id === ledger.vault_id,
+      )
+    )
+      throw new Error("pending_changed");
+    const current = inspectJournal(ledger, raw, await getAppMetaInTx(db, key + ":version")).held;
+    if (!current || current.id !== held.id) throw new Error("pending_changed");
+    await db.runAsync("DELETE FROM app_meta WHERE key IN (?,?)", key, key + ":version");
+  });
+}
+
 /** Passing no input retries a journaled action. Never create a new ID while
  * an earlier request might already have been accepted. */
 export async function saveLimitedChange(view: LimitedBookView, input?: LimitedInput) {
@@ -360,12 +438,14 @@ export async function saveLimitedChange(view: LimitedBookView, input?: LimitedIn
   const id = ledger.vault_id;
   const key = journalKey(session, id);
   const signed = input ? await signedEvents(session, ledger, [createDraft(ledger, input)]) : null;
+  let confirmed = false;
   const events: SignedEvents = await applyForCurrentSession(session, async () => {
     const db = await getDb();
     const pending = await getAppMetaInTx(db, key);
     if (!signed && pending) {
-      if ((await getAppMetaInTx(db, key + ":version") ?? "0") !== String(ledger.rial_version ?? 0))
-        throw new Error("rial_local_work_pending");
+      const state = inspectJournal(ledger, pending, await getAppMetaInTx(db, key + ":version"));
+      if (state.held || state.invalid) throw new Error("rial_local_work_pending");
+      confirmed = !!state.confirmed;
       return JSON.parse(pending);
     }
     if (!signed || pending) throw new Error("pending_changed");
@@ -374,7 +454,7 @@ export async function saveLimitedChange(view: LimitedBookView, input?: LimitedIn
     return signed;
   });
   try {
-    await push(session, id, events, ledger.rial_version);
+    if (!confirmed) await push(session, id, events, ledger.rial_version);
   } catch (error) {
     if (!(error instanceof LimitedWriteRejected)) throw error;
     await clear();
