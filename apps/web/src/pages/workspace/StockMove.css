@@ -1,5 +1,7 @@
-/* Buying and correcting: the fields on one side, what will be there on the other. */
-.stock-move.stock-move {
+/* Buying and correcting: the fields on one side, what will be there on the other.
+   workspace.css comes after this file on the live website, so a rule here that has to
+   beat one from there needs more weight, not the same. */
+.workspace-dialog.stock-move.stock-move {
   --dialog-width: 780px;
 }
 .stock-move > form > fieldset {

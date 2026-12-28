@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import type { ComponentProps } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -166,4 +167,24 @@ test("without Gold the buttons stay and say so, and nobody sees what isn't their
   assert.ok(!viewer.includes("stock-verbs"));
   assert.ok(!read(viewer).includes("Edit"));
   assert.ok(read(page("en", soap, { onEdit: nothing })).includes("Edit"));
+});
+
+test("the styles hold in the order of the live website", () => {
+  const css = (name: string) => readFileSync(new URL(`./${name}.css`, import.meta.url), "utf8");
+  // workspace.css comes last there. With the same weight its width would win.
+  const general = css("workspace").match(
+    /\n\.workspace-dialog\[data-editor="entry"\] \{\s+--dialog-width/,
+  );
+  assert.ok(general);
+  assert.match(
+    css("StockMove"),
+    /\n\.workspace-dialog\.stock-move\.stock-move \{\s+--dialog-width/,
+  );
+  assert.match(
+    css("StockForm"),
+    /\n\.workspace-dialog\.stock-form\.stock-form \{\s+--dialog-width/,
+  );
+  // A row's own button covers the row. The sizes in an open row lie above it.
+  assert.match(css("ListToolbar"), /\.workspace-row-open::after \{[^}]*position: absolute;/);
+  assert.match(css("StockSell"), /\.stock-unfold \{\s+position: relative;/);
 });

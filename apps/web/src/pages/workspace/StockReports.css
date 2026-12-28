@@ -272,6 +272,12 @@ form.stock-gap-row {
     display: none !important;
   }
 
+  /* White paper, also where the browser prints backgrounds. */
+  html:has(> body > .stock-paper),
+  body:has(> .stock-paper) {
+    background: #fff !important;
+  }
+
   .stock-paper {
     display: block;
     page: stock-paper;

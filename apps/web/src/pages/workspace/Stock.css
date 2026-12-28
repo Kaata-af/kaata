@@ -34,7 +34,7 @@
 }
 
 /* The whole counter shows the focus, not only its number. */
-:is(.stock-move, .stock-bill, .stock-sell) .pos-stepper > input:focus-visible {
+:is(.stock-move, .stock-bill, .stock-sell) .pos-stepper.pos-stepper > input:focus-visible {
   outline: none;
   box-shadow: none;
 }

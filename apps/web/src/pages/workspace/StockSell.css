@@ -114,7 +114,7 @@
   border-color: var(--neutral-900);
   box-shadow: inset 0 0 0 1px var(--neutral-900);
 }
-.stock-sizes > button:focus-visible {
+.stock-sizes.stock-sizes > button:focus-visible {
   outline: none;
   border-color: var(--neutral-500);
   box-shadow: 0 0 0 4px var(--neutral-200);
@@ -511,7 +511,9 @@
   font-weight: 500;
   line-height: 20px;
 }
+/* Above the open area of its row, or a tap on a plus would close the row instead. */
 .stock-unfold {
+  position: relative;
   grid-column: 1 / -1;
   margin: 0;
   padding: 4px 12px;

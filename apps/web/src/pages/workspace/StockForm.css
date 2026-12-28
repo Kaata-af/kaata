@@ -1,5 +1,5 @@
 /* One product: its form, and the window for its sizes. */
-.stock-form.stock-form {
+.workspace-dialog.stock-form.stock-form {
   --dialog-width: 640px;
 }
 .stock-form > form > fieldset {
@@ -54,7 +54,7 @@
 .stock-form-photo > button:disabled {
   opacity: 0.6;
 }
-.stock-form-photo > button[data-picture]:disabled {
+.stock-form .stock-form-photo > button[data-picture]:disabled {
   opacity: 1;
 }
 @media (hover: hover) {
@@ -182,7 +182,7 @@
   display: grid;
   gap: 10px;
 }
-.stock-size-prices > label {
+.stock-form .stock-size-prices > label {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 170px;
   align-items: center;
