@@ -42,6 +42,12 @@ async function main() {
         '{"direction":"out","voided":false,"stock":[{"product_id":"sku","qty_milli":100}]}',NULL);
       INSERT INTO book_inventory VALUES ('adjust','shop','adjustment',NULL,
         '{"product_id":"sku","delta_milli":500}',NULL);
+      INSERT INTO book_inventory VALUES ('eggs','shop','product',NULL,
+        '{"name":"Eggs","sku":"E","category":"Food","unit":"carton","opening_milli":3000,"low_milli":1000,"currency":"AFN","price_minor":5000,"cost_minor":4400,"archived":false,"sizes":[{"name":"piece","factor":1},{"name":"carton","factor":180}]}',NULL);
+      INSERT INTO book_inventory VALUES ('egg-drop','shop','adjustment',NULL,
+        '{"product_id":"eggs","delta_milli":-3000,"size_factor":1}',NULL);
+      INSERT INTO book_transactions VALUES ('old-sale','shop',NULL,
+        '{"kind":"sale","amount_minor":5000,"currency":"AFN","deleted":false,"stock":[{"product_id":"eggs","qty_milli":1000}]}',NULL);
       ALTER TABLE book_inventory ADD COLUMN prior TEXT NOT NULL DEFAULT '[]';
       INSERT INTO book_transactions VALUES ('sale','shop',NULL,
         '{"date":"2026-12-16","kind":"sale","amount_minor":2901,"currency":"AFN","category":"Tea","note":"=test","deleted":false,"stock":[{"product_id":"sku","qty_milli":2000}]}',NULL);
@@ -68,6 +74,7 @@ async function main() {
       /"2026-12-16","sale","In",29.01,"AFN","Tea","'=test","pending"/,
     );
     assert.doesNotMatch(strFromU8(members["Transactions.csv"]), /removed/);
+    assert.match(strFromU8(members["Inventory.csv"]), /"Eggs","E","Food","piece",357,180,"AFN",50,44,"No","eggs","carton"/);
     assert.match(strFromU8(members["Inventory.csv"]), /"Flour","F","Food","kg",7.25,1,"AFN",50,44/);
     assert.match(strFromU8(members["Read me.txt"]), /unencrypted/);
     assert.match(strFromU8(members["Read me.txt"]), /excludes photos, PDFs and voice notes/);

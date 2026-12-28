@@ -28,7 +28,9 @@ are money in. Purchases and expenses are money out. Total each currency
 separately. Review unsynced transaction changes after restoring a backup.
 
 Inventory shows the stock on this phone, including pending sales and purchases.
-Negative counts need review. Prices are per unit in the product's currency.
+Negative counts need review. Quantities use the smallest size. Price and cost
+use the original pricing unit. Size definitions include optional sale prices
+in minor currency units.
 
 This ZIP excludes photos, PDFs and voice notes. They sync separately in Kaata.
 Finish uploading pending attachments before you reset or replace your phone.
@@ -117,13 +119,14 @@ const TABLES = [
   },
   {
     file: "Inventory.csv",
-    columns: ["Kaata", "Product", "SKU", "Category", "Unit", "On hand", "Low at", "Currency", "Price", "Cost", "Archived", "Product ID"],
+    columns: ["Kaata", "Product", "SKU", "Category", "Unit", "On hand", "Low at", "Currency", "Price", "Cost", "Archived", "Product ID", "Pricing unit", "Sizes"],
     sql: `WITH sources AS (${inventorySources}),
           items AS (
             SELECT vault_id,kind,id,CASE WHEN held OR refused THEN COALESCE(json_extract(fallback,'$.pending'),confirmed) ELSE COALESCE(pending,confirmed) END AS data
             FROM sources WHERE NOT removed
           ),
-          sales AS (SELECT vault_id, COALESCE(pending,confirmed) AS data FROM book_transactions),
+          sales AS (SELECT vault_id, CASE WHEN problem IS NOT NULL OR json_extract(pending,'$.posting.deferred')=1
+            THEN confirmed ELSE COALESCE(pending,confirmed) END AS data FROM book_transactions),
           lines AS (
             SELECT vault_id, data, CASE json_extract(data,'$.kind') WHEN 'sale' THEN -1 ELSE 1 END AS sign
             FROM sales WHERE json_extract(data,'$.deleted')=0 AND json_extract(data,'$.kind') IN ('sale','purchase')
@@ -131,19 +134,26 @@ const TABLES = [
             SELECT vault_id, data, CASE json_extract(data,'$.direction') WHEN 'out' THEN -1 ELSE 1 END
             FROM items WHERE kind IN ('private','shared') AND json_extract(data,'$.voided')=0
           ),
+          products AS (
+            SELECT items.*,COALESCE((SELECT json_extract(s.value,'$.factor') FROM json_each(items.data,'$.sizes') s
+              WHERE json_extract(s.value,'$.name')=json_extract(items.data,'$.unit') AND NOT COALESCE(json_extract(s.value,'$.retired'),0)),1) AS factor
+            FROM items WHERE kind='product'
+          ),
           changes AS (
-            SELECT vault_id,json_extract(l.value,'$.product_id') AS product_id,sign*json_extract(l.value,'$.qty_milli') AS delta
+            SELECT vault_id,json_extract(l.value,'$.product_id') AS product_id,sign*json_extract(l.value,'$.qty_milli') AS delta,json_extract(l.value,'$.size_factor') AS factor
             FROM lines JOIN json_each(lines.data,'$.stock') l
             UNION ALL
-            SELECT vault_id,json_extract(data,'$.product_id'),json_extract(data,'$.delta_milli') FROM items WHERE kind='adjustment'
+            SELECT vault_id,json_extract(data,'$.product_id'),json_extract(data,'$.delta_milli'),json_extract(data,'$.size_factor') FROM items WHERE kind='adjustment'
           ),
-          totals AS (SELECT vault_id,product_id,SUM(delta) AS change_milli FROM changes GROUP BY vault_id,product_id)
+          totals AS (SELECT c.vault_id,c.product_id,SUM(c.delta*COALESCE(c.factor,p.factor)) AS change_milli
+            FROM changes c JOIN products p ON p.vault_id=c.vault_id AND p.id=c.product_id GROUP BY c.vault_id,c.product_id)
           SELECT v.name,json_extract(p.data,'$.name'),json_extract(p.data,'$.sku'),json_extract(p.data,'$.category'),
-            json_extract(p.data,'$.unit'),(json_extract(p.data,'$.opening_milli')+COALESCE(t.change_milli,0))/1000.0,
-            json_extract(p.data,'$.low_milli')/1000.0,json_extract(p.data,'$.currency'),
+            COALESCE(json_extract(p.data,'$.sizes[0].name'),json_extract(p.data,'$.unit')),
+            (json_extract(p.data,'$.opening_milli')*p.factor+COALESCE(t.change_milli,0))/1000.0,
+            json_extract(p.data,'$.low_milli')*p.factor/1000.0,json_extract(p.data,'$.currency'),
             json_extract(p.data,'$.price_minor')/100.0,json_extract(p.data,'$.cost_minor')/100.0,
-            CASE json_extract(p.data,'$.archived') WHEN 1 THEN 'Yes' ELSE 'No' END,p.id
-          FROM items p JOIN vaults v ON v.id=p.vault_id
+            CASE json_extract(p.data,'$.archived') WHEN 1 THEN 'Yes' ELSE 'No' END,p.id,json_extract(p.data,'$.unit'),json_extract(p.data,'$.sizes')
+          FROM products p JOIN vaults v ON v.id=p.vault_id
           LEFT JOIN totals t ON t.vault_id=p.vault_id AND t.product_id=p.id
           WHERE p.kind='product' ORDER BY 1,2,3`,
   },

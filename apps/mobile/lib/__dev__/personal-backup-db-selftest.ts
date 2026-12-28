@@ -131,7 +131,7 @@ CREATE INDEX idx_tab_failed_ops_scope ON tab_failed_ops(tab_id,vault_id);`
     : ""
 }
 CREATE TABLE customer_groups(id TEXT PRIMARY KEY,vault_id TEXT REFERENCES vaults(id));`;
-function fixture(name: string, account: string | null = null, schemaVersion = 72) {
+function fixture(name: string, account: string | null = null, schemaVersion = 73) {
   const dir = path.join(temporaryRoot, name);
   mkdirSync(dir);
   const dbPath = path.join(dir, "kaata.db");
@@ -183,6 +183,9 @@ function fixture(name: string, account: string | null = null, schemaVersion = 72
   if (schemaVersion < 58)
     raw.prepare("DELETE FROM schema_migrations WHERE name=?").run(inventoryMigration);
   else raw.exec(inventorySchema!);
+  if (schemaVersion < 73)
+    raw.prepare("DELETE FROM schema_migrations WHERE name=?").run("073_inventory_sizes");
+  else raw.exec(dbSource.match(/CREATE INDEX IF NOT EXISTS book_inventory_sizes [^`]+/)![0]);
   if (schemaVersion < 57)
     raw.prepare("DELETE FROM schema_migrations WHERE name=?").run(transactionMigration);
   else raw.exec(transactionSchema!);

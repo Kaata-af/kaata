@@ -180,6 +180,7 @@ const MIGRATION_069 = "069_hawala_offline";
 const MIGRATION_070 = "070_hawala_notes";
 const MIGRATION_071 = "071_tab_proposals";
 const MIGRATION_072 = "072_check_pulled_history";
+const MIGRATION_073 = "073_inventory_sizes";
 
 // Phase 5 mesh: app_meta keys used by the lib/mesh package. They are NOT
 // referenced from db.ts directly — the table itself is the generic key/value
@@ -671,6 +672,15 @@ export async function initDb(opts: { installId?: string } = {}): Promise<void> {
           WHERE s.last_pulled_server_seq>0`, Date.now(),
       );
       await db.runAsync("INSERT INTO schema_migrations(name, applied_at) VALUES (?, ?)", MIGRATION_072, Date.now());
+    });
+  }
+  if (!applied.has(MIGRATION_073)) {
+    await db.withTransactionAsync(async () => {
+      // Sizes live in the versioned JSON, including pending edits. This
+      // index distinguishes an enabled book without rewriting any history.
+      await db.execAsync(`CREATE INDEX IF NOT EXISTS book_inventory_sizes ON book_inventory(vault_id)
+        WHERE kind='product' AND json_type(confirmed,'$.sizes')='array'`);
+      await db.runAsync("INSERT INTO schema_migrations(name, applied_at) VALUES (?, ?)", MIGRATION_073, Date.now());
     });
   }
   const { finalizeDeletionGroups } = await import("./deletion-undo-state");
