@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { transferUndoEntryId, transferUndoId } from "../../../../mobile/lib/entry-correction-ids";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import { ToastProvider } from "../../components/Toast";
@@ -525,6 +526,32 @@ test("each entry says what was left after it, and only when the account adds up"
   assert.deepEqual(left(-76_550n), ["You owe 765.50", "-", "They owe 7", "They owe 1,234.50"]);
   assert.deepEqual(left(-76_551n), ["-", "-", "They owe 7", "-"]);
   assert.deepEqual(left(-76_550n, true), ["-", "-", "-", "-"]);
+});
+
+test("a transfer undo shows its other customer only when that side is visible", () => {
+  const transfer_id = transferUndoId("7b0c0f2e-1d5b-4a35-9c5f-1a2b3c4d5e6f")!;
+  const leg = {
+    ...book.entries[0],
+    id: transferUndoEntryId(transfer_id, "from"),
+    read_only: true,
+    note: "Transfer out #" + transfer_id.replaceAll("-", "").slice(0, 12).toUpperCase(),
+    transfer_id,
+    transfer_side: "from" as const,
+  };
+  const recipient = { ...person, relationship_id: "recipient", user_id: "other", name: "Recipient" };
+  const other = {
+    ...leg,
+    id: transferUndoEntryId(transfer_id, "to"),
+    relationship_id: "recipient",
+    type: "payment" as const,
+    transfer_side: "to" as const,
+  };
+  const render = (people: WebPerson[]) =>
+    history({ ...book, role: "owner", people, entries: [leg, other] }, { opened: leg.id });
+  const html = render([person, recipient]);
+  assert.match(html, /Transfer · \u2068Recipient\u2069/);
+  assert.doesNotMatch(html, /Transfer out #/);
+  assert.doesNotMatch(render([person]), /Recipient|Transfer out #/);
 });
 
 test("a transfer names the other customer and is undone as a whole, never edited in one half", () => {

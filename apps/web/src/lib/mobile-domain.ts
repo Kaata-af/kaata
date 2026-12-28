@@ -116,6 +116,7 @@ export {
   type Movement,
 } from "../../../mobile/lib/inventory-model";
 export {
+  shownTransferNote,
   transferNote,
   transferRate,
   validateTransfer,

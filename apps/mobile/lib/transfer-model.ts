@@ -100,3 +100,42 @@ export function transferNote(
   const ref = id.replace(/-/g, "").slice(0, 12).toUpperCase();
   return [`${label} #${ref}`, note?.trim()].filter(Boolean).join(" · ");
 }
+
+const labels = Object.values(transferCopy).flatMap((copy) =>
+  (["transferOut", "transferIn", "convertFrom", "convertTo"] as const).map((kind) => ({
+    kind,
+    words: copy[kind],
+  })),
+);
+
+/** A saved transfer carries its own words and number in front of the note
+ * (transferNote above). What the person wrote comes after. */
+export function plainTransferNote(note: string | null | undefined): string {
+  return readTransferNote(note).written;
+}
+
+function readTransferNote(note: string | null | undefined) {
+  const text = note?.trim() ?? "";
+  const label = labels.find(({ words }) => text.startsWith(`${words} #`));
+  const rest =
+    label && /^[0-9A-F]{12}(?: · ([\s\S]*))?$/.exec(text.slice(label.words.length + 2));
+  return rest
+    ? { kind: label.kind, written: (rest[1] ?? "").trim() }
+    : { kind: null, written: text };
+}
+
+/** What a row shows instead of those words and that number: the other customer, for
+ * somebody who may see them, in the language of the app. The saved note stays as it is. */
+export function shownTransferNote(
+  note: string | null,
+  other: string | null,
+  locale: keyof typeof transferCopy,
+): string | null {
+  const { kind, written } = readTransferNote(note);
+  if (!kind) return note;
+  const copy = transferCopy[locale];
+  const conversion = kind === "convertFrom" || kind === "convertTo";
+  return [conversion ? copy[kind] : copy.title, !conversion && other && `\u2068${other}\u2069`, written]
+    .filter(Boolean)
+    .join(" · ");
+}

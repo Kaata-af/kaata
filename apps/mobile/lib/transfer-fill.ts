@@ -5,7 +5,7 @@ import { toAsciiDigits } from "./digits";
 import { fromMinorUnits, parseAmountInput } from "./money";
 import { personCurrencyRows } from "./multi-currency-view";
 import { moneyOf, type PeerFact } from "./record-view";
-import { transferCopy } from "./transfer-copy";
+import { plainTransferNote } from "./transfer-model";
 import type { Entry, PersonWithBalance } from "./types";
 
 /** The query of /transfer. All of it is text, as in every route. */
@@ -104,44 +104,7 @@ export function transferAgain(
   });
 }
 
-const labels = Object.values(transferCopy).flatMap((copy) =>
-  (["transferOut", "transferIn", "convertFrom", "convertTo"] as const).map((kind) => ({
-    kind,
-    words: copy[kind],
-  })),
-);
-
-/** A saved transfer carries its own words and number in front of the note
- * (transferNote in lib/transfer-model.ts). What the person wrote comes after. */
-export function plainTransferNote(note: string | null | undefined): string {
-  return readTransferNote(note).written;
-}
-
-function readTransferNote(note: string | null | undefined) {
-  const text = note?.trim() ?? "";
-  const label = labels.find(({ words }) => text.startsWith(`${words} #`));
-  const rest =
-    label && /^[0-9A-F]{12}(?: · ([\s\S]*))?$/.exec(text.slice(label.words.length + 2));
-  return rest
-    ? { kind: label.kind, written: (rest[1] ?? "").trim() }
-    : { kind: null, written: text };
-}
-
-/** What a row shows instead of those words and that number: the other customer, for
- * somebody who may see them, in the language of the app. The saved note stays as it is. */
-export function shownTransferNote(
-  note: string | null,
-  other: string | null,
-  locale: keyof typeof transferCopy,
-): string | null {
-  const { kind, written } = readTransferNote(note);
-  if (!kind) return note;
-  const copy = transferCopy[locale];
-  const conversion = kind === "convertFrom" || kind === "convertTo";
-  return [conversion ? copy[kind] : copy.title, !conversion && other && `\u2068${other}\u2069`, written]
-    .filter(Boolean)
-    .join(" · ");
-}
+export { plainTransferNote, shownTransferNote } from "./transfer-model";
 
 export type FilledLeg = { id: string; currency: string; text: string; currencyChosen?: boolean };
 export type TransferFill = {

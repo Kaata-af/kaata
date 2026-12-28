@@ -1,6 +1,6 @@
 import { createContext, useContext } from "react";
 import { useI18n } from "../../lib/i18n";
-import { hawalaCopy, transferNote } from "../../lib/mobile-domain";
+import { hawalaCopy, shownTransferNote, transferNote } from "../../lib/mobile-domain";
 import { missingHawalaDescription, readHawalaNote } from "../../lib/web-hawala-notes";
 import type { WebEntry } from "../../lib/web-ledger";
 import { HawalaNoteAccess, hawalaNoteCopy, HawalaNoteLanguage } from "./HawalaNotes";
@@ -34,8 +34,8 @@ export function EditNoteButton({ entry }: { entry: WebEntry }) {
   );
 }
 
-/** The note of a private tally. The other side of a transfer stands in the opened row. */
-export function EntryNote({ entry }: { entry: WebEntry }) {
+/** Only the private history can supply the visible other side of a transfer. */
+export function EntryNote({ entry, other }: { entry: WebEntry; other?: string }) {
   const { lang } = useI18n();
   const access = useContext(HawalaHistoryAccess);
   const open = access?.open;
@@ -66,11 +66,12 @@ export function EntryNote({ entry }: { entry: WebEntry }) {
     );
   }
   const side = entry.transfer_side ?? (entry.type === "debt" ? "from" : "to");
-  const note =
-    entry.note ||
-    (!entry.hawala_id &&
-      !entry.balance_exchange &&
-      entry.transfer_id &&
-      transferNote(entry.transfer_id, side, null, lang));
+  const note = entry.transfer_id && !entry.hawala_id
+    ? shownTransferNote(
+        entry.note || (entry.balance_exchange ? null : transferNote(entry.transfer_id, side, null, lang)),
+        other ?? null,
+        lang,
+      )
+    : entry.note;
   return note ? <p dir="auto">{note}</p> : null;
 }

@@ -295,13 +295,13 @@ export function EntryHistory({
     setSettledOpen(active);
   }, [active, filters.query, filters.currency, filters.preset, filters.from, filters.to]);
 
-  const { rows: all } = desk;
+  const { rows: all, facts } = desk;
   const parts = useMemo<TallyRowParts>(() => {
     const byID = new Map(all.map((entry) => [entry.id, entry]));
     return {
       note: (id) => {
         const entry = byID.get(id);
-        return entry && <EntryNote entry={entry} />;
+        return entry && <EntryNote entry={entry} other={facts.get(id)?.peer?.name} />;
       },
       tools: (id) => {
         const entry = byID.get(id);
@@ -313,7 +313,7 @@ export function EntryHistory({
         );
       },
     };
-  }, [all, media.button]);
+  }, [all, facts, media.button]);
   const rows = (values: readonly WebEntry[]) =>
     values.map((entry, row) => (
       <TallyRow
