@@ -496,7 +496,7 @@ internet, and the page says so. The forms save through `saveShared` in
 `web-outbox.server.test.ts` does random work offline, sends it over a network that
 loses requests and answers, and compares the page with the server field by field.
 Four tests do it with customers, tallies and hawalas, four with sales, products,
-tallies with products and the cash book, and four with a shared account that the
+tallies with products (some counted in pieces, trays and cartons) and the cash book, and four with a shared account that the
 other side writes too. One more signs in again before the answer to a credit sale.
 It is skipped without a server. To run it, all with throwaway data:
 
@@ -506,7 +506,7 @@ It is skipped without a server. To run it, all with throwaway data:
    `apps/backend`, so that it does not read `.env` there. It needs `POSTGRES_URL`,
    `BACKEND_PORT`, any `JWT_SECRET` and the keys that `go run ./cmd/genkeypair`
    prints.
-3. Sixteen times, add one row to `accounts`, one to `installs` with that
+3. Sixteen times, add one row to `accounts` with `name` `T`, one to `installs` with that
    `account_id`, and one to `auth_credentials` with `provider` `google` and
    `provider_sub` `sub-<account id>`. Without the last one the server answers
    "revoked". From the fifth on they also need Gold: a row in
