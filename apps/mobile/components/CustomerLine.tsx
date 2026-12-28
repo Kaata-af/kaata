@@ -32,7 +32,7 @@ export function CustomerLine({
   const isRTL = useIsRTL();
   const number = phone?.trim();
   const known = [
-    number ? ltrIsolate(formatPhoneForDisplay(number)) : editText("noPhone"),
+    number ? ltrIsolate(formatPhoneForDisplay(number)) : editText("noPhoneInList"),
     ...groups.map(bidiIsolate),
   ];
   const about = [customerNumberLabel(ownNumber), ...known].filter(Boolean).join(" · ");

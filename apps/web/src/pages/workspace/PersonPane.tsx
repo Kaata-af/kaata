@@ -229,7 +229,7 @@ export function PersonPane({
   const meta = (
     <div className="person-meta">
       <span>
-        {contact ? <bdi dir="ltr">{contact}</bdi> : words.edit("noPhone")}
+        {contact ? <bdi dir="ltr">{contact}</bdi> : words.edit("noPhoneInList")}
       </span>
       {badge && <span>{c[badge]}</span>}
     </div>

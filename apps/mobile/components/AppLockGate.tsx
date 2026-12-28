@@ -204,6 +204,7 @@ export function AppLockGate({ children }: PropsWithChildren) {
   return (
     <View style={styles.host}>
       <View
+        collapsable={false}
         testID="app-lock-protected-content"
         style={[styles.host, blocked && styles.concealed]}
         pointerEvents={blocked ? "none" : "auto"}

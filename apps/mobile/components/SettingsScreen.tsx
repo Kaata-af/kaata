@@ -274,6 +274,7 @@ export function NavRow(props: {
         </Text>
       ) : props.trailing ? (
         <View
+          collapsable={false}
           pointerEvents={props.disabled ? "none" : "auto"}
           style={props.disabled ? { opacity: SETTINGS_DISABLED_OPACITY } : undefined}
           accessibilityElementsHidden={props.disabled}

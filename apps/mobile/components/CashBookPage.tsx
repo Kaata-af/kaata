@@ -907,6 +907,7 @@ function CashDayView({
   return (
     <View style={s.page}>
       <View
+        collapsable={false}
         testID="cash-book-content"
         style={s.grow}
         pointerEvents={editor || exchange ? "none" : "auto"}

@@ -202,6 +202,7 @@ export function CustomerRows({
       // memoized row without rebuilding its text and currency descendants.
       const element = (
         <View
+          collapsable={false}
           key={person.id}
           testID={`home-customer-row-${person.id}`}
           onLayout={

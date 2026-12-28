@@ -454,7 +454,7 @@ function Security({ accountId, isRTL }: { accountId: string; isRTL: boolean }) {
           )}
           {me ? ways(me) : null}
           {/* The sessions wait until what is above them has its size. */}
-          <View style={!me && !readError && styles.hidden}>
+          <View collapsable={false} style={!me && !readError && styles.hidden}>
             <AccountSessions
               accountId={accountId}
               changes={changes}

@@ -161,6 +161,7 @@ export function Button(props: {
       ]}
     >
       <View
+        collapsable={false}
         style={[
           styles.content,
           size === "pill" && styles.pillContent,

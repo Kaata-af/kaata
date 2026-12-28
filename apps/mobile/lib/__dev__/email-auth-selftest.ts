@@ -5553,10 +5553,12 @@ componentTest(
     const hooks = hookStore();
     const routes: string[] = [];
     const toasts: Array<[string, string]> = [];
+    let focused = true;
     const screen = load<{ default: () => unknown }>("../../app/account-username", {
       "react/jsx-runtime": jsxRuntime,
       react: hooks.react,
       "expo-router": {
+        useNavigation: () => ({ isFocused: () => focused }),
         useRouter: () => ({
           back: () => routes.push("back"),
           replace: (route: string) => routes.push(route),
@@ -5626,6 +5628,21 @@ componentTest(
     assert.deepEqual(toasts, [["accountUsername.saved", "success"]]);
     assert.deepEqual(routes, ["back"]);
 
+    // Android's own Back leaves while the name is still on its way: it is saved, and the
+    // page behind this one stays open.
+    hooks.reset();
+    script = [accountReply, reply(200, { username: "third_name" })];
+    render();
+    await until(() => !!field(), "username input to open again");
+    field().props.onChangeText("Third_Name");
+    const leaving = save().props.onPress();
+    focused = false;
+    await leaving;
+    assert.equal(calls.length, 5);
+    assert.deepEqual(toasts[1], ["accountUsername.saved", "success"]);
+    assert.deepEqual(routes, ["back"]);
+    focused = true;
+
     hooks.reset();
     script = [accountReply];
     render();
@@ -5636,7 +5653,7 @@ componentTest(
     await save().props.onPress();
     assert.equal(
       calls.length,
-      4,
+      6,
       "an editor opened by the old account cannot send another request",
     );
     assert.ok(texts(render()).includes("auth.error.sessionExpired"));

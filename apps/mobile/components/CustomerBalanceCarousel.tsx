@@ -535,6 +535,7 @@ export function CustomerBalanceCarousel({
       >
         {pages.map(({ child, code, kind }, position) => (
           <View
+            collapsable={false}
             key={`${code ?? position}:${kind}`}
             testID={
               kind === "real"
