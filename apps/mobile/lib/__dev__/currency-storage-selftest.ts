@@ -422,6 +422,7 @@ async function run() {
     if (name === "./entry-date") return require("../entry-date");
     if (name === "./currency-metadata") return require("../currency-metadata");
     if (name === "./currency-sync") return require("../currency-sync");
+    if (name === "./rial-restore") return require("../rial-restore");
     if (name === "./projection/field-hlc") return fields;
     if (name === "./customer-group-restore")
       return {

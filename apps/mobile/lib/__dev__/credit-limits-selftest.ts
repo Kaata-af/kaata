@@ -31,7 +31,8 @@ import type {
 (globalThis as { __DEV__?: boolean }).__DEV__ = false;
 const fixture = new Database(":memory:");
 fixture.pragma("foreign_keys = ON");
-fixture.exec(`CREATE TABLE vaults(id TEXT PRIMARY KEY,account_id TEXT,archived_at INTEGER,registered_with_server_at INTEGER,vault_trust_anchor_pubkey TEXT);
+fixture.exec(`CREATE TABLE app_meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+CREATE TABLE vaults(id TEXT PRIMARY KEY,account_id TEXT,archived_at INTEGER,registered_with_server_at INTEGER,vault_trust_anchor_pubkey TEXT);
 CREATE TABLE relationships(id TEXT PRIMARY KEY,vault_id TEXT REFERENCES vaults(id),user_b_id TEXT,created_at INTEGER,archived_at INTEGER);
 CREATE TABLE users(id TEXT PRIMARY KEY,is_local_self INTEGER,display_name TEXT);
 CREATE TABLE entries(id TEXT PRIMARY KEY,vault_id TEXT,relationship_id TEXT,type TEXT,amount_afn NUMERIC,note TEXT,created_at INTEGER,updated_at INTEGER,proposed_by_user_id TEXT,current_event_id TEXT,is_deleted INTEGER DEFAULT 0,is_settled INTEGER DEFAULT 0,accepted_at INTEGER,disputed_at INTEGER,disputed_reason TEXT,settled_at INTEGER,deleted_at INTEGER,field_hlcs TEXT);
@@ -132,10 +133,14 @@ new Function(
   "getDb",
   "effectiveEntryCurrencySql",
   "isValidCurrencyCode",
+  "getAppMetaInTx",
   ts.transpileModule("export " + ledgerCurrencyDeclaration.getText(dbAST), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText,
-)(ledgerCurrencyReaders, async () => db, effectiveEntryCurrencySql, isValidCurrencyCode);
+)(ledgerCurrencyReaders, async () => db, effectiveEntryCurrencySql, isValidCurrencyCode,
+  async (_tx: unknown, key: string) =>
+    (fixture.prepare("SELECT value FROM app_meta WHERE key=?").get(key) as { value: string } | undefined)?.value ?? null,
+);
 const currencyReaders = compile<typeof import("../currency")>("../currency", (name) => {
   if (name === "./db") return ledgerCurrencyReaders;
   if (name === "./db-tx") return { getDb: async () => db };

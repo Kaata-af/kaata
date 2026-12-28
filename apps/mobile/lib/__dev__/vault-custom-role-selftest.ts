@@ -1,11 +1,15 @@
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { compileUI } from "./ui-fixture";
+import { CURRENCY_SYNC_HEADERS } from "../currency-sync";
 
 async function main() {
   const sql = new DatabaseSync(":memory:");
   try {
     sql.exec(`CREATE TABLE app_meta (key TEXT PRIMARY KEY, value TEXT);
+      CREATE TABLE vaults(id TEXT PRIMARY KEY,legacy_currency TEXT);
+      INSERT INTO vaults VALUES ('shop','IRR');
+      INSERT INTO app_meta VALUES ('rial_version:shop','18');
       CREATE TABLE vault_members_mirror (vault_id TEXT, account_id TEXT, role TEXT, accepted_at INTEGER, revoked_at INTEGER);
       INSERT INTO vault_members_mirror VALUES ('shop', 'account-a', 'editor', 1, NULL)`);
     const db = {
@@ -67,7 +71,13 @@ async function main() {
       },
       {
         fetch: async (_url: string, options: RequestInit) => {
-          assert.deepEqual(options.headers, { Authorization: `Bearer ${account}` });
+          assert.deepEqual(options.headers, {
+            ...CURRENCY_SYNC_HEADERS,
+            "X-Kaata-Rial-Toman": "1",
+            "X-Kaata-Book-Version": "18",
+            "X-Kaata-Legacy-Currency": "IRR",
+            Authorization: `Bearer ${account}`,
+          });
           onFetch?.();
           return { ok: true, status: 200, json: async () => response };
         },

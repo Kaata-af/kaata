@@ -20,11 +20,12 @@ const p = (id = "r1", enabled = true, at = 1): CreditLimitNotificationPolicy => 
 });
 const store = new Database(":memory:");
 store.pragma("foreign_keys=ON");
-store.exec(`CREATE TABLE vaults(id TEXT PRIMARY KEY,account_id TEXT,archived_at INTEGER);
+store.exec(`CREATE TABLE app_meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+CREATE TABLE vaults(id TEXT PRIMARY KEY,account_id TEXT,archived_at INTEGER,legacy_currency TEXT DEFAULT 'AFN');
 CREATE TABLE relationships(id TEXT PRIMARY KEY,vault_id TEXT,user_b_id TEXT,archived_at INTEGER);
 CREATE TABLE vault_members_mirror(vault_id TEXT,account_id TEXT);
 CREATE TABLE event_log(id TEXT PRIMARY KEY,payload_json TEXT);
-INSERT INTO vaults VALUES('v1',NULL,NULL),('v2',NULL,NULL);
+INSERT INTO vaults(id,account_id,archived_at) VALUES('v1',NULL,NULL),('v2',NULL,NULL);
 INSERT INTO relationships VALUES('r1','v1','p1',NULL),('r2','v1','p2',NULL),('other','v2','p3',NULL);
 INSERT INTO event_log VALUES('money','unchanged signed money');`);
 const ddl =
@@ -67,7 +68,7 @@ const service = compileUI("../credit-limit-notifications", {
   "./use-vault-role": { readVaultRole: async () => role },
   "./effective-account": { resolveAccountIdCandidates: async () => ["local:owner"] },
   "./currency-sync": {
-    currencyRequestHeaders: async () => ({}),
+    ...require("../currency-sync"),
     ensureCurrencySyncSupported: async () => {},
   },
   "./credit-policy": require("../credit-policy"),
