@@ -171,6 +171,34 @@
   width: 18px;
   height: 18px;
 }
+.web-auth-outside {
+  padding: 14px 16px 16px;
+  border: 1px solid var(--neutral-250);
+  border-radius: 14px;
+  background: var(--neutral-50);
+}
+.web-auth-outside h2 {
+  font-size: 0.9375rem;
+  font-weight: 650;
+  line-height: 1.6;
+  color: var(--neutral-800);
+}
+.web-auth-outside p {
+  margin-top: 4px;
+  font-size: 0.8125rem;
+  line-height: 1.7;
+  color: var(--neutral-700);
+}
+.web-auth-outside > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+.web-auth-outside > div > * {
+  flex: 1 1 auto;
+  min-height: 44px;
+}
 .web-auth-apple {
   border-color: var(--neutral-300);
   box-shadow: none;

@@ -17,10 +17,12 @@ import {
   WebSecondStep,
   type WebSession,
 } from "../../lib/web-auth";
+import { currentEmbeddedBrowser } from "../../lib/web-embedded";
 import { mountGoogleButton } from "../../lib/web-google";
 import { WEB_ROUTES, getWebAuthReturn, isGoldReturn, webAuthPath } from "../../lib/web-routes";
 import { clearWebEmailAuthPending, EmailAuth } from "./EmailAuth";
 import { MobileAppPrompt } from "./MobileAppPrompt";
+import { OpenInBrowser } from "./OpenInBrowser";
 import { ProviderLogo } from "./ProviderLogo";
 import { SecondStep } from "./SecondStep";
 import {
@@ -468,6 +470,7 @@ function ProviderOptions({
   const [providerAttempt, setProviderAttempt] = useState(0);
   const [googleAttempt, setGoogleAttempt] = useState(0);
   const googleContainer = useRef<HTMLDivElement>(null);
+  const [embedded] = useState(currentEmbeddedBrowser);
   const dark = useDark();
   const latest = useRef(onGoogleSignIn);
   latest.current = onGoogleSignIn;
@@ -536,7 +539,8 @@ function ProviderOptions({
           </Button>
         </div>
       )}
-      {providers?.google && (
+      {providers?.google && embedded && <OpenInBrowser browser={embedded} lang={lang} />}
+      {providers?.google && !embedded && (
         <div className="web-auth-google">
           <div
             ref={googleContainer}
