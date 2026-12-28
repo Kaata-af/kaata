@@ -240,6 +240,7 @@ const en = {
   fromTallyOnly: "This came from a tally.",
   adjustUndone: "This change was undone.",
   adjustIsUndo: "This undid an earlier change.",
+  undoOf: "Undo of “{what}”",
   adjustAgain: "To change this, correct the stock again.",
   undoAdjustLater: "Not undone yet. Try again when this phone has internet.",
   // Cash book and transactions
@@ -538,6 +539,7 @@ const fa: Record<EditKey, string> = {
   fromTallyOnly: "این از یک ثبت آمده است.",
   adjustUndone: "این تغییر برگردانده شد.",
   adjustIsUndo: "با این، یک تغییر قبلی برگردانده شد.",
+  undoOf: "برگرداندن «{what}»",
   adjustAgain: "برای تغییر، موجودی را دوباره اصلاح کنید.",
   undoAdjustLater: "هنوز برگردانده نشده است. وقتی انترنت بود، دوباره کوشش کنید.",
   // Cash book and transactions
@@ -832,6 +834,7 @@ const ps: Record<EditKey, string> = {
   fromTallyOnly: "دا له یوه ثبته راغلی.",
   adjustUndone: "دا بدلون بېرته وګرځول شو.",
   adjustIsUndo: "په دې سره مخکینی بدلون بېرته وګرځول شو.",
+  undoOf: "د «{what}» بېرته ګرځول",
   adjustAgain: "د بدلولو لپاره زېرمه بیا سمه کړئ.",
   undoAdjustLater: "لا نه دی بېرته ګرځول شوی. کله چې انټرنېټ وي، بیا هڅه وکړئ.",
   // Cash book and transactions

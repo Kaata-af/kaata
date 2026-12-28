@@ -103,7 +103,9 @@ export function ProductSheet({
             changes={history.slice(0, LATEST).map((m) => ({
               id: changeKey(m),
               // The reason says more than that it was a correction.
-              title: (m.kind === "adjustment" && m.note) || changeTitle(m, locale),
+              title:
+                (m.kind === "adjustment" && !m.undoesAdjustmentId && m.note) ||
+                changeTitle(m, locale),
               date: m.date && formatDate(transactionTime(m.date)),
               incoming: m.delta_milli > 0,
               count: movementText(locale, product, m),

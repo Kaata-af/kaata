@@ -48,6 +48,9 @@ export const changeKey = (movement: Movement) => movement.kind + ":" + movement.
 
 /** "Bill #12", "Purchase", "Stock correction": what the change was. */
 export function changeTitle(movement: Movement, locale: "fa" | "en" | "ps") {
+  // It carries the reason of the change that it undid: "Broken, + 1 tray" would be wrong.
+  if (movement.undoesAdjustmentId)
+    return editText("undoOf", { what: movement.note || inventoryCopy[locale].adjustment });
   if (movement.bill)
     return (
       billBookCopy[locale].bill +
@@ -353,7 +356,9 @@ export function HistorySheet({
                         {say(locale, "dayEnd", { count: balanceText(locale, product, closing) })}
                       </Text>
                     )}
-                    {!!m.note && <Text style={[p.body, dir]}>{m.note}</Text>}
+                    {!!m.note && !m.undoesAdjustmentId && (
+                      <Text style={[p.body, dir]}>{m.note}</Text>
+                    )}
                     {!!status && <Text style={[p.hint, dir]}>{status}</Text>}
                   </View>
                   <Text style={[s.count, { writingDirection: rtl ? "rtl" : "ltr" }]}>

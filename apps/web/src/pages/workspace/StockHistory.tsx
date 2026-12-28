@@ -126,7 +126,9 @@ export function StockHistory({
       {movements.map((m) => {
         // One tally or sale can move two sizes of the same product.
         const key = m.kind + ":" + m.id + (m.size_id ? ":" + m.size_id : "");
-        const name = m.kind === "sale" || m.kind === "purchase" ? tc[m.kind] : t[m.kind];
+        const kind = m.kind === "sale" || m.kind === "purchase" ? tc[m.kind] : t[m.kind];
+        // An undo carries the reason of the change that it undid: "Broken, + 1 tray" would be wrong.
+        const name = m.undoesAdjustmentId ? edit("undoOf", { what: m.note || kind }) : kind;
         const change = changeText(product, m, lang);
         const date = m.date && words.date(transactionTime(m.date));
         return (
@@ -143,7 +145,7 @@ export function StockHistory({
               <strong>{name}</strong>
               {date && <time dateTime={m.date}>{date}</time>}
               <UnsentMark id={m.id} />
-              {m.note && <p dir="auto">{m.note}</p>}
+              {m.note && !m.undoesAdjustmentId && <p dir="auto">{m.note}</p>}
             </div>
             <strong dir={product.sizes ? undefined : "ltr"}>{change}</strong>
           </BookLine>

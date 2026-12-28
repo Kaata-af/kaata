@@ -375,6 +375,7 @@ export function stockPage(locale: LocaleCode, world: StockWorld, inventory: Stoc
       return {
         opens: node.props.opens as "here" | null,
         open: node.props.open as boolean,
+        texts: linesIn(node),
         details: node.props.details,
         press: node.props.onPress as () => void,
         reasons: reasons.map((reason: any) => plain(words.recordText(reason))) as string[],

@@ -10,6 +10,7 @@ import { InventoryChangedError } from "../inventory-state";
 import { stockCopy } from "../stock-copy";
 import { transactionCopy } from "../transaction-copy";
 import type { BookTransaction } from "../transaction-model";
+import { linesIn } from "./bill-fixture";
 import { editWords, plain } from "./edit-words-fixture";
 import { stockOf, stockPage, stockWorld, type Stock } from "./stock-fixture";
 import { deferred, settleUI } from "./ui-fixture";
@@ -102,12 +103,7 @@ async function checkSources(locale: LocaleCode) {
   });
   const page = open(
     locale,
-    [
-      tea(),
-      adjustment("a1", -1000),
-      tallyGoods("t1", "private"),
-      tallyGoods("t2", "shared"),
-    ],
+    [tea(), adjustment("a1", -1000), tallyGoods("t1", "private"), tallyGoods("t2", "shared")],
     [bill, trade("s1", "sale"), trade("b1", "purchase")],
   );
 
@@ -133,7 +129,11 @@ async function checkSources(locale: LocaleCode) {
   assert.deepEqual(sale.bar.words, [say("openSale"), null]);
   sale.bar.start!.onPress();
   page.render();
-  assert.equal(page.find("TransactionEditor")!.original.id, "s1", "The form opens over the product");
+  assert.equal(
+    page.find("TransactionEditor")!.original.id,
+    "s1",
+    "The form opens over the product",
+  );
   assert.equal(page.there(), true);
   const editor = page.find("TransactionEditor")!;
   await editor.book.remove(editor.original);
@@ -314,6 +314,15 @@ async function checkUndo(locale: LocaleCode) {
   page.become([...rows, adjustment("a3", 1000, { undoes_adjustment_id: "a1" })]);
   assert.deepEqual(page.line("adjustment", "a1").reasons, [say("adjustUndone")]);
   assert.deepEqual(page.tap("adjustment", "a3").reasons, [say("adjustIsUndo")]);
+  // It says what it undid, and not the reason alone as if one more had broken.
+  const undoing = page.line("adjustment", "a3").texts;
+  assert.ok(undoing.includes(say("undoOf", { what: "Broken bag" })), undoing.join(" | "));
+  assert.ok(!undoing.includes("Broken bag"), undoing.join(" | "));
+  assert.ok(page.line("adjustment", "a1").texts.includes("Broken bag"));
+  const latestChange = page
+    .all("Pressable")
+    .find(({ props }) => props.testID === "product-change-adjustment:a3");
+  assert.deepEqual(linesIn(latestChange)[0], say("undoOf", { what: "Broken bag" }), "and there");
   assert.deepEqual(page.line("adjustment", "a3").bar.words, [null, null]);
   page.become(rows);
   page.ui.unmount();
@@ -454,7 +463,10 @@ function checkNotEnough(locale: LocaleCode) {
   };
   const adjust = plain(inventoryCopy[locale].adjust);
   assert.deepEqual(reasons([came], []), [say("adjustWhy"), [null, say("undoAdjust")]]);
-  assert.deepEqual(reasons([came], [trade("s1", "sale")]), [say("undoAdjustShort"), [adjust, null]]);
+  assert.deepEqual(reasons([came], [trade("s1", "sale")]), [
+    say("undoAdjustShort"),
+    [adjust, null],
+  ]);
   // Enough today, but on the day of the sale the shelf would have been below zero.
   assert.deepEqual(
     reasons(

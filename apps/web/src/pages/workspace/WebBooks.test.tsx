@@ -298,6 +298,38 @@ test("cash history identifies a removed person even when another person has the 
   }
 });
 
+test("an undone correction says what it undid, not the reason alone", () => {
+  const change = (id: string, delta_milli: number, more: Partial<Movement>): Movement => ({
+    kind: "adjustment",
+    id,
+    date: day,
+    product_id: "p",
+    delta_milli,
+    status: "saved",
+    note: "Broken",
+    ...more,
+  });
+  const html = renderToStaticMarkup(
+    <I18nProvider initial="en">
+      <StockHistory
+        ledger={ledger}
+        session={session}
+        product={{ unit: "kg" } as Product}
+        links={{}}
+        movements={[
+          change("undo", 1000, { undoesAdjustmentId: "broken" }),
+          change("broken", -1000, { undoneByAdjustmentId: "undo" }),
+        ]}
+        canWrite
+        onAsk={noop}
+        undone={new Set()}
+      />
+    </I18nProvider>,
+  );
+  assert.match(html.replace(/[\u2066-\u2069]/g, ""), /<strong>Undo of “Broken”<\/strong>/);
+  assert.equal(html.match(/<p dir="auto">Broken<\/p>/g)?.length, 1, "only where it broke");
+});
+
 test("every stock movement has a named opener without calculating an open panel", () => {
   const kinds: Movement["kind"][] = [
     "private",
