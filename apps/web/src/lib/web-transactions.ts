@@ -75,6 +75,7 @@ export async function readTransactions(ctx: Context, after: number, owner = fals
   const rows: Transaction[] = [];
   for (;;) {
     const page = await webRequest<TransactionPage>(`${route(ctx)}?after=${after}`, {
+      headers: { "X-Kaata-Inventory-Units": "1" },
       signal: ctx.signal,
     });
     route(ctx);
@@ -150,6 +151,7 @@ export async function saveTransaction(ctx: Context, change: TransactionChange) {
   const saved = await webRequest<Transaction>(`${route(ctx)}/${id}`, {
     method: "PUT",
     body: JSON.stringify(body),
+    headers: { "X-Kaata-Inventory-Units": "1" },
     signal: ctx.signal,
   });
   route(ctx);
@@ -167,6 +169,7 @@ export async function saveTransactionCheckout(ctx: Context, changes: readonly Tr
     {
       method: "POST",
       body: JSON.stringify({ changes }),
+      headers: { "X-Kaata-Inventory-Units": "1" },
       signal: ctx.signal,
     },
   );

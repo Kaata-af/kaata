@@ -1,4 +1,9 @@
 import {
+  originalFactor,
+  readSizeFields,
+  suggestPriceMinor,
+  stockKey,
+  type SizeFields,
   catalogPriceMinor,
   parseQuantity,
   stockTotal,
@@ -9,7 +14,7 @@ import { priceText, unitPrice } from "./inventory-list";
 
 // Forms keep raw decimal text until save so an intermediate decimal point
 // and an invalid quantity cannot turn into a different, valid stock change.
-export type StockDraft = {
+export type StockDraft = SizeFields & {
   id: string;
   quantity: string;
   price: string;
@@ -23,11 +28,15 @@ type Products = ReadonlyMap<string, Product>;
 
 export function parseDrafts(drafts: readonly StockDraft[]) {
   const lines: StockLine[] = [];
-  for (const { id, quantity, price } of drafts) {
+  for (const { id, quantity, price, ...fields } of drafts) {
     const qty_milli = parseQuantity(quantity),
       unit_minor = unitPrice(price);
     if (!qty_milli || unit_minor === null) return null;
-    lines.push({ product_id: id, qty_milli, unit_minor });
+    try {
+      lines.push({ product_id: id, qty_milli, unit_minor, ...readSizeFields(fields, qty_milli) });
+    } catch {
+      return null;
+    }
   }
   return lines;
 }
@@ -38,9 +47,6 @@ export function amountFor(lines: StockLine[] | null) {
   return amount > 0 && amount <= 999999999999 ? amount : null;
 }
 
-const catalogMinor = (product: Product, direction: Direction) =>
-  direction === "out" ? product.price_minor : product.cost_minor;
-
 // Goods leave at their price and arrive at their cost. Blank until the rate
 // of a product priced in another currency is known.
 export function suggestedPrice(
@@ -48,8 +54,9 @@ export function suggestedPrice(
   direction: Direction,
   currency: string,
   rates: Rates,
+  sizeId?: string,
 ) {
-  const minor = catalogMinor(product, direction);
+  const minor = suggestPriceMinor(product, sizeId, direction === "out" ? "sale" : "purchase");
   if (product.currency === currency || !minor) return priceText(minor);
   const price = catalogPriceMinor(
     { currency: product.currency, minor },
@@ -70,7 +77,7 @@ export function repriced(
   return drafts.map((draft) => {
     const product = draft.suggested ? products.get(draft.id) : undefined;
     return product
-      ? { ...draft, price: suggestedPrice(product, direction, currency, rates) }
+      ? { ...draft, price: suggestedPrice(product, direction, currency, rates, draft.size_id) }
       : draft;
   });
 }
@@ -91,13 +98,19 @@ export function withCosts(
 ): StockLine[] {
   return lines.map((line) => {
     const product = products.get(line.product_id);
-    if (!product || !takesCost(product, currency, earlier.get(line.product_id))) return line;
+    if (!product || !takesCost(product, currency, earlier.get(stockKey(line)))) return line;
     const cost = catalogPriceMinor(
       { currency: product.currency, minor: product.cost_minor },
       currency,
       rates[product.currency],
     );
-    return cost === undefined ? line : { ...line, unit_cost_minor: cost };
+    return cost === undefined
+      ? line
+      : {
+          ...line,
+          unit_cost_minor: cost,
+          ...(line.size_id && { cost_factor: originalFactor(product) }),
+        };
   });
 }
 
@@ -111,11 +124,14 @@ export function ratesFor(
   costs: boolean,
 ) {
   const needed = new Map<string, { price: boolean; cost: boolean }>();
-  for (const { id } of drafts) {
+  for (const { id, size_id } of drafts) {
     const product = products.get(id);
     if (!product || product.currency === currency) continue;
-    const price = !earlier.has(id) && catalogMinor(product, direction) > 0;
-    const cost = costs && takesCost(product, currency, earlier.get(id));
+    const key = stockKey({ product_id: id, size_id });
+    const price =
+      !earlier.has(key) &&
+      suggestPriceMinor(product, size_id, direction === "out" ? "sale" : "purchase") > 0;
+    const cost = costs && takesCost(product, currency, earlier.get(key));
     if (!price && !cost) continue;
     const other = needed.get(product.currency);
     needed.set(product.currency, {

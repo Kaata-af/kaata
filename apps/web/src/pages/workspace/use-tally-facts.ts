@@ -39,9 +39,9 @@ export function stockByTally(
       continue;
     linked.set(
       `${row.kind}:${row.id}`,
-      row.stock.map(({ product_id, qty_milli }) => ({
+      row.stock.map(({ product_id, qty_milli, size }) => ({
         name: products.get(product_id)?.name ?? "",
-        unit: products.get(product_id)?.unit ?? "",
+        unit: size ?? products.get(product_id)?.unit ?? "",
         qty_milli,
       })),
     );

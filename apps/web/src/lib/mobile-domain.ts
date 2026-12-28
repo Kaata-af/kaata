@@ -78,6 +78,7 @@ export { billBookCopy } from "../../../mobile/lib/bill-book-copy";
 export { toAsciiDigits } from "../../../mobile/lib/digits";
 export { catalogPriceMinor, parseExchangeRate } from "../../../mobile/lib/exchange-rate";
 export { sameProductCode } from "../../../mobile/lib/product-barcode";
+export * from "../../../mobile/lib/inventory-units";
 export { productSearch, stockProblem } from "../../../mobile/lib/inventory-view";
 export {
   cashCurrency,

@@ -92,17 +92,33 @@ export function newBillInput(
   customer?: { user_id: string; relationship_id: string; name: string },
 ): ReturnType<typeof prepareBill> {
   const { draft } = form;
-  const costs = new Map(row.stock?.map((item) => [item.product_id, item.unit_cost_minor]));
-  const prepared = prepareBill({
-    ...draft,
-    note: form.note.trim(),
-    items: draft.items.map((line) => {
-      const minor = line.productId ? costs.get(line.productId) : undefined;
-      return minor === undefined ? line : { ...line, catalogCost: { currency: row.currency, minor } };
-    }),
-  }, undefined, customer ? [{
-    name: customer.name, id: customer.user_id, phone: null, shared: false, balances: [],
-  }] : []);
+  const costs = new Map(
+    row.stock?.map((item) => [item.product_id + (item.size_id ?? ""), item.unit_cost_minor]),
+  );
+  const prepared = prepareBill(
+    {
+      ...draft,
+      note: form.note.trim(),
+      items: draft.items.map((line) => {
+        const minor = line.productId ? costs.get(line.productId + (line.size_id ?? "")) : undefined;
+        return minor === undefined
+          ? line
+          : { ...line, catalogCost: { currency: row.currency, minor } };
+      }),
+    },
+    undefined,
+    customer
+      ? [
+          {
+            name: customer.name,
+            id: customer.user_id,
+            phone: null,
+            shared: false,
+            balances: [],
+          },
+        ]
+      : [],
+  );
   if ("error" in prepared) return prepared;
   const input = prepared.input;
   return { input: {

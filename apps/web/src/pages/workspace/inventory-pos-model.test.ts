@@ -76,6 +76,47 @@ const posRate = (draft: BillDraft, code: string) =>
 const setPOSRate = (draft: BillDraft, code: string, typed: string) =>
   setBillRate(draft, code, quotedRate(draft.currency, code, typed));
 
+test("one product in two sizes survives the point of sale cart and checkout", () => {
+  const piece = crypto.randomUUID(),
+    carton = crypto.randomUUID();
+  const eggs = {
+    ...product("Eggs", "AFN", 18000),
+    unit: "carton",
+    cost_minor: 10001,
+    sizes: [
+      { id: piece, name: "piece", factor: 1, price_minor: 120 },
+      { id: carton, name: "carton", factor: 180 },
+    ],
+  };
+  let draft = addPOSProduct(newPOSDraft("AFN"), eggs, enabled, "2", carton);
+  draft = addPOSProduct(draft, eggs, enabled, "3", piece);
+  draft = addPOSProduct(draft, eggs, enabled, "2", piece);
+  const local = storage();
+  local.setItem("cart", JSON.stringify(draft));
+  const resumed = readPOSCart(local, "cart", enabled);
+  const loaded = new Map([
+    [eggs.id, eggs],
+    [tea.id, tea],
+  ]);
+  const result = preparePOS(resumed, loaded, enabled, []);
+  assert.ok("input" in result);
+  assert.equal(result.input.amount_minor, 36600);
+  assert.deepEqual(
+    result.input.stock?.map((l) => [l.size_id, l.qty_milli, l.unit_minor, l.cost_factor]),
+    [
+      [carton, 2000, 18000, 180],
+      [piece, 5000, 120, 180],
+    ],
+  );
+  assert.deepEqual(
+    result.input.bill?.items.map((l) => l.size),
+    ["carton", "piece"],
+  );
+  const split = prepareSplitPOS(addPOSProduct(resumed, tea, enabled), loaded, enabled, []);
+  assert.ok("changes" in split);
+  assert.equal(split.changes.find((c) => c.currency === "AFN")?.stock?.length, 2);
+});
+
 test("a bill starts in its first product's currency, when the Kaata uses it", () => {
   assert.equal(addPOSProduct(newPOSDraft("AFN"), tea, enabled).currency, "USD");
   assert.equal(addPOSProduct(newPOSDraft("AFN"), tea, enabled).items[0].price, "12.5");

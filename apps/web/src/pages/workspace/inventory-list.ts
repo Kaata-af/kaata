@@ -1,5 +1,5 @@
 import type { Lang } from "../../lib/i18n";
-import { formatQuantity, type Product } from "../../lib/mobile-domain";
+import { baseUnit, originalFactor, formatQuantity, type Product } from "../../lib/mobile-domain";
 import { asciiDigits, csvCell, money } from "./model";
 import { inventoryCopy } from "./inventory-copy";
 import { transactionsCopy } from "./transactions-copy";
@@ -9,7 +9,7 @@ export function stockState(product: Product) {
   if (product.archived) return "archived";
   if (product.on_hand_milli < 0) return "negative";
   if (product.on_hand_milli === 0) return "out";
-  return product.on_hand_milli <= product.low_milli ? "low" : "inStock";
+  return product.on_hand_milli <= product.low_milli * originalFactor(product) ? "low" : "inStock";
 }
 
 const normalize = (s: string) =>
@@ -51,6 +51,7 @@ export function unitPrice(raw: string) {
 
 export function inventoryCSV(products: readonly Product[], lang: Lang) {
   const t = inventoryCopy[lang];
+  const sized = products.some((p) => p.sizes);
   const data = [
     [
       t.product,
@@ -64,6 +65,7 @@ export function inventoryCSV(products: readonly Product[], lang: Lang) {
       t.price,
       workspaceCopy[lang].currency,
       t.archived,
+      ...(sized ? [t.unit + " (" + t.cost + " / " + t.price + ")", t.unit + " (JSON)"] : []),
     ],
   ];
   for (const p of products)
@@ -71,14 +73,15 @@ export function inventoryCSV(products: readonly Product[], lang: Lang) {
       p.name,
       p.sku,
       p.category,
-      p.unit,
-      formatQuantity(p.opening_milli),
+      baseUnit(p),
+      formatQuantity(p.opening_milli * originalFactor(p)),
       formatQuantity(p.on_hand_milli),
-      formatQuantity(p.low_milli),
+      formatQuantity(p.low_milli * originalFactor(p)),
       priceText(p.cost_minor),
       priceText(p.price_minor),
       p.currency,
       p.archived ? t.archived : "",
+      ...(sized ? [p.unit, JSON.stringify(p.sizes ?? [])] : []),
     ]);
   return "\uFEFF" + data.map((row) => row.map(csvCell).join(",")).join("\r\n");
 }

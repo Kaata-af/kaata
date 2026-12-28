@@ -1,4 +1,5 @@
 import {
+  sizeFields,
   addBillProduct,
   BILL_ITEM_LIMIT,
   billNumber,
@@ -93,6 +94,7 @@ export function addPOSProduct(
   product: Product,
   currencies: readonly string[],
   quantityToAdd = "1",
+  sizeId?: string,
 ): BillDraft {
   const added = parseQuantity(quantityToAdd);
   if (!added || !sellable(product)) return current;
@@ -101,10 +103,14 @@ export function addPOSProduct(
     !current.items.length && currencies.includes(product.currency)
       ? changePOSCurrency(current, product.currency)
       : current;
-  const line = draft.items.find((item) => item.productId === product.id);
+  const size = sizeFields(product, sizeId);
+  if (size.size_id && added % 1000 !== 0) return current;
+  const line = draft.items.find(
+    (item) => item.productId === product.id && item.size_id === size.size_id,
+  );
   if (!line) {
     const key = 1 + Math.max(0, ...draft.items.map((item) => item.key));
-    const items = addBillProduct(draft, product, key, formatQuantity(added));
+    const items = addBillProduct(draft, product, key, formatQuantity(added), sizeId);
     return items === draft.items ? current : { ...draft, items };
   }
   const quantity = parseQuantity(line.quantity);
@@ -129,9 +135,14 @@ export function preparePOS(
 ): { input: TransactionInput } | { error: BillProblem | "productChanged"; line?: number } {
   if (!currencies.includes(draft.currency)) return { error: "invalidCurrency" } as const;
   if (
-    draft.items.some(({ productId }) => {
+    draft.items.some(({ productId, size_id, size_factor }) => {
       const product = productId ? products.get(productId) : undefined;
-      return !product || !sellable(product);
+      return (
+        !product ||
+        !sellable(product) ||
+        (size_id &&
+          !product.sizes?.some((s) => s.id === size_id && !s.retired && s.factor === size_factor))
+      );
     })
   )
     return { error: "productChanged" } as const;
@@ -171,7 +182,7 @@ export function splitPOSDrafts(
   for (const line of draft.items) {
     const currency = line.catalog?.currency;
     if (!line.productId || !currency || !currencies.includes(currency)) return [];
-    const override = splitPrices?.get(line.productId);
+    const override = splitPrices?.get(line.productId + (line.size_id ?? ""));
     const keepPrice = currency === draft.currency && line.priceOverride;
     const price = override ?? (keepPrice ? line.price : catalogPriceText(line.catalog, currency));
     let items = groups.get(currency);
@@ -217,14 +228,14 @@ export function prepareSplitPOS(
   if (!draft.percent && calculateBill(draft).discount !== 0) return { error: "splitFixedDiscount" };
 
   const seen = new Set<string>();
-  for (const { productId, catalog } of draft.items) {
+  for (const { productId, catalog, size_id } of draft.items) {
     if (
       !productId ||
-      seen.has(productId) ||
+      seen.has(productId + (size_id ?? "")) ||
       products.get(productId)?.currency !== catalog?.currency
     )
       return { error: "productChanged" };
-    seen.add(productId);
+    seen.add(productId + (size_id ?? ""));
   }
 
   const inputs: TransactionInput[] = [];
@@ -233,7 +244,9 @@ export function prepareSplitPOS(
     if ("error" in result) {
       const invalid = result.line && section.items[result.line - 1];
       if (!invalid) return result;
-      const index = draft.items.findIndex((line) => line.productId === invalid.productId);
+      const index = draft.items.findIndex(
+        (line) => line.productId === invalid.productId && line.size_id === invalid.size_id,
+      );
       return { error: result.error, line: index + 1 };
     }
     inputs.push(result.input);

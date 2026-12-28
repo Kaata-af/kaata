@@ -154,14 +154,30 @@ export async function undoInventoryAdjustment(
     } catch { /* A later retry can still use the stored identity. */ }
   };
   try {
-    const saved = inventoryRecord(await webSessionRequest<InventoryRecord>(
-      session, `/v1/vaults/${vault}/inventory/adjustment/${id}/undo`,
-      { method: "PUT", body: JSON.stringify(reservation), signal: options.signal },
-    ));
-    if (saved.kind !== "adjustment" || saved.undoes_adjustment_id !== id ||
-        saved.revision <= expectedRevision || saved.mutation_id !== reservation.mutation_id ||
-        saved.product_id !== original.product_id || saved.delta_milli !== -original.delta_milli ||
-        saved.date !== original.date)
+    const saved = inventoryRecord(
+      await webSessionRequest<InventoryRecord>(
+        session,
+        `/v1/vaults/${vault}/inventory/adjustment/${id}/undo`,
+        {
+          method: "PUT",
+          headers: { "X-Kaata-Inventory-Units": "1" },
+          body: JSON.stringify(reservation),
+          signal: options.signal,
+        },
+      ),
+    );
+    if (
+      saved.kind !== "adjustment" ||
+      saved.undoes_adjustment_id !== id ||
+      saved.revision <= expectedRevision ||
+      saved.mutation_id !== reservation.mutation_id ||
+      saved.product_id !== original.product_id ||
+      saved.delta_milli !== -original.delta_milli ||
+      saved.size_id !== original.size_id ||
+      saved.size_factor !== original.size_factor ||
+      saved.size !== original.size ||
+      saved.date !== original.date
+    )
       return refusal("pending");
     clear();
     return { ok: true, reversalId: saved.id };

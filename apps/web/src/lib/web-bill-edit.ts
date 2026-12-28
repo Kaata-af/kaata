@@ -64,8 +64,11 @@ export function prepareWebBillEdit(
       entryId = crypto.randomUUID();
       balanceCorrection = { type: "entry_created", entryId };
     }
-    const stock = stockLines(items.flatMap(({ product_id, qty_milli, unit_minor }) =>
-      product_id ? [{ product_id, qty_milli, unit_minor }] : []));
+    const stock = stockLines(
+      items.flatMap(({ product_id, qty_milli, unit_minor, size_id, size, size_factor }) =>
+        product_id ? [{ product_id, qty_milli, unit_minor, size_id, size, size_factor }] : [],
+      ),
+    );
     const change = transactionChange(expected, {
       ...expected,
       amount_minor: amount,

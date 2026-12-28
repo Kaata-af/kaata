@@ -55,6 +55,29 @@ test("goods leave at their price and arrive at their cost, converted at the give
   assert.equal(suggestedPrice(product("USD", 0, 9_50), "out", "AFN", {}), "0");
 });
 
+test("a size can have a foreign sale price even if the original unit is unpriced", () => {
+  const p = product("USD", 0, 950);
+  const carton = { name: "carton", id: crypto.randomUUID(), factor: 12, price_minor: 10000 };
+  p.sizes = [{ id: crypto.randomUUID(), name: p.unit, factor: 1 }, carton];
+  const catalog = new Map([[p.id, p]]);
+  const d = {
+    id: p.id,
+    quantity: "2",
+    price: "",
+    suggested: true,
+    size_id: carton.id,
+    size: carton.name,
+    size_factor: carton.factor,
+  };
+  assert.deepEqual(ratesFor([d], none, catalog, "out", "AFN", true), [
+    { code: "USD", price: true, cost: true },
+  ]);
+  const lines = parseDrafts(repriced([d], catalog, "out", "AFN", inAFN))!;
+  assert.equal(lines[0].unit_minor, 655000);
+  assert.equal(withCosts(lines, none, catalog, "AFN", inAFN)[0].cost_factor, 1);
+  assert.equal(parseDrafts([{ ...d, quantity: "1.5" }]), null);
+});
+
 test("a new rate changes the prices it made, never one typed by hand", () => {
   const drafts: StockDraft[] = [
     { id: power.id, quantity: "2", price: "", suggested: true },

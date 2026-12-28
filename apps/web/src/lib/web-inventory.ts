@@ -1,5 +1,6 @@
 import { getWebSession, isSameWebSession, webRequest, type WebSession } from "./web-auth";
 import {
+  inventoryDevices,
   inventoryRecord,
   parseTransactionStock,
   transactionUUID,
@@ -14,6 +15,7 @@ type Page = {
   permissions: string[];
   supports_adjustment_undo?: boolean;
   transaction_stock_milli?: unknown;
+  transaction_stock_factors?: unknown;
 };
 export type InventoryChange = InventoryInput & {
   id: string;
@@ -37,10 +39,21 @@ export function inventoryKey(row: Pick<InventoryRecord, "kind" | "id">) {
   return row.kind + ":" + row.id;
 }
 
+export async function checkInventoryDevices(ctx: Context) {
+  const value = await webRequest<unknown>(route(ctx) + "?unit_check=1", {
+    signal: ctx.signal,
+    headers: { "X-Kaata-Inventory-Units": "1" },
+  });
+  route(ctx);
+  return inventoryDevices(value);
+}
 export async function readInventory(ctx: Context, after: number) {
   const rows: InventoryRecord[] = [];
   for (;;) {
-    const page = await webRequest<Page>(route(ctx) + "?after=" + after, { signal: ctx.signal });
+    const page = await webRequest<Page>(route(ctx) + "?after=" + after, {
+      headers: { "X-Kaata-Inventory-Units": "1" },
+      signal: ctx.signal,
+    });
     route(ctx);
     if (
       !Array.isArray(page.records) ||
@@ -65,6 +78,10 @@ export async function readInventory(ctx: Context, after: number) {
         supportsAdjustmentUndo: page.supports_adjustment_undo === true,
         ...(page.transaction_stock_milli !== undefined && {
           transactionStockMilli: parseTransactionStock(page.transaction_stock_milli),
+          transactionStockFactors:
+            page.transaction_stock_factors === undefined
+              ? {}
+              : parseTransactionStock(page.transaction_stock_factors),
         }),
       };
   }
@@ -96,6 +113,7 @@ export async function saveInventory(ctx: Context, change: InventoryChange) {
     {
       method: "PUT",
       body: JSON.stringify(body),
+      headers: { "X-Kaata-Inventory-Units": "1" },
       signal: ctx.signal,
     },
   );

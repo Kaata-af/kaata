@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useMemo, useRef } from "react";
 import { getWebSession, isSameWebSession, WebApiError } from "../../lib/web-auth";
-import { inventoryView, type InventoryRecord } from "../../lib/mobile-domain";
+import { stockInCurrentUnits, inventoryView, type InventoryRecord } from "../../lib/mobile-domain";
 import type { WebRole } from "../../lib/web-ledger";
 import type { Transaction } from "../../lib/web-transactions";
 import { inventorySeatAccess, type InventorySeat } from "../../lib/web-inventory-access";
@@ -49,10 +49,10 @@ export function useInventory(vaultID: string, enabled: boolean, online = true, r
         ? inventoryView(
             Array.from(records.values(), (record) => ({ ...record, status: "saved" as const })),
             [...(transactions ?? NO_SALES).values()],
-            totals,
+            stockInCurrentUnits(records.values(), totals, about?.transactionStockFactors),
           )
         : null,
-    [records, transactions, totals],
+    [records, transactions, totals, about?.transactionStockFactors],
   );
   const accessDenied =
     denied || (stock.cause instanceof WebApiError && stock.cause.code === "inventory_forbidden");
