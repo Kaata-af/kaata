@@ -158,6 +158,7 @@ async function exercise() {
     return page[p];
   };
   const backup = path.join(process.argv[3], "..", "review.db");
+  const answerWire = path.join(process.argv[3], "..", "answer-wire.json");
   const prior = path.join(process.argv[3], "..", "answer.json");
   const review = lib("rial-review");
   // The HTTP fixture supplies no signed membership chain. Mirror its owner
@@ -223,6 +224,52 @@ async function exercise() {
     assert.equal(data.counts[0].counted_minor, 14000);
     assert.ok(data.counts[0].id.startsWith("IRR-"));
     if (data.waiting.length) await review.postRialReview(v, data.waiting);
+    if (mode === "restoredRace" || mode === "restoredRejected") {
+      const ingest = lib("projection/ingest-row");
+      const wire = JSON.parse(fs.readFileSync(answerWire, "utf8"));
+      assert.notEqual(wire.device_id, installId);
+      const id = wire.event_id;
+      assert.equal(
+        one("SELECT device_id FROM event_log WHERE event_id=?", id).device_id,
+        installId,
+      );
+      if (mode === "restoredRejected")
+        assert.ok(
+          await lib("credit-admission").revertRefusedClerkTally(
+            db,
+            id,
+            "credit_limit_exceeded",
+            Date.now(),
+          ),
+        );
+      registerAuthor(wire);
+      const received = ingest.mapPulledWireToEvent(wire, v);
+      await assert.rejects(
+        ingest.ingestPulledEvents([{ ...received, target_id: randomUUID() }], Date.now()),
+        /pulled_event_not_stored/,
+      );
+      assert.equal(
+        one("SELECT device_id FROM event_log WHERE event_id=?", id).device_id,
+        installId,
+      );
+      await assert.rejects(
+        ingest.ingestPulledEvents([{ ...received, event_sig_b64: "bad" }], Date.now()),
+        /pulled_event_not_stored/,
+      );
+      await ingest.ingestPulledEvents([received], Date.now());
+      await ingest.ingestPulledEvents([received], Date.now());
+      assert.equal(
+        one("SELECT device_id FROM event_log WHERE event_id=? AND server_acked_at IS NOT NULL", id)
+          .device_id,
+        wire.device_id,
+      );
+      assert.equal(one("SELECT 1 FROM credit_admission_intents WHERE event_id=?", id), undefined);
+      await lib("projection/sweep").sweepVaultNow(v);
+      assert.equal(
+        one("SELECT amount_afn FROM entries WHERE id=?", wire.target_id)?.amount_afn,
+        12.5,
+      );
+    }
     assert.equal((await review.readRialReview(v)).answered.length, 1);
     assert.equal(one("SELECT count(*) n FROM entries WHERE is_deleted=0").n, 2);
     return;
@@ -341,6 +388,19 @@ async function exercise() {
     fs.writeFileSync(backup, copy.file.bytesSync());
     copy.dispose();
     await review.postRialReview(v, data.waiting);
+    const answer = one(
+      "SELECT * FROM event_log WHERE origin='local' AND rejected_at IS NULL AND event_type='entry_created'",
+    );
+    fs.writeFileSync(
+      answerWire,
+      JSON.stringify({
+        ...answer,
+        account_id: answer.actor_account_id,
+        schema_version: answer.payload_schema,
+        payload: JSON.parse(answer.payload_json),
+        hlc: { pms: answer.hlc_physical_ms, l: answer.hlc_logical, did: answer.hlc_device_id },
+      }),
+    );
     fs.writeFileSync(
       prior,
       JSON.stringify(
@@ -1045,6 +1105,10 @@ function suite() {
             "exportReview",
             "importReview",
             "restoredReview",
+            "importRace",
+            "restoredRace",
+            "importRejected",
+            "restoredRejected",
             "importAnswered",
             "restoredAnswered",
             "exportUnsent",

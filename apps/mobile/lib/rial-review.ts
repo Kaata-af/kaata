@@ -19,6 +19,7 @@ import { isReceiptMethod, type ReceiptMethod } from "./receipt-method";
 import { otherUnit, scaleMinor } from "./rial-toman";
 import { isValidCurrencyCode } from "./currency-scope";
 import { requireEnabledCurrencies } from "./currency-settings";
+import type { EntryCreatedEvent } from "./events";
 import type { CashRecord } from "./cash-book-model";
 import type { Snapshot } from "./restore";
 import { uuidv5 } from "./uuid-v5";
@@ -657,6 +658,76 @@ export async function skipRialDraft(v: string, draft: Draft) {
     if (result.changes !== 1) throw hold();
     await markBackupChange(db);
   });
+}
+
+// Only authenticated pull calls this, in the same transaction as the
+// replacement insert. A different event ID, book, account, or previously
+// acknowledged local answer is never displaced by a copy.
+export async function releaseDuplicateAnswer(db: SQLiteTx, ev: EntryCreatedEvent) {
+  const v = ev.vault_id,
+    account = ev.actor_account_id;
+  if (
+    !v ||
+    !account ||
+    !ev.event_sig_b64 ||
+    !ev.signer_device_pubkey ||
+    ev.payload.entry_id !== ev.target_id ||
+    ev.payload.relationship_id !== ev.relationship_id
+  )
+    return false;
+  if (!verifyEventSignature(ev, ev.event_sig_b64, ev.signer_device_pubkey).valid) return false;
+  const rows = await db.getAllAsync<{ key: string; value: string }>(
+    "SELECT key,value FROM app_meta WHERE key GLOB ?",
+    "rial_review:" + v + ":" + account + ":*",
+  );
+  for (const row of rows) {
+    const draft = readRecord(row.value);
+    if (
+      !draft ||
+      draft.answered !== true ||
+      draft.skipped ||
+      typeof draft.id !== "string" ||
+      !row.key.endsWith(":" + draft.id) ||
+      !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(draft.id)
+    )
+      continue;
+    const next = replacement(draft.id);
+    if (
+      next.eventId !== ev.event_id ||
+      next.entryId !== ev.target_id ||
+      draft.relationship !== ev.relationship_id ||
+      draft.direction !== ev.payload.type ||
+      otherUnit(draft.from) !== ev.payload.currency ||
+      !Number.isSafeInteger(draft.converted) ||
+      fromMinorUnits(draft.converted) !== Number(ev.payload.amount_afn)
+    )
+      continue;
+    const removed = await db.runAsync(
+      `DELETE FROM event_log WHERE vault_id=? AND event_id=? AND target_id=? AND relationship_id=?
+       AND event_type='entry_created' AND origin='local' AND actor_account_id=? AND device_id<>?
+       AND server_acked_at IS NULL`,
+      v,
+      ev.event_id,
+      ev.target_id,
+      ev.relationship_id,
+      account,
+      ev.device_id,
+    );
+    if (removed.changes !== 1) return false;
+    await db.runAsync(
+      "DELETE FROM entries WHERE vault_id=? AND id=? AND current_event_id=?",
+      v,
+      ev.target_id,
+      ev.event_id,
+    );
+    await db.runAsync(
+      "DELETE FROM credit_admission_intents WHERE vault_id=? AND event_id=?",
+      v,
+      ev.event_id,
+    );
+    return true;
+  }
+  return false;
 }
 
 // A portable copy can predate a successful tap on its original phone.
