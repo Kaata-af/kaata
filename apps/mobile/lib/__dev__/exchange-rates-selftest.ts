@@ -80,7 +80,7 @@ function phone(net: Net, disk = new Map<string, string>(), account: string | nul
       return read();
     },
   });
-  const at = { vault: "shop", account };
+  const at = { vault: "shop", account, limited: false };
   const timers = new Set<() => void>();
   const identity = new Set<() => void>();
   const appState = { currentState: "active", addEventListener: () => ({ remove() {} }) };
@@ -93,12 +93,15 @@ function phone(net: Net, disk = new Map<string, string>(), account: string | nul
     }),
     getActiveVaultIdSyncMaybe: () => at.vault,
     getSessionAccountIdSync: () => at.account,
-    isLimitedVault: () => false,
+    isLimitedVault: () => at.limited,
     onAccountIdentityChanged: (work: () => void) => {
       identity.add(work);
       return () => identity.delete(work);
     },
-    onLimitedAccessChanged: () => () => {},
+    onLimitedAccessChanged: (work: () => void) => {
+      identity.add(work);
+      return () => identity.delete(work);
+    },
   };
   const store = compileUI(
     "../exchange-rates-store",
@@ -192,6 +195,7 @@ function phone(net: Net, disk = new Map<string, string>(), account: string | nul
     LoadingSkeleton: { LoadingSkeleton: "Loading" },
     PageSheet: { SheetKeyboardAvoidingView: "View", SheetScrollView: "View" },
     ProtectedModal: { ProtectedModal: "Modal" },
+    SignInHere: { SignInHere: "SignIn" },
     SettingsScreen: { NavRow: "NavRow", ScreenHeader: "Header", SectionGap: "Gap" },
     SheetBackdrop: { useSheetMotionPreference: () => false },
     SheetSurface: { SheetSurface: "View" },
@@ -219,6 +223,7 @@ function phone(net: Net, disk = new Map<string, string>(), account: string | nul
   };
   components.RateSuggestion = build("components/RateSuggestion");
   components.OwnPrices = build("components/OwnPrices");
+  components.RatesSignIn = build("components/RatesSignIn");
   const find = (type: string, match: Record<string, unknown> = {}) =>
     nodes(ui.tree).find(
       (node) =>
@@ -462,6 +467,47 @@ async function theBoardAndOwnPrices() {
   assert.equal(app.find("Empty")!.title, r.settings);
 }
 
+/** The sign-in, or the right to see them, can go while a page is open. */
+async function neverWaitsForNobody() {
+  for (const page of ["app/rates", "app/vault/rates"]) {
+    const net = server();
+    net.set("shop", { revision: 1, source: "world", currency: "AFN", total: false, own: {} });
+    const app = phone(net);
+    const { default: Page } = app.build(page);
+    await app.open(Page);
+    const there = () =>
+      page === "app/rates" ? app.shows(r.hint) : !!app.find("Switch", { testID: "rates-on" });
+    assert.ok(there(), page);
+    await app.signedInAs(null);
+    assert.ok(!app.find("Loading"), "Nothing is on its way");
+    assert.ok(!there());
+    assert.equal(app.find("Empty")!.subtitle, r.signIn);
+    assert.ok(!app.find("SignIn"), "Nobody is sent anywhere on their own");
+    app.find("Empty")!.action.props.onPress();
+    await settle();
+    assert.ok(app.find("SignIn"));
+    app.find("SignIn")!.onClose();
+    await settle();
+    assert.ok(!app.find("SignIn") && app.find("Empty"));
+    await app.signedInAs("matee");
+    assert.ok(there(), "The page goes on where it was");
+    assert.ok(!app.find("Empty"));
+    app.at.limited = true;
+    await app.signedInAs("matee");
+    assert.ok(!app.find("Loading") && !there());
+    assert.ok(app.shows(r.loadError) || app.find("Empty")!.title === r.loadError);
+    app.stop();
+    // Opened without a sign-in it says the same.
+    const out = phone(net, new Map(), null);
+    await out.open(out.build(page).default);
+    assert.ok(!out.find("Loading"));
+    assert.equal(out.find("Empty")!.subtitle, r.signIn);
+    await out.signedInAs("matee");
+    assert.ok(!out.find("Empty") && !out.find("Loading"));
+    out.stop();
+  }
+}
+
 async function thePhoneKeepsTheLastPrices() {
   const net = server();
   net.set("shop", { revision: 1, source: "sarai-shahzada", currency: "AFN", total: true, own: {} });
@@ -577,6 +623,7 @@ async function main() {
   await theTotalSaysWhatItIsMadeOf();
   await settings();
   await theBoardAndOwnPrices();
+  await neverWaitsForNobody();
   await thePhoneKeepsTheLastPrices();
   await priceButtons();
   Date.now = realNow;

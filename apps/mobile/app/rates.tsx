@@ -18,6 +18,7 @@ import { EmptyState } from "../components/EmptyState";
 import { FormField, LTR_INPUT } from "../components/FormField";
 import { LoadingSkeleton } from "../components/LoadingSkeleton";
 import { OwnPrices, priceUnit } from "../components/OwnPrices";
+import { RatesSignIn } from "../components/RatesSignIn";
 import { ScreenHeader } from "../components/SettingsScreen";
 import { useToast } from "../components/Toast";
 import { colors } from "../lib/colors";
@@ -53,7 +54,7 @@ export default function RatesScreen() {
   const rtl = useIsRTL();
   const dir = textDir(rtl);
   const r = ratesCopy[getLocale()];
-  const { on, rates, loaded, failed, reload } = useFreshRates();
+  const { on, rates, loaded, failed, signedOut, reload } = useFreshRates();
   const [vault] = useState(getActiveVaultIdSyncMaybe);
   const [currencies, setCurrencies] = useState<readonly string[]>();
   const [editing, setEditing] = useState(false);
@@ -91,7 +92,9 @@ export default function RatesScreen() {
           </Pressable>
         }
       />
-      {rates && currencies ? (
+      {signedOut ? (
+        <RatesSignIn />
+      ) : rates && currencies ? (
         <KeyboardAvoidingView style={s.page} behavior="height" enabled={Platform.OS === "android"}>
           <ScrollView
             automaticallyAdjustKeyboardInsets

@@ -33,8 +33,13 @@ export type RatesState = {
   // The settings can also be read while they are off.
   loaded: ExchangeRates | null;
   failed: boolean;
+  // Nobody is signed in, so there is nobody to load them for.
+  signedOut?: boolean;
 };
 const NONE: RatesState = { on: false, rates: null, loaded: null, failed: false };
+// Nothing is asked in these two, so no page may wait for an answer.
+const SIGNED_OUT: RatesState = { ...NONE, signedOut: true };
+const NO_ACCESS: RatesState = { ...NONE, failed: true };
 
 // One kaata is open at a time, so one answer is enough.
 let current = { key: "", state: NONE, asked: 0, tried: 0 };
@@ -50,7 +55,11 @@ function scope() {
     ? { vault, account, key: `exchange_rates:${account}:${vault}` }
     : null;
 }
-const snapshot = () => (scope()?.key === current.key ? current.state : NONE);
+function snapshot(): RatesState {
+  const now = scope();
+  if (now) return now.key === current.key ? current.state : NONE;
+  return getSessionAccountIdSync() ? NO_ACCESS : SIGNED_OUT;
+}
 
 function show(key: string, loaded: ExchangeRates | null, failed: boolean, asked: number) {
   const on = !!loaded && loaded.settings.source !== "off";

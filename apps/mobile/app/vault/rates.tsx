@@ -7,6 +7,7 @@ import { Button } from "../../components/Button";
 import { CurrencySelector } from "../../components/CurrencySelector";
 import { EntrySaveBar } from "../../components/EntrySaveBar";
 import { LoadingSkeleton } from "../../components/LoadingSkeleton";
+import { RatesSignIn } from "../../components/RatesSignIn";
 import { NavRow, ScreenHeader, SectionGap } from "../../components/SettingsScreen";
 import { useToast } from "../../components/Toast";
 import { colors } from "../../lib/colors";
@@ -33,7 +34,7 @@ export default function RateSettingsScreen() {
   const rtl = useIsRTL();
   const dir = textDir(rtl);
   const r = ratesCopy[getLocale()];
-  const { loaded, failed, reload } = useFreshRates();
+  const { loaded, failed, signedOut, reload } = useFreshRates();
   const [vault] = useState(getActiveVaultIdSyncMaybe);
   const [currencies, setCurrencies] = useState<readonly string[]>();
   useEffect(() => {
@@ -53,7 +54,9 @@ export default function RateSettingsScreen() {
   return (
     <SafeAreaView style={s.page} edges={["top", "bottom"]}>
       <ScreenHeader title={r.settings} onBack={() => router.back()} isRTL={rtl} />
-      {loaded && currencies ? (
+      {signedOut ? (
+        <RatesSignIn />
+      ) : loaded && currencies ? (
         <RateForm rates={loaded} currencies={currencies} />
       ) : failed ? (
         <View style={s.message}>
