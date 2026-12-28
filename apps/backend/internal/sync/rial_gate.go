@@ -95,7 +95,10 @@ func (h *Handler) RialGate(next http.Handler) http.Handler {
 			return
 		}
 		feed := phone && !write && (strings.HasPrefix(path, "/v1/vaults/") || strings.HasPrefix(path, "/v1/sync/credit-"))
-		if feed || write && path != "/v1/sync/rial-toman" {
+		// Neither a witness request nor leaving membership contains money.
+		// Limited phones have no local snapshot. Keep the capability check above.
+		membership := r.Method == http.MethodPost && (path == "/v1/vaults/"+v+"/witness" || path == "/v1/vaults/"+v+"/leave")
+		if feed || write && !membership && path != "/v1/sync/rial-toman" {
 			if version > 0 && r.Header.Get("X-Kaata-Book-Version") != strconv.FormatInt(version, 10) {
 				httpx.ErrorCode(w, 409, "book_changed", "Refresh this book before saving")
 				return

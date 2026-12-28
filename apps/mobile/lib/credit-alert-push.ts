@@ -1,5 +1,6 @@
 import { isRunningInExpoGo } from "expo";
 import Constants from "expo-constants";
+import { currencyRequestHeaders } from "./currency-sync";
 import { getBackendUrl } from "./api";
 import { applyForCurrentSession, captureCurrentSession } from "./auth";
 import { canReadReminderVault } from "./customer-reminders";
@@ -108,6 +109,7 @@ export function syncCreditAlertPushSubscriptions(force = false): Promise<void> {
             });
         }
         if (!current()) return;
+        const headers = await currencyRequestHeaders(db,vaultId);
         const controller = new AbortController();
         const timeout = setTimeout(() => controller.abort(), 10_000);
         try {
@@ -127,7 +129,7 @@ export function syncCreditAlertPushSubscriptions(force = false): Promise<void> {
                 headers: {
                   Authorization: `Bearer ${session.jwt}`,
                   "Content-Type": "application/json",
-                  "X-Kaata-Currencies": "1",
+                  ...headers,
                 },
                 body: JSON.stringify({
                   ...registration,
