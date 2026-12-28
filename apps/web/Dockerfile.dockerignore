@@ -27,6 +27,8 @@
 !apps/mobile/lib/inventory-undo-types.ts
 !apps/mobile/lib/inventory-units.ts
 !apps/mobile/lib/sale-bill.ts
+!apps/mobile/lib/inventory-trade.ts
+!apps/mobile/lib/stock-correct.ts
 !apps/mobile/lib/stock-copy.ts
 !apps/mobile/lib/stock-text.ts
 !apps/mobile/lib/stock-value.ts

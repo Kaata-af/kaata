@@ -18,6 +18,7 @@ import {
   type Product,
   type RecordQuestion,
 } from "../../lib/mobile-domain";
+import { onBill } from "../../lib/mobile-sale";
 import {
   catalogCopy,
   catalogOrders,
@@ -43,6 +44,7 @@ import { ActionMenu, MenuChoices } from "./MenuSheet";
 import { ReportLoading } from "./ReportControls";
 import { saveFailure } from "./stock-save";
 import { StockGoods } from "./StockGoods";
+import { StockCorrect, StockTrade } from "./StockMove";
 import { StockQuestion } from "./StockParts";
 import { StockChanges, StockProduct } from "./StockProduct";
 import { StockSell } from "./StockSell";
@@ -125,6 +127,7 @@ function Goods({
     handed && "add" in handed ? { action: "create", product: null } : null,
   );
   useEffect(onTaken, [onTaken]);
+  const [move, setMove] = useState<{ verb: ProductVerb; product: Product }>();
   const [question, setQuestion] = useState<Question>();
   const [undone, setUndone] = useState<ReadonlySet<string>>(new Set());
 
@@ -260,9 +263,14 @@ function Goods({
     verb === "correct" ? !canManage && locked.manage : !canTrade && locked.trade;
   function start(verb: ProductVerb) {
     if (verbLocked(verb)) return gold();
-    if (verb === "correct") return setEditor({ action: "adjust", product: product! });
-    if (verb === "sell") return onHand({ sell: product!.id });
-    navigate(WORKSPACE_PATHS.pos);
+    // Gold and silver have a price for every day, so they are sold on their own.
+    if (verb === "sell" && onBill(product!)) return onHand({ sell: product!.id });
+    setMove({ verb, product: product! });
+  }
+  function moved(sent: boolean, text: string) {
+    inventory.refresh();
+    setMove(undefined);
+    toast.push(sent ? text : words.edit("savedLater"), "success");
   }
   const asked = (): RecordQuestion => {
     if (question!.ask === "remove") return removeProductQuestion(question!.product);
@@ -334,6 +342,7 @@ function Goods({
       ? t.readOnly
       : undefined;
   const editing = editor?.product && products.find(({ id }) => id === editor.product!.id);
+  const moving = move && (products.find(({ id }) => id === move.product.id) ?? move.product);
 
   return (
     <>
@@ -470,6 +479,33 @@ function Goods({
             question.ask === "remove" ? setListed(question.product, false) : undo(question)
           }
           onClose={() => setQuestion(undefined)}
+        />
+      )}
+      {move && moving && session && view && move.verb === "correct" && (
+        <StockCorrect
+          {...{ ledger, session, product: moving, photo: photo(moving.id) }}
+          canWrite={canManage}
+          records={inventory.records}
+          onSaved={(record, sent) => {
+            inventory.apply(record);
+            moved(sent, c.corrected);
+          }}
+          onRefresh={inventory.refresh}
+          onClose={() => setMove(undefined)}
+        />
+      )}
+      {move && moving && session && view && move.verb !== "correct" && (
+        <StockTrade
+          {...{ ledger, session, product: moving, photo: photo(moving.id) }}
+          kind={move.verb === "sell" ? "sale" : "purchase"}
+          canWrite={canTrade}
+          transactions={inventory.transactions}
+          onSaved={(row, sent) => {
+            inventory.applySales([row]);
+            moved(sent, move.verb === "sell" ? c.soldSaved : c.bought);
+          }}
+          onRefresh={inventory.refresh}
+          onClose={() => setMove(undefined)}
         />
       )}
       {editor && session && view && (

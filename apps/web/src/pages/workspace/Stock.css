@@ -33,6 +33,15 @@
   line-height: 20px;
 }
 
+/* The whole counter shows the focus, not only its number. */
+:is(.stock-move, .stock-bill, .stock-sell) .pos-stepper > input:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+:is(.stock-move, .stock-bill, .stock-sell) .pos-stepper:has(> input:focus-visible) {
+  box-shadow: 0 0 0 3px var(--neutral-200);
+}
+
 /* Above the list */
 .stock-top,
 .stock-goods {

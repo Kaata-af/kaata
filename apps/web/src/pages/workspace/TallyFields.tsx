@@ -33,6 +33,7 @@ export function TallyDialog({
   onSubmit,
   onBack,
   onClose,
+  className = "",
   children,
 }: {
   title: string;
@@ -62,6 +63,7 @@ export function TallyDialog({
   /** Back on a phone, while something covers the form. */
   onBack: () => void;
   onClose: () => void;
+  className?: string;
   children: ReactNode;
 }) {
   const { lang } = useI18n();
@@ -94,7 +96,7 @@ export function TallyDialog({
   return (
     <dialog
       ref={dialog}
-      className="workspace-dialog tally-form"
+      className={`workspace-dialog tally-form ${className}`}
       data-editor="entry"
       data-keep={touched}
       aria-labelledby={covered ? `${id}-cover` : id}

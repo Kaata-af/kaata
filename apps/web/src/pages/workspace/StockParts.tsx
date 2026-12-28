@@ -75,28 +75,33 @@ export function Quantity({ product, milli }: { product: Product; milli: number }
 /** What was typed into a number field, with the digits that every number here has. */
 export const numberText = (text: string) => asciiDigits(text).replaceAll("٫", ".");
 
-/** − 2 +, or a bin while only one is left. */
+/** − 2 +, or a bin while only one is left on the bill. */
 export function Stepper({
   value,
   label,
   invalid,
+  least,
   onStep,
   onType,
 }: {
   value: string;
   label: string;
   invalid?: boolean;
+  /** In a form it stops here, in thousandths, and nothing is taken away. */
+  least?: number;
   onStep: (by: 1 | -1) => void;
   onType: (value: string) => void;
 }) {
   const { c } = useStockWords();
   const milli = parseQuantity(value);
-  const last = !milli || milli <= 1000;
+  const form = least !== undefined;
+  const last = !form && (!milli || milli <= 1000);
   return (
     <div className="pos-stepper" role="group" aria-label={`${c.quantity} · ${label}`}>
       <button
         type="button"
         aria-label={`${last ? c.removeLine : c.fewer} · ${label}`}
+        disabled={form && (milli ?? 0) <= least}
         onClick={() => onStep(-1)}
       >
         {last ? <Icon name="trash" /> : <Minus aria-hidden="true" />}
@@ -107,7 +112,7 @@ export function Stepper({
         autoComplete="off"
         maxLength={18}
         aria-label={`${c.quantity} · ${label}`}
-        aria-invalid={invalid || !milli || undefined}
+        aria-invalid={invalid || (!form && !milli) || undefined}
         value={value}
         onFocus={(event) => event.currentTarget.select()}
         onChange={(event) => onType(numberText(event.currentTarget.value))}

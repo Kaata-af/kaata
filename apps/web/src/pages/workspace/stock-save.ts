@@ -20,8 +20,10 @@ export function saveFailure(cause: unknown, lang: Lang): { text: string; unsure:
       ? t.duplicate
       : refused.status === 409
         ? t.conflict
-        : refused.status === 403
-          ? c.forbidden
-          : c.saveError;
+        : refused.code === "pro_required"
+          ? c.goldRequired
+          : refused.status === 403
+            ? c.forbidden
+            : c.saveError;
   return { text, unsure: false };
 }

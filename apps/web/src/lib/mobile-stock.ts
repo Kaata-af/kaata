@@ -5,5 +5,18 @@ export * from "../../../mobile/lib/stock-text";
 export { catalogOrders, orderCatalog, stockLevel } from "../../../mobile/lib/inventory-view";
 export { type CatalogOrder } from "../../../mobile/lib/inventory-view";
 export { stockValue, type StockValue } from "../../../mobile/lib/stock-value";
+export {
+  activeSizes,
+  countsNow,
+  prepareCorrection,
+  stepQuantity,
+  type CorrectWay,
+} from "../../../mobile/lib/stock-correct";
+export {
+  prepareTrade,
+  sameTradeProduct,
+  type TradeDraft,
+  type TradeKind,
+} from "../../../mobile/lib/inventory-trade";
 export { productRights, type ProductVerb } from "../../../mobile/lib/product-rights";
 export { inventoryCopy as catalogCopy } from "../../../mobile/lib/inventory-copy";
