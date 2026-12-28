@@ -40,7 +40,8 @@ function fixture(
     restoring = false,
     direct = false,
     intent,
-  }: { legacy?: boolean; restoring?: boolean; direct?: boolean; intent?: string } = {},
+    withoutPhone = false,
+  }: { legacy?: boolean; restoring?: boolean; direct?: boolean; intent?: string; withoutPhone?: boolean } = {},
 ) {
   const hooks = uiHooks();
   const spoken: string[] = [];
@@ -205,7 +206,7 @@ function fixture(
         primary: "join",
       }),
       suggestJoinContact: () => ({
-        source: "kaata",
+        source: withoutPhone ? "invitation" : "kaata",
         personId: "person",
         name: candidate.name,
         phone: null,
@@ -289,6 +290,13 @@ async function main() {
     );
     failed.hooks.unmount();
   }
+
+  const noPhone = fixture("android", false, { direct: true, intent: "accept", withoutPhone: true });
+  await noPhone.flush();
+  const hints = nodes(noPhone.hooks.tree).map((node) => node.props.children);
+  assert.ok(hints.includes("tab.join.suggestWillAdd"), "Only the kaata gets a contact without a number");
+  assert.ok(!hints.includes("tab.join.suggestWillCreate"));
+  noPhone.hooks.unmount();
 
   for (const platform of ["ios", "android"])
     for (const rtl of [false, true]) {

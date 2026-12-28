@@ -934,7 +934,7 @@ export default function TabJoinScreen() {
           // access granted (createPerson's write is silent without it); a
           // phone-book match is already in the book.
           <Text style={[styles.suggestHint, textDir(isRTL)]}>
-            {s.source === "invitation" && contactsAccess?.granted
+            {s.source === "invitation" && s.phone?.trim() && contactsAccess?.granted
               ? t("tab.join.suggestWillCreate")
               : t("tab.join.suggestWillAdd")}
           </Text>
