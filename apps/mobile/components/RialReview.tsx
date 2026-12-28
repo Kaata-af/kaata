@@ -1,0 +1,257 @@
+import { useFocusEffect } from "expo-router";
+import { useCallback, useRef, useState } from "react";
+import { Modal, ScrollView, StyleSheet, Text, View } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
+import { colors } from "../lib/colors";
+import {
+  getActiveVaultIdSyncMaybe,
+  getDb,
+  onAccountIdentityChanged,
+  onBookContextChanged,
+} from "../lib/db-tx";
+import { bidiIsolate, ltrIsolate, textDir, useIsRTL } from "../lib/direction";
+import { getLocale } from "../lib/i18n";
+import { useLedgerRefresh } from "../lib/ledger-events";
+import { formatMinorAmount } from "../lib/money";
+import { dismissRialNotice, postRialReview, readRialReview } from "../lib/rial-review";
+import { otherUnit } from "../lib/rial-toman";
+import { radius, space, typography } from "../lib/tokens";
+import { Button } from "./Button";
+import { ScreenHeader } from "./SettingsScreen";
+
+const copy = {
+  en: {
+    title: "Rial and Toman",
+    changed: "The owner changed this kaata’s currency.",
+    paused:
+      "Recurring tallies in the old currency are paused. Review their amounts before resuming.",
+    waiting:
+      "These tallies are saved on this phone. They are outside the balance until you record them again.",
+    hold: "The owner changed the currency. This phone still shows the old book. Some work has not synced.",
+    help: "Keep this phone online. Ask the owner to check these items before recording anything again. If possible, ask them to undo the change.",
+    review: "Review",
+    done: "Done",
+    save: "Record all in the new currency",
+    answered: "Recorded again",
+    failed: "Check the remaining tallies and try again.",
+    tally: "Tally",
+    bill: "Bill",
+    cash: "Cash book",
+    stock: "Goods",
+    hawala: "Hawala",
+    other: "Other changes",
+    debt: "I gave",
+    payment: "I received",
+  },
+  fa: {
+    title: "ریال و تومان",
+    changed: "صاحب کاتا واحد پول را تغییر داد.",
+    paused: "ثبت‌های تکراری با واحد قبلی متوقف شدند. پیش از شروع دوباره مبلغ‌ها را بررسی کنید.",
+    waiting: "این ثبت‌ها در گوشی مانده‌اند. تا دوباره ثبت نکنید، در بیلانس حساب نمی‌شوند.",
+    hold: "صاحب کاتا واحد پول را تغییر داد. این گوشی هنوز حساب قبلی را نشان می‌دهد. چند ثبت فرستاده نشده است.",
+    help: "گوشی را به اینترنت وصل نگه دارید. پیش از ثبت دوباره، از صاحب کاتا بخواهید این موارد را بررسی کند و اگر ممکن است تغییر را برگرداند.",
+    review: "بررسی",
+    done: "تمام",
+    save: "ثبت همه با واحد تازه",
+    answered: "دوباره ثبت شد",
+    failed: "ثبت‌های باقی‌مانده را بررسی کنید و دوباره کوشش کنید.",
+    tally: "ثبت",
+    bill: "بل",
+    cash: "کتاب نقدی",
+    stock: "کالا",
+    hawala: "حواله",
+    other: "تغییرات دیگر",
+    debt: "دادم",
+    payment: "گرفتم",
+  },
+  ps: {
+    title: "ریال او تومان",
+    changed: "د کاتا خاوند د پیسو واحد بدل کړ.",
+    paused: "په پخواني واحد تکراري ثبتونه درېدلي دي. تر بیا پیل مخکې مبلغونه وګورئ.",
+    waiting: "دا ثبتونه په موبایل کې دي. تر بیا ثبت پورې په بیلانس کې نه حسابېږي.",
+    hold: "د کاتا خاوند د پیسو واحد بدل کړ. دا موبایل لا پخوانی حساب ښيي. ځینې ثبتونه نه دي لېږل شوي.",
+    help: "موبایل له انټرنېټ سره وصل وساتئ. تر بیا ثبت مخکې د کاتا له خاوند څخه وغواړئ چې دا توکي وګوري او که شونې وي بدلون بېرته واخلي.",
+    review: "کتنه",
+    done: "بشپړ",
+    save: "ټول په نوي واحد ثبت کړئ",
+    answered: "بیا ثبت شول",
+    failed: "پاتې ثبتونه وګورئ او بیا هڅه وکړئ.",
+    tally: "ثبت",
+    bill: "بل",
+    cash: "د نغدو کتاب",
+    stock: "توکي",
+    hawala: "حواله",
+    other: "نور بدلونونه",
+    debt: "ورکړل",
+    payment: "واخیستل",
+  },
+};
+type Review = Awaited<ReturnType<typeof readRialReview>>;
+const money = (minor: number, unit: string) => formatMinorAmount(minor) + " " + unit;
+
+export function RialReview({ vault }: { vault: string }) {
+  const c = copy[getLocale()],
+    rtl = useIsRTL(),
+    dir = textDir(rtl);
+  const [data, setData] = useState<Review | null>(null);
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [paused, setPaused] = useState(false);
+  const run = useRef(0);
+  const read = useCallback(() => {
+    const generation = ++run.current;
+    void (async () => {
+      const db = await getDb();
+      // The common, unchanged book pays for one indexed lookup only.
+      const changed = await db.getFirstAsync(
+        "SELECT 1 FROM app_meta WHERE key IN (?,?)",
+        "rial_version:" + vault,
+        "rial_hold:" + vault,
+      );
+      const rows = changed ? await readRialReview(vault) : null;
+      const old = rows?.notice?.split(":")[1];
+      const stopped =
+        old &&
+        (await (await import("../lib/recurring-store")).listRecurringPlans()).some(
+          (x) => x.paused && x.currency === old,
+        );
+      if (run.current === generation && getActiveVaultIdSyncMaybe() === vault) {
+        setData(rows);
+        setPaused(!!stopped);
+      }
+    })().catch(() => {
+      if (run.current === generation) setData(null);
+    });
+  }, [vault]);
+  useLedgerRefresh(vault, read);
+  useFocusEffect(
+    useCallback(() => {
+      read();
+      const reset = () => {
+        run.current++;
+        setData(null);
+        setOpen(false);
+        setFailed(false);
+      };
+      const off = onAccountIdentityChanged(reset),
+        stop = onBookContextChanged(reset);
+      return () => {
+        off();
+        stop();
+        reset();
+      };
+    }, [read]),
+  );
+  if (!data || (!data.status && !data.notice && !data.waiting.length && !data.answered.length))
+    return null;
+  const previous = data.notice?.split(":")[1];
+  const info = data.status
+    ? c.hold
+    : data.waiting.length
+      ? c.waiting
+      : previous
+        ? c.changed + " " + ltrIsolate(previous + " → " + otherUnit(previous))
+        : c.answered;
+  const close = () => {
+    if (busy) return;
+    setOpen(false);
+    if (data.notice)
+      void dismissRialNotice(vault, data.notice)
+        .then(read)
+        .catch(() => {});
+  };
+  async function save(rows: Review) {
+    if (busy) return;
+    setBusy(true);
+    setFailed(false);
+    try {
+      await postRialReview(vault, rows.waiting);
+      void import("../lib/sync/scheduler").then((s) => s.syncActiveVaultNow()).catch(() => {});
+    } catch {
+      setFailed(true);
+    } finally {
+      setBusy(false);
+      read();
+    }
+  }
+  return (
+    <View style={styles.card} testID="rial-review">
+      <Text style={[styles.title, dir]}>{info}</Text>
+      {paused && <Text style={[styles.text, dir]}>{c.paused}</Text>}
+      {data.status || data.waiting.length || data.answered.length ? (
+        <Button size="pill" variant="muted" label={c.review} onPress={() => setOpen(true)} />
+      ) : (
+        <Button size="pill" variant="muted" label={c.done} onPress={close} />
+      )}
+      <Modal visible={open} onRequestClose={close} presentationStyle="fullScreen">
+        <SafeAreaView style={styles.page}>
+          <ScreenHeader title={c.title} isRTL={rtl} onBack={close} backDisabled={busy} />
+          <ScrollView contentContainerStyle={styles.items}>
+            <Text style={[styles.title, dir]}>{info}</Text>
+            {!!data.status && <Text style={[styles.text, dir]}>{c.help}</Text>}
+            {data.held.map((line, index) => (
+              <View style={styles.row} key={index}>
+                <Text style={[styles.title, dir]}>
+                  {c[line.kind]} · {bidiIsolate(line.name)}
+                </Text>
+                {line.unit && Number.isSafeInteger(line.minor) && (
+                  <Text style={styles.text}>{ltrIsolate(money(line.minor!, line.unit))}</Text>
+                )}
+              </View>
+            ))}
+            {[data.waiting, data.answered].map((rows, i) => (
+              <View key={i}>
+                {!!i && !!rows.length && <Text style={[styles.title, dir]}>{c.answered}</Text>}
+                {rows.map((d) => (
+                  <View key={d.id} style={styles.row}>
+                    <Text style={[styles.title, dir]}>
+                      {bidiIsolate(d.name)} · {c[d.direction]}
+                    </Text>
+                    <Text style={[styles.text, dir]}>
+                      {ltrIsolate(
+                        money(d.minor, d.from) + " → " + money(d.converted, otherUnit(d.from)),
+                      )}
+                    </Text>
+                    {!!d.note && <Text style={[styles.text, dir]}>{bidiIsolate(d.note)}</Text>}
+                  </View>
+                ))}
+              </View>
+            ))}
+            {failed && (
+              <Text role="alert" style={[styles.text, dir]}>
+                {c.failed}
+              </Text>
+            )}
+            {!data.status && !!data.waiting.length && (
+              <Button label={c.save} disabled={busy} onPress={() => void save(data)} />
+            )}
+            <Button label={c.done} variant="muted" disabled={busy} onPress={close} />
+          </ScrollView>
+        </SafeAreaView>
+      </Modal>
+    </View>
+  );
+}
+const styles = StyleSheet.create({
+  page: { flex: 1, backgroundColor: colors.bgWarm },
+  items: { padding: space.lg, gap: space.md },
+  card: {
+    padding: space.md,
+    gap: space.sm,
+    marginHorizontal: space.lg,
+    marginBottom: space.md,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.borderDefault,
+    backgroundColor: colors.bgMuted,
+  },
+  row: {
+    gap: space.sm,
+    paddingVertical: space.md,
+    borderBottomWidth: 1,
+    borderColor: colors.borderDefault,
+  },
+  title: { ...typography.labelBold, color: colors.textEmphasis },
+  text: { ...typography.bodySm, color: colors.textDefault },
+});
