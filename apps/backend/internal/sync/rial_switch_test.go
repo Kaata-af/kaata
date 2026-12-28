@@ -180,7 +180,7 @@ func exerciseRialBook(t *testing.T, long bool) {
 		}
 		phone := uuid.NewString()
 		exec("INSERT INTO installs(install_id,account_id,app_version,platform) SELECT $2,$3,$4,'android' FROM vaults WHERE vault_id=$1", phone, f.accountID, minimumRialPhone)
-		exec("INSERT INTO auth_credentials(install_id,account_id,provider,provider_sub) SELECT $2,$3,'google','active' FROM vaults WHERE vault_id=$1",phone,f.accountID)
+		exec("INSERT INTO auth_credentials(install_id,account_id,provider,provider_sub) SELECT $2,$3,'google','active' FROM vaults WHERE vault_id=$1", phone, f.accountID)
 		var cursor int64
 		if err := f.pool.QueryRow(ctx, "SELECT max(server_seq) FROM events WHERE vault_id=$1", v).Scan(&cursor); err != nil {
 			t.Fatal(err)
@@ -250,16 +250,31 @@ func exerciseRialBook(t *testing.T, long bool) {
 		if result.Code != 426 {
 			t.Fatal("legacy capability", result.Code)
 		}
-		for _,suffix:=range []string{"/witness","/leave","/inventory"} {
-			req:=httptest.NewRequest("POST","/v1/vaults/"+v+suffix,nil)
-			req.Header.Set("Authorization","Bearer "+f.token)
-			req.Header.Set("X-Kaata-Rial-Toman","1")
-			req.Header.Set("X-Kaata-Rial-Phone","2")
-			rr:=httptest.NewRecorder()
-			auth.RequireSession(testJWTSecret)(NewHandler(f.svc).RialGate(http.NotFoundHandler())).ServeHTTP(rr,req)
-			want:=404
-			if suffix=="/inventory"{want=409}
-			if rr.Code!=want {t.Errorf("version gate %s: %d",suffix,rr.Code)}
+		for _, tc := range []struct {
+			method, suffix string
+			want           int
+		}{
+			{"POST", "/witness", 404}, {"POST", "/leave", 404}, {"POST", "/inventory", 409},
+			{"POST", "/tally-attachments/query", 404}, {"GET", "/tally-attachments/private/entry/file", 404},
+			{"PUT", "/tally-attachments/private/entry/file", 404}, {"DELETE", "/tally-attachments/private/entry/file", 404},
+			{"POST", "/tally-attachments-extra", 409},
+		} {
+			req := httptest.NewRequest(tc.method, "/v1/vaults/"+v+tc.suffix, nil)
+			req.Header.Set("Authorization", "Bearer "+f.token)
+			req.Header.Set("X-Kaata-Rial-Toman", "1")
+			gate := auth.RequireSession(testJWTSecret)(NewHandler(f.svc).RialGate(http.NotFoundHandler()))
+			rr := httptest.NewRecorder()
+			gate.ServeHTTP(rr, req)
+			if rr.Code != 426 {
+				t.Errorf("old phone %s: %d", tc.suffix, rr.Code)
+			}
+			req.Header.Set("X-Kaata-Rial-Phone", "2")
+			req.Header.Set("X-Kaata-Book-Version", "1")
+			rr = httptest.NewRecorder()
+			gate.ServeHTTP(rr, req)
+			if rr.Code != tc.want {
+				t.Errorf("version gate %s %s: %d", tc.method, tc.suffix, rr.Code)
+			}
 		}
 		return
 	}

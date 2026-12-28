@@ -98,7 +98,10 @@ func (h *Handler) RialGate(next http.Handler) http.Handler {
 		// Neither a witness request nor leaving membership contains money.
 		// Limited phones have no local snapshot. Keep the capability check above.
 		membership := r.Method == http.MethodPost && (path == "/v1/vaults/"+v+"/witness" || path == "/v1/vaults/"+v+"/leave")
-		if feed || write && !membership && path != "/v1/sync/rial-toman" {
+		// Attachment handlers authorize the seat and tally. These requests
+		// carry no financial values and limited seats never install a snapshot.
+		attachment := strings.HasPrefix(path, "/v1/vaults/"+v+"/tally-attachments/")
+		if !attachment && (feed || write && !membership && path != "/v1/sync/rial-toman") {
 			if version > 0 && r.Header.Get("X-Kaata-Book-Version") != strconv.FormatInt(version, 10) {
 				httpx.ErrorCode(w, 409, "book_changed", "Refresh this book before saving")
 				return
