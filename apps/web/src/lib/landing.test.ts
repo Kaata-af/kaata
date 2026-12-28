@@ -5,11 +5,10 @@ import { landingWorkspace, startingPoint, type LandingPage } from "./landing";
 const pages: LandingPage[] = ["home", "personal", "inventory", "hawala"];
 
 test("a phone goes straight to its own store, from every page an ad can open", () => {
-  for (const page of pages) assert.equal(startingPoint(page, "android"), "play", page);
-  for (const page of ["home", "personal", "inventory"] as const)
+  for (const page of pages) {
+    assert.equal(startingPoint(page, "android"), "play", page);
     assert.equal(startingPoint(page, "ios"), "appstore", page);
-  // Kaata for iPhone has no hawalas yet. Until it does, the web journal opens.
-  assert.equal(startingPoint("hawala", "ios"), "web");
+  }
   assert.equal(startingPoint("home", "other"), "download");
 });
 

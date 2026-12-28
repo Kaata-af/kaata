@@ -145,7 +145,7 @@ async function marketingPages(t) {
     let html;
     for (const [userAgent, header, main] of [
       ["Android Mobile", "https://play.google.com/", "https://play.google.com/"],
-      ["iPhone", ...Array(2).fill(page === "hawala" ? "/app/hawala" : "https://apps.apple.com/")],
+      ["iPhone", ...Array(2).fill("https://apps.apple.com/")],
       page === "personal"
         ? ["Desktop", "/app", "/download?s=bill_share"]
         : ["Desktop", `/app/${page}`, `/app/${page}`],
