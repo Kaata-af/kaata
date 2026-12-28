@@ -78,12 +78,9 @@ export async function stageRialReview(db: SQLiteTx, s: Snapshot, previous: numbe
   const r = s.rial!,
     v = s.vault.id,
     account = getSessionAccountIdSync();
-  const held = await getAppMetaInTx(db, "rial_hold:" + v);
-  const skipped =
-    r.undo === true &&
-    r.undo_base === previous &&
-    !!r.previous &&
-    held === r.previous + ":" + otherUnit(r.from ?? "");
+  // A phone that missed both events has no hold marker. The server
+  // identifies the exact restored version independently of that marker.
+  const skipped = r.undo === true && r.undo_base === previous && !!r.previous;
   if (
     !account ||
     (!skipped && (r.previous !== previous || r.undo !== false)) ||

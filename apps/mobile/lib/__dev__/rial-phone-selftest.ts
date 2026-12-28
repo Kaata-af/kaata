@@ -635,6 +635,21 @@ async function exercise() {
     const originals = signed();
     assert.equal(originals.length, 2);
     page = read(mode === "twice" ? "undo" : "switched");
+    if (mode === "twice") {
+      await pull();
+      assert.equal(current(), "IRR");
+      assert.deepEqual(signed(), originals);
+      assert.equal((await review.readRialReview(v)).waiting.length, 0);
+      assert.equal(
+        one(
+          "SELECT count(*) n FROM event_log WHERE origin='local' AND server_acked_at IS NULL AND rejected_at IS NULL",
+        ).n,
+        2,
+      );
+      assert.equal(await tx.getAppMetaInTx(db, "rial_version:" + v), String(page.web.rial_version));
+      await form();
+      return;
+    }
     if (mode !== "reissue") {
       await assert.rejects(pull(), /rial_local_work_pending/);
       assert.equal(current(), "IRR");
@@ -642,7 +657,6 @@ async function exercise() {
       return;
     }
     await pull();
-    const review = lib("rial-review");
     const rows = await review.readRialReview(v);
     assert.equal(rows.waiting.length, 2);
     assert.equal(rows.waiting[0].minor, 12500);
