@@ -1,7 +1,7 @@
 // What the Backups page says about the kaatas together and about each place
 // they are saved in. The states and words are those of the line on Home, so the
 // two never disagree.
-import type { KaataSafety, PersonalCopy } from "./backup-status";
+import type { KaataSafety, PersonalCopy, UnsentReason } from "./backup-status";
 import { bidiIsolate } from "./direction";
 import type { SafetyNote, SafetyView } from "./home-safety";
 import { safetyWords, type SafetyMark, type SafetyWords } from "./home-safety-words";
@@ -71,7 +71,14 @@ export function drivePlace(
 
 /** One kaata as Home sees it. */
 export type SeenKaata = { id?: string; note: SafetyNote | null; view: SafetyView | null };
-type CloudVault = { id: string; name: string; lastPushAt: number | null; pending: boolean };
+type CloudVault = {
+  id: string;
+  name: string;
+  lastPushAt: number | null;
+  pending: boolean;
+  why?: UnsentReason;
+  canSend?: boolean;
+};
 
 function severity({ view }: SeenKaata): number {
   if (!view || view.kind === "unknown") return 3;
@@ -108,7 +115,8 @@ export function cloudPlace(
   const { phase } = worst.view;
   if (phase === "safe") return { mark: "tick", text: t("backups.state.saved"), at };
   const mark = phase === "saving" ? "up" : phase === "slow" ? "wait" : "offline";
-  return { mark, text: t(`home.safety.${phase}`), at };
+  // The time of another kaata, or of an older entry, would read as if this had arrived.
+  return { mark, text: t(`home.safety.${phase}`) };
 }
 
 /** One kaata in the list below Kaata Cloud. */
@@ -119,6 +127,40 @@ export function kaataMark(
   if (!pending) return lastPushAt ? "tick" : "off";
   const phase = seen?.view?.kind === "cloud" ? seen.view.phase : null;
   return phase === "slow" ? "wait" : phase === "offline" ? "offline" : "up";
+}
+
+/** Whether another try could send something. Unknown counts as yes. */
+export const sendable = (unsent: Pick<CloudVault, "canSend">[]) =>
+  !unsent.length || unsent.some(({ canSend }) => canSend !== false);
+
+/** What comes first when several kaatas wait for different reasons. */
+const REASONS: UnsentReason[] = [
+  "refused",
+  "clock",
+  "account",
+  "declined",
+  "unreachable",
+  "later",
+  "queued",
+  "files",
+];
+
+/** Why one kaata, or several, isn't complete in Kaata Cloud yet. Internet helps
+ * only what can still be sent. */
+export function unsentText(
+  vaults: Pick<CloudVault, "why" | "canSend">[],
+  offline: boolean,
+): string {
+  if (offline && sendable(vaults)) return t("home.safety.whenOnline");
+  const why = REASONS.find((reason) => vaults.some((vault) => vault.why === reason)) ?? "queued";
+  return t(`backups.why.${why}`);
+}
+
+/** Up to when everything of a kaata had arrived. Beside something unsent a moment
+ * ago says nothing. */
+export function safeUntil(seen: SeenKaata | undefined, now: number): number | undefined {
+  const at = seen?.note?.safeAt;
+  return at && now - at >= 60_000 ? at : undefined;
 }
 
 const nameOf = ({ name }: CloudVault) => t("backups.kaataName", { name: bidiIsolate(name) });
@@ -140,37 +182,63 @@ function whose(unsent: CloudVault[], vaults: CloudVault[]): string | undefined {
   );
 }
 
+export type Headline = {
+  words: SafetyWords;
+  /** The last backup anywhere, only while nothing waits for Kaata Cloud. */
+  at?: number;
+  /** Which kaatas it is about, when there are several. */
+  who?: string;
+  /** Instead of the places while something is on its way. */
+  why?: string;
+  /** Everything up to this moment had arrived. */
+  until?: number;
+  /** Another try could send something. */
+  canSend?: boolean;
+};
+
 const copiesOf = (answer: KaataSafety | null | undefined) =>
   (answer && "copies" in answer && answer.copies) || [];
 
-/** The kaatas the answer is about, while something is still on its way. */
-function unsentAt({ view }: SeenKaata, seen: SeenKaata[], vaults: CloudVault[]): CloudVault[] {
-  if (view?.kind !== "cloud" || view.phase === "safe") return [];
-  return vaults.filter((vault) => {
-    const own = vault.pending ? seen.find(({ id }) => id === vault.id)?.view : null;
-    return own?.kind === "cloud" && own.phase === view.phase;
-  });
-}
-
-/** The answer for all kaatas, which of them it is about, and when the last backup
- * arrived anywhere. */
+/** The answer for all kaatas: when the last backup arrived, or what is still here,
+ * in which kaata and why. */
 export function backupHeadline(
   seen: SeenKaata[],
   places: PlaceState[],
   vaults: CloudVault[] | null,
   offline: boolean,
   now: number,
-): { words: SafetyWords; at?: number; who?: string } | null {
+): Headline | null {
   const worst = worstOf(seen);
   if (!worst) return null;
+  const words = safetyWords(
+    worst.view ?? { kind: "unknown" },
+    copiesOf(worst.note?.answer),
+    offline,
+    now,
+  );
+  if (worst.view?.kind !== "cloud" || worst.view.phase === "safe")
+    return { words, at: latest(places.map(({ at }) => at)) };
+  const { phase } = worst.view;
+  const of = (id: string) => seen.find((kaata) => kaata.id === id);
+  const unsent = (vaults ?? []).filter((vault) => {
+    const view = vault.pending ? of(vault.id)?.view : null;
+    return view?.kind === "cloud" && view.phase === phase;
+  });
   return {
-    words: safetyWords(
-      worst.view ?? { kind: "unknown" },
-      copiesOf(worst.note?.answer),
-      offline,
-      now,
-    ),
-    at: latest(places.map(({ at }) => at)),
-    who: whose(unsentAt(worst, seen, vaults ?? []), vaults ?? []),
+    words,
+    who: whose(unsent, vaults ?? []),
+    // A drive that was cut off has its own words and its own button.
+    why:
+      words.tap.to === "drive"
+        ? undefined
+        : phase === "saving"
+          ? t("backups.why.sending")
+          : unsentText(unsent, phase === "offline"),
+    // For a photo the amounts are there already, which says more.
+    until:
+      unsent.length === 1 && unsent[0].why !== "files"
+        ? safeUntil(of(unsent[0].id), now)
+        : undefined,
+    canSend: sendable(unsent),
   };
 }

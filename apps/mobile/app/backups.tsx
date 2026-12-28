@@ -16,10 +16,13 @@ import {
   cloudPlace,
   drivePlace,
   kaataMark,
+  safeUntil,
+  sendable,
+  unsentText,
   type PlaceState,
 } from "../lib/backup-places";
 import { takeBackupRequest, type BackupRequest } from "../lib/backup-request";
-import { readBackupStatus, syncBackupNow } from "../lib/backup-status";
+import { BackupSyncError, readBackupStatus, syncBackupNow } from "../lib/backup-status";
 import { colors } from "../lib/colors";
 import {
   getAccountIdSync,
@@ -73,6 +76,9 @@ type Notice = {
   message: string;
   error: boolean;
   destination?: Place | "phone";
+  /** It is about unsent entries: true while some are left, false once none are. A
+   *  later read of the queue can end that, and the words go with it. */
+  unsent?: boolean;
 };
 type RestoreCandidate = {
   scope: string;
@@ -121,6 +127,20 @@ function backupError(code: string | undefined, destination?: PersonalCloudProvid
       );
     default:
       return t(destination ? "backups.providerError" : "backups.error.generic");
+  }
+}
+
+/** What became of the try to send. The box above it says why something is left. */
+function sendError(code: BackupSyncError["code"]): string {
+  switch (code) {
+    case "offline":
+      return t("backups.sync.offline");
+    case "unreachable":
+      return t("backups.sync.unreachable");
+    case "unchecked":
+      return t("backups.sync.unchecked");
+    case "incomplete":
+      return t("backups.syncFailed");
   }
 }
 
@@ -197,7 +217,12 @@ export default function BackupsScreen() {
   const view = stored?.scope === scope ? stored : null;
   const mode = form?.scope === scope ? form.mode : null;
   const currentCandidate = candidate?.scope === scope ? candidate : null;
-  const currentNotice = notice?.scope === scope ? notice : null;
+  const vaults = view?.kaata?.vaults ?? [];
+  const unsent = vaults.some(({ pending }) => pending);
+  const currentNotice =
+    notice?.scope === scope && (notice.unsent === undefined || notice.unsent === unsent)
+      ? notice
+      : null;
   const cloudUpToDate =
     view?.kaata?.cloudUpToDate === true &&
     !(currentNotice?.destination === "kaata" && currentNotice.error);
@@ -322,8 +347,13 @@ export default function BackupsScreen() {
     opening.current = true;
     router.push(path);
   }
-  function showNotice(message: string, error = false, destination?: Notice["destination"]) {
-    if (current()) setNotice({ scope, message, error, destination });
+  function showNotice(
+    message: string,
+    error = false,
+    destination?: Notice["destination"],
+    unsent?: boolean,
+  ) {
+    if (current()) setNotice({ scope, message, error, destination, unsent });
   }
   async function run(kind: Busy, work: () => Promise<void>, destination?: PersonalCloudProviderId) {
     if (!canAct() || opening.current) return;
@@ -338,9 +368,9 @@ export default function BackupsScreen() {
           ? failure.code
           : undefined;
       showNotice(
-        kind === "sync" ? t("backups.syncFailed") : backupError(code, destination),
+        backupError(code, destination),
         true,
-        kind === "sync" ? "kaata" : kind === "saveFile" ? "phone" : destination,
+        kind === "saveFile" ? "phone" : destination,
       );
     } finally {
       operation.current = false;
@@ -438,8 +468,23 @@ export default function BackupsScreen() {
     });
   }
 
+  /** Its answer stands beside the button. The button waits for the new state of the
+   *  page, so neither of them is there without the other. */
   function syncNow() {
-    if (signedIn && !offline) void run("sync", syncBackupNow);
+    if (!signedIn || offline) return;
+    void run("sync", async () => {
+      try {
+        await syncBackupNow();
+        if (unsent) showNotice(t("backups.sync.sent"), false, "kaata", false);
+      } catch (failure) {
+        const code =
+          failure instanceof BackupSyncError ? failure.code : unsent ? "incomplete" : "unchecked";
+        // What had nothing to send before was only checked.
+        const left = code === "unchecked" ? false : unsent || code === "incomplete";
+        showNotice(sendError(code), true, "kaata", left);
+      }
+      await refresh();
+    });
   }
 
   const locked = Boolean(busy || currentCandidate);
@@ -466,6 +511,8 @@ export default function BackupsScreen() {
       signedOut,
     }),
   }));
+  /** Nothing to press for what this phone can't send again. */
+  const canSync = vaults.length > 0 && sendable(vaults.filter(({ pending }) => pending));
   const headline = view
     ? backupHeadline(
         seen,
@@ -476,8 +523,9 @@ export default function BackupsScreen() {
       )
     : null;
 
-  // Its button unfolds the place it is about and starts there what its own
-  // button would. While that place is open it has the button itself.
+  // For a drive its button unfolds the drive and starts there what its own button
+  // would. Kaata Cloud sends from here, and the answer stays in the box. While
+  // a place is open it has the button itself.
   function headlineAction() {
     if (!headline?.words.button) return null;
     const { tap, button } = headline.words;
@@ -498,15 +546,13 @@ export default function BackupsScreen() {
       };
     }
     if (headline.words.mark === "wait")
-      return mode === "kaata"
+      return mode === "kaata" || !headline.canSend
         ? null
         : {
             label: t("backups.syncNow"),
-            onPress: () => {
-              choose("kaata");
-              syncNow();
-            },
+            onPress: syncNow,
             needsInternet: true,
+            loading: busy === "sync",
           };
     const first = destinations.find(isPersonalCloudBackupSupported);
     if (!first || mode) return null;
@@ -515,8 +561,16 @@ export default function BackupsScreen() {
   const action = headlineAction();
 
   const statusMessage = currentNotice ? (
-    <View style={[styles.notice, rowDir(rtl)]}>
-      {currentNotice.error || currentNotice.destination === "phone" ? (
+    <View
+      style={[
+        styles.notice,
+        currentNotice.destination !== "kaata" && styles.noticeOutside,
+        rowDir(rtl),
+      ]}
+    >
+      {currentNotice.error ||
+      currentNotice.destination === "phone" ||
+      currentNotice.destination === "kaata" ? (
         <SafetyMark mark={currentNotice.error ? "ask" : "tick"} size={18} />
       ) : null}
       <Text style={[styles.noticeText, textDir(rtl)]} accessibilityLiveRegion="polite">
@@ -603,7 +657,10 @@ export default function BackupsScreen() {
                   mark={headline.words.mark}
                   answer={headline.words.answer.text}
                   who={headline.who}
-                  places={headline.words.places.text}
+                  places={headline.why ?? headline.words.places.text}
+                  until={
+                    headline.until ? t("backups.until", { when: ago(headline.until) }) : undefined
+                  }
                   when={
                     headline.at ? t("backups.lastBackup", { when: ago(headline.at) }) : undefined
                   }
@@ -614,10 +671,15 @@ export default function BackupsScreen() {
                       label={action.label}
                       fullWidth
                       wrapLabel
+                      loading={action.loading}
+                      showLabelWhileLoading
                       disabled={locked || (action.needsInternet && offline)}
                       onPress={action.onPress}
                     />
                   ) : null}
+                  {currentNotice?.destination === "kaata" && mode !== "kaata"
+                    ? statusMessage
+                    : null}
                 </BackupHeadline>
               ) : null}
               {readFailed ? (
@@ -645,7 +707,6 @@ export default function BackupsScreen() {
                 disabled={locked}
                 isRTL={rtl}
               />
-              {currentNotice?.destination === "kaata" ? statusMessage : null}
               {mode === "kaata" ? (
                 <View style={styles.details}>
                   <Text style={[styles.hint, textDir(rtl)]}>
@@ -653,30 +714,36 @@ export default function BackupsScreen() {
                   </Text>
                   {signedIn && view.kaata?.signedIn ? (
                     <>
-                      {view.kaata.vaults.map((vault) => (
-                        <View key={vault.id} style={[styles.kaata, rowDir(rtl)]}>
-                          <SafetyMark
-                            mark={kaataMark(vault, seen[asked.indexOf(vault.id)])}
-                            size={18}
-                          />
-                          <View style={styles.flex}>
-                            <Text style={[styles.label, textDir(rtl)]}>{vault.name}</Text>
-                            <Text style={[styles.hint, textDir(rtl)]}>
-                              {vault.lastPushAt
-                                ? t("backups.lastUpload", {
-                                    when: formatTimestamp(vault.lastPushAt),
-                                  })
-                                : t("backups.neverUploaded")}
-                            </Text>
-                            {vault.pending ? (
+                      {vaults.map((vault) => {
+                        const own = seen[asked.indexOf(vault.id)];
+                        const until =
+                          vault.pending && vault.why !== "files" ? safeUntil(own, now) : undefined;
+                        return (
+                          <View key={vault.id} style={[styles.kaata, rowDir(rtl)]}>
+                            <SafetyMark mark={kaataMark(vault, own)} size={18} />
+                            <View style={styles.flex}>
+                              <Text style={[styles.label, textDir(rtl)]}>{vault.name}</Text>
                               <Text style={[styles.hint, textDir(rtl)]}>
-                                {t("backups.pending")}
+                                {vault.pending
+                                  ? kaataMark(vault, own) === "up"
+                                    ? t("backups.why.sending")
+                                    : unsentText([vault], offline)
+                                  : vault.lastPushAt
+                                    ? t("backups.lastUpload", {
+                                        when: formatTimestamp(vault.lastPushAt),
+                                      })
+                                    : t("backups.neverUploaded")}
                               </Text>
-                            ) : null}
+                              {until ? (
+                                <Text style={[styles.hint, textDir(rtl)]}>
+                                  {t("backups.until", { when: formatTimestamp(until) })}
+                                </Text>
+                              ) : null}
+                            </View>
                           </View>
-                        </View>
-                      ))}
-                      {!view.kaata.vaults.length ? (
+                        );
+                      })}
+                      {!vaults.length ? (
                         <Text style={[styles.hint, textDir(rtl)]}>{t("backups.noKaatas")}</Text>
                       ) : null}
                     </>
@@ -686,20 +753,24 @@ export default function BackupsScreen() {
                       {offline ? (
                         <Text style={[styles.hint, textDir(rtl)]}>{t("backups.offline")}</Text>
                       ) : null}
-                      <Button
-                        label={t(cloudUpToDate ? "backups.cloudUpToDate" : "backups.syncNow")}
-                        variant={cloudUpToDate ? "success" : "primary"}
-                        icon={cloudUpToDate ? "checkmark-circle-outline" : undefined}
-                        accessibilityLabel={
-                          cloudUpToDate
-                            ? `${t("backups.cloudUpToDate")}. ${t("backups.syncNow")}`
-                            : undefined
-                        }
-                        loading={busy === "sync"}
-                        disabled={locked || offline}
-                        onPress={syncNow}
-                        wrapLabel
-                      />
+                      {canSync ? (
+                        <Button
+                          label={t(cloudUpToDate ? "backups.cloudUpToDate" : "backups.syncNow")}
+                          variant={cloudUpToDate ? "success" : "primary"}
+                          icon={cloudUpToDate ? "checkmark-circle-outline" : undefined}
+                          accessibilityLabel={
+                            cloudUpToDate
+                              ? `${t("backups.cloudUpToDate")}. ${t("backups.syncNow")}`
+                              : undefined
+                          }
+                          loading={busy === "sync"}
+                          showLabelWhileLoading
+                          disabled={locked || offline}
+                          onPress={syncNow}
+                          wrapLabel
+                        />
+                      ) : null}
+                      {currentNotice?.destination === "kaata" ? statusMessage : null}
                       <Button
                         label={t("backups.restoreCloud")}
                         variant="secondary"
@@ -948,11 +1019,7 @@ const styles = StyleSheet.create({
   kaata: { alignItems: "flex-start", gap: 10 },
   label: { ...typography.label, color: colors.textEmphasis },
   hint: { ...typography.body, color: colors.textSubtle },
-  notice: {
-    alignItems: "flex-start",
-    gap: space.sm,
-    marginHorizontal: gutter.settings,
-    marginVertical: space.md,
-  },
+  notice: { alignItems: "flex-start", gap: space.sm },
+  noticeOutside: { marginHorizontal: gutter.settings, marginVertical: space.md },
   noticeText: { ...typography.body, flexShrink: 1, color: colors.textEmphasis },
 });

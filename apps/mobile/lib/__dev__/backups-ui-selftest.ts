@@ -25,6 +25,12 @@ class PersonalBackupError extends Error {
 }
 class PersonalCloudProviderError extends PersonalBackupError {}
 
+class BackupSyncError extends Error {
+  constructor(public code: string) {
+    super(code);
+  }
+}
+
 type BackupChoice = { name: string; createdAt: number };
 type SavedFile = { displayName: string; coverage: PersonalBackupCoverage };
 
@@ -50,6 +56,9 @@ function fixture({
   let reads = 0;
   let syncs = 0;
   let syncError: Error | null = null;
+  let syncGate: Promise<void> | null = null;
+  /** Up to when Home knows that everything of a kaata had arrived. */
+  const safeAt = new Map<string, number>();
   let statusGate: Promise<any> | null = null;
   let providerGate: Promise<any> | null = null;
   let enableResult: boolean | Promise<boolean> = true;
@@ -67,7 +76,16 @@ function fixture({
   const status = {
     signedIn,
     cloudUpToDate: false,
-    vaults: signedIn ? [{ id: "vault-a", name: "Shop", lastPushAt: 1000, pending: true }] : [],
+    vaults: (signedIn
+      ? [{ id: "vault-a", name: "Shop", lastPushAt: 1000, pending: true }]
+      : []) as {
+      id: string;
+      name: string;
+      lastPushAt: number;
+      pending: boolean;
+      why?: string;
+      canSend?: boolean;
+    }[],
     localBackupAt: 500,
   };
   const providers = { ...connected };
@@ -145,7 +163,7 @@ function fixture({
             state: places.copyState(value, value.savedAt),
           }));
           if (!session) return { answer: { kind: "phone", copies } };
-          return { vault, answer: { kind: vault?.pending ? "waiting" : "cloud", copies } };
+          return { vault, safeAt: safeAt.get(id) ?? null, answer: { kind: vault?.pending ? "waiting" : "cloud", copies } };
         },
         safetyView: ({ vault, answer }: any, gone: boolean) =>
           answer.kind === "phone"
@@ -170,12 +188,14 @@ function fixture({
       },
       "../lib/backup-request": { takeBackupRequest },
       "../lib/backup-status": {
+        BackupSyncError,
         readBackupStatus: async () => {
           reads++;
           return statusGate ?? { ...status, vaults: [...status.vaults] };
         },
         syncBackupNow: async () => {
           syncs++;
+          await syncGate;
           if (syncError) throw syncError;
           status.cloudUpToDate = true;
           for (const vault of status.vaults) vault.pending = false;
@@ -294,6 +314,7 @@ function fixture({
     headline,
     row,
     stuck,
+    safeAt,
     asked,
     press,
     notify,
@@ -327,6 +348,9 @@ function fixture({
     },
     findValue: (value: typeof findResult) => {
       findResult = value;
+    },
+    syncGate: (gate: Promise<void> | null) => {
+      syncGate = gate;
     },
     syncError: (error: Error | null) => {
       syncError = error;
@@ -386,11 +410,10 @@ async function main() {
     assert.equal(f.headline().props.mark, "up");
     assert.equal(f.headline().props.answer, "home.safety.saving");
     assert.equal(f.headline().props.who, undefined, "one kaata needs no name");
-    assert.equal(f.headline().props.when, 'backups.lastBackup{"when":"ago:1000"}');
-    assert.equal(
-      f.row("backups.cloud"),
-      'up | home.safety.saving | backups.lastBackup{"when":"ago:1000"}',
-    );
+    // Its last backup says nothing about the entry that is on its way.
+    assert.equal(f.headline().props.places, "backups.why.sending");
+    assert.equal(f.headline().props.when, undefined);
+    assert.equal(f.row("backups.cloud"), "up | home.safety.saving");
     assert.equal(f.text(), "");
     f.press("backups.about");
     assert.ok(f.text().includes('backups.localSaved{"when":"date:500"}'));
@@ -398,8 +421,8 @@ async function main() {
     assert.ok(f.text().includes("backups.restoreRestriction"));
     f.press("backups.about");
     f.press("backups.cloud");
-    assert.ok(f.text().includes('backups.lastUpload{"when":"date:1000"}'));
-    assert.ok(f.text().includes("backups.pending"));
+    assert.ok(!f.text().includes("backups.lastUpload"));
+    assert.ok(f.text().includes("backups.why.sending"));
     assert.equal(f.row("backups.googleDrive"), "off | backups.state.off");
     assert.equal(Boolean(f.find("backups.icloudDrive")), platform === "ios");
     assert.equal(f.find("backups.saveFile")!.props.disabled, false);
@@ -409,6 +432,8 @@ async function main() {
     assert.equal(f.headline().props.mark, "tick");
     assert.equal(f.headline().props.answer, "home.safety.safe");
     assert.equal(f.row("backups.cloud"), "tick | backups.state.saved | ago:1000");
+    assert.ok(f.text().includes('backups.lastUpload{"when":"date:1000"}'));
+    assert.ok(f.text().includes("backups.sync.sent"), "the answer stands beside the button");
     f.find("backups.restoreCloud")!.props.onPress();
     f.find("backups.restoreCloud")!.props.onPress();
     assert.deepEqual(f.routes, ["/restore"]);
@@ -674,11 +699,11 @@ async function main() {
   lifecycle.press("backups.syncNow");
   assert.equal(lifecycle.syncs, 0);
   lifecycle.setOffline(false);
-  lifecycle.syncError(new Error("incomplete"));
+  lifecycle.syncError(new BackupSyncError("incomplete"));
   lifecycle.press("backups.syncNow");
   await lifecycle.flush();
   assert.ok(lifecycle.text().includes("backups.syncFailed"));
-  assert.ok(lifecycle.text().includes('backups.lastUpload{"when":"date:1000"}'));
+  assert.ok(!lifecycle.text().includes("backups.lastUpload"));
   lifecycle.hooks.unmount();
   assert.equal(lifecycle.timers.size, 0);
 
@@ -702,10 +727,8 @@ async function main() {
     "backups.unsent.onlyIn" + JSON.stringify({ names: named("Branch")[0] }),
     "Home speaks about the open kaata, so the other one is named",
   );
-  assert.equal(
-    second.row("backups.cloud"),
-    'wait | home.safety.slow | backups.lastBackup{"when":"ago:1000"}',
-  );
+  assert.equal(second.headline().props.when, undefined, "no last backup beside unsent entries");
+  assert.equal(second.row("backups.cloud"), "wait | home.safety.slow");
   second.setOffline(true);
   assert.equal(second.headline().props.mark, "offline");
   assert.equal(second.find("backups.syncNow"), undefined, "nothing to press without internet");
@@ -715,7 +738,7 @@ async function main() {
   assert.equal(second.syncs, 1);
   assert.equal(second.headline().props.mark, "tick");
   assert.equal(second.headline().props.who, undefined);
-  assert.ok(second.text().includes("Branch"), "its place unfolds");
+  assert.equal(second.find("backups.restoreCloud"), undefined, "nothing unfolds on its own");
   const [shop, branch] = named("Shop", "Branch");
   for (const vault of second.status.vaults) vault.pending = true;
   second.stuck.add("vault-a");
@@ -742,6 +765,93 @@ async function main() {
   await second.flush();
   assert.equal(second.headline().props.who, "backups.unsent.in" + JSON.stringify({ names: branch }));
   second.hooks.unmount();
+
+  // The box says what is safe, what isn't sent and why. Sending happens in it.
+  const box = fixture();
+  const shopVault = box.status.vaults[0];
+  box.stuck.add("vault-a");
+  box.safeAt.set("vault-a", 5000);
+  shopVault.why = "unreachable";
+  box.notify();
+  await box.flush();
+  assert.equal(box.headline().props.places, "backups.why.unreachable");
+  assert.equal(box.headline().props.until, 'backups.until{"when":"ago:5000"}');
+  assert.equal(box.headline().props.when, undefined);
+  shopVault.why = "files";
+  box.notify();
+  await box.flush();
+  assert.equal(box.headline().props.places, "backups.why.files");
+  assert.equal(box.headline().props.until, undefined, "the amounts have arrived");
+  shopVault.why = "unreachable";
+  box.notify();
+  await box.flush();
+  const sending = deferred<void>();
+  box.syncGate(sending.promise);
+  box.syncError(new BackupSyncError("unreachable"));
+  box.press("backups.syncNow");
+  assert.deepEqual(
+    [box.find("backups.syncNow")!.props.loading, box.find("backups.syncNow")!.props.disabled],
+    [true, true],
+    "the button stays while it sends",
+  );
+  sending.resolve();
+  await box.flush();
+  const inBox = (text: string) =>
+    nodes(box.headline()).some((node) => node.type === "Text" && node.props.children === text);
+  for (const [code, text] of [
+    ["unreachable", "backups.sync.unreachable"],
+    ["offline", "backups.sync.offline"],
+    ["incomplete", "backups.syncFailed"],
+  ]) {
+    box.syncError(new BackupSyncError(code));
+    box.press("backups.syncNow");
+    await box.flush();
+    assert.ok(inBox(text), code);
+    assert.ok(box.find("backups.syncNow"), "it can be tried again");
+  }
+  // The queue emptied by itself in the meantime. "Not sent" would be wrong now.
+  shopVault.pending = false;
+  box.status.cloudUpToDate = true;
+  box.notify();
+  await box.flush();
+  assert.ok(!inBox("backups.syncFailed"));
+  assert.equal(box.headline().props.mark, "tick");
+  shopVault.pending = true;
+  box.status.cloudUpToDate = false;
+  box.syncError(null);
+  box.notify();
+  await box.flush();
+  box.press("backups.syncNow");
+  await box.flush();
+  assert.equal(box.headline().props.mark, "tick");
+  assert.ok(inBox("backups.sync.sent"));
+  assert.equal(box.find("backups.syncNow"), undefined);
+  // The next entry isn't part of what was sent.
+  shopVault.pending = true;
+  box.status.cloudUpToDate = false;
+  box.notify();
+  await box.flush();
+  assert.ok(!inBox("backups.sync.sent"));
+  // Trying again can't help here, so there is no button that would only fail.
+  Object.assign(shopVault, { why: "refused", canSend: false });
+  box.notify();
+  await box.flush();
+  assert.equal(box.headline().props.places, "backups.why.refused");
+  assert.equal(box.find("backups.syncNow"), undefined);
+  box.setOffline(true);
+  assert.equal(box.headline().props.places, "backups.why.refused", "internet won't help either");
+  shopVault.canSend = true;
+  box.notify();
+  await box.flush();
+  assert.equal(box.headline().props.places, "home.safety.whenOnline");
+  box.setOffline(false);
+  box.press("backups.cloud");
+  assert.equal(
+    nodes(box.hooks.tree).filter((node) => node.props.label === "backups.syncNow").length,
+    1,
+  );
+  assert.ok(box.text().includes("backups.why.refused"));
+  box.hooks.unmount();
 
   // What needs him is amber on its own row, and the headline leads to it.
   const lost = fixture({

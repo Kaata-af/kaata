@@ -14,9 +14,10 @@ async function main() {
     CREATE TABLE tally_media_outbox (vault_id TEXT, account_id TEXT, blocked INTEGER);
     CREATE TABLE tab_entries (id TEXT, tab_id TEXT, status TEXT, local_pending INTEGER, local_action_pending INTEGER);
     CREATE TABLE hawala_outbox (vault_id TEXT, account_id TEXT, status TEXT);
-    CREATE TABLE event_log (vault_id TEXT, server_acked_at INTEGER, tombstone_reason TEXT);
+    CREATE TABLE event_log (vault_id TEXT, server_acked_at INTEGER, tombstone_reason TEXT,
+      actor_account_id TEXT, event_type TEXT DEFAULT 'entry_created', rejected_at INTEGER, next_push_at INTEGER, last_reject_reason TEXT);
     CREATE TABLE tab_links (tab_id TEXT, vault_id TEXT, closed_at INTEGER);
-    CREATE TABLE tab_outbox (tab_id TEXT, vault_id TEXT);
+    CREATE TABLE tab_outbox (tab_id TEXT, vault_id TEXT, next_at INTEGER);
     CREATE TABLE tab_failed_ops (tab_id TEXT, vault_id TEXT, op TEXT, payload TEXT);
     CREATE TABLE customer_credit_limits (vault_id TEXT, sync_pending INTEGER);
     CREATE TABLE credit_alert_policies (vault_id TEXT, sync_pending INTEGER);
@@ -26,9 +27,9 @@ async function main() {
       ('removed', 'Removed', 'other', NULL), ('foreign', 'Foreign', 'other', NULL);
     INSERT INTO vault_members_mirror VALUES ('joined', 'me', 1, NULL, 'editor'), ('removed', 'me', 1, 2, 'editor');
     INSERT INTO sync_state VALUES ('owned', 10, 20), ('joined', NULL, 30);
-    INSERT INTO event_log VALUES ('owned', NULL, NULL);
+    INSERT INTO event_log (vault_id, actor_account_id) VALUES ('owned', 'me');
     INSERT INTO tab_links VALUES ('tab', 'joined', NULL);
-    INSERT INTO tab_outbox VALUES ('tab','joined');
+    INSERT INTO tab_outbox VALUES ('tab','joined',0);
   `);
   let account: string | null = "me";
   let personal: Record<string, object> = {};
@@ -39,6 +40,14 @@ async function main() {
   let calls = 0,
     retries = 0;
   const transactionCalls: string[] = [];
+  let lastError: { name: string; message: string; at: number } | null = null;
+  let syncFails: ((vault: string) => Error | null) | null = null;
+  let skipped: string | undefined;
+  let synced: string[] = [];
+  let stamps = (_vault: string) => true;
+  let limited: string[] = [];
+  let flushes = 0;
+  let sendsPhotos = false;
   const status = compileUI("../backup-status", {
     "expo-network": { getNetworkStateAsync: async () => ({ isConnected: online }) },
     "./auth": {
@@ -58,6 +67,7 @@ async function main() {
     "./db-backup": { listLocalBackups: () => [{ modifiedAt: 123 }] },
     "./db-tx": {
       getSessionAccountIdSync: () => account,
+      isLimitedVault: (id: string) => limited.includes(id),
       getDb: async () => ({
         getAllAsync: async (sql: string, ...args: (string | null)[]) =>
           db.prepare(sql).all(...args),
@@ -66,15 +76,26 @@ async function main() {
     "./effective-account": { resolveAccountIdCandidates: async () => [account, "previous-binding"] },
     "./sync": {
       syncOnce: async ({ vaultId }: { vaultId: string }) => {
-        calls++;
+        synced = calls++ ? [...synced, vaultId] : [vaultId];
+        const failure = syncFails?.(vaultId);
+        if (failure) throw failure;
+        if (skipped) return { rejected: 0, skipped };
         if (uploads) {
-          db.prepare("UPDATE sync_state SET last_push_at=? WHERE vault_id=?").run(
-            Date.now(),
-            vaultId,
-          );
+          if (stamps(vaultId))
+            db.prepare("UPDATE sync_state SET last_push_at=? WHERE vault_id=?").run(
+              Date.now(),
+              vaultId,
+            );
           db.prepare("DELETE FROM event_log WHERE vault_id=?").run(vaultId);
         }
         return { rejected: 0 };
+      },
+    },
+    "./sync/last-error": { getLastSyncError: async () => lastError },
+    "./tally-media": {
+      flushTallyMedia: async () => {
+        flushes++;
+        if (sendsPhotos) db.exec("DELETE FROM tally_media_outbox");
       },
     },
     "./tabs/sync": {
@@ -115,8 +136,8 @@ async function main() {
     cloudUpToDate: false,
     localBackupAt: 123,
     vaults: [
-      { id: "joined", name: "Joined", lastPushAt: null, pending: true },
-      { id: "owned", name: "Owned", lastPushAt: 10, pending: true },
+      { id: "joined", name: "Joined", lastPushAt: null, pending: true, why: "queued", canSend: true },
+      { id: "owned", name: "Owned", lastPushAt: 10, pending: true, why: "queued", canSend: true },
     ],
   });
 
@@ -155,7 +176,7 @@ async function main() {
   );
   assert.equal((await status.readKaataSafety("joined"))?.kind, "cloud");
   assert.equal((await status.readBackupStatus()).cloudUpToDate, true);
-  db.exec("INSERT INTO tab_outbox VALUES ('tab','joined')");
+  db.exec("INSERT INTO tab_outbox VALUES ('tab','joined',0)");
   assert.equal((await status.readKaataSafety("joined"))?.kind, "waiting");
   db.exec(`DELETE FROM tab_outbox; INSERT INTO tab_failed_ops VALUES ('tab','joined','append','{"_local":{"account_id":"me"}}')`);
   assert.equal((await status.readKaataSafety("joined"))?.kind, "waiting");
@@ -229,8 +250,96 @@ async function main() {
   db.exec("INSERT INTO hawala_outbox VALUES ('owned','me','refused')");
   await assert.rejects(status.syncBackupNow(), { code: "incomplete" });
   db.exec("DELETE FROM hawala_outbox");
-  db.exec("INSERT INTO tab_outbox VALUES ('tab','joined')");
+  db.exec("INSERT INTO tab_outbox VALUES ('tab','joined',0)");
   assert.equal((await status.readBackupStatus()).cloudUpToDate, false);
+  db.exec("DELETE FROM tab_outbox");
+
+  // Why something is still here, in the words of the queues, and whether another
+  // try could help. Nothing is said about a kaata that has nothing to send.
+  const event = (values: string, columns: string) =>
+    `INSERT INTO event_log (vault_id, ${columns}) VALUES ('owned', ${values})`;
+  const later = Date.now() + 60_000;
+  const media = "INSERT INTO tally_media_outbox VALUES ('owned','me',0)";
+  for (const [rows, why, canSend] of [
+    [[event("'me'", "actor_account_id")], "queued", true],
+    [[event("NULL", "actor_account_id")], "queued", true],
+    [[event(`'me',${later}`, "actor_account_id, next_push_at")], "later", true],
+    [[event("'me','future_hlc'", "actor_account_id, last_reject_reason")], "clock", true],
+    [[event("'me',5", "actor_account_id, rejected_at")], "declined", false],
+    [[event("'other'", "actor_account_id")], "account", false],
+    [[event("'other','tally_note_added'", "actor_account_id, event_type")], "queued", true],
+    [["INSERT INTO hawala_outbox VALUES ('owned','other','waiting')"], "account", false],
+    [["INSERT INTO hawala_outbox VALUES ('owned','me','refused')"], "refused", false],
+    [["INSERT INTO book_transactions VALUES ('owned','me','sale','blocked')"], "refused", false],
+    [["INSERT INTO book_inventory VALUES ('owned','me','item',NULL)"], "queued", true],
+    [[media], "files", true],
+    [["INSERT INTO tally_media_outbox VALUES ('owned','me',1)"], "files", false],
+    [[media, event("'me'", "actor_account_id")], "queued", true],
+    [
+      [event("'me'", "actor_account_id"), "INSERT INTO hawala_outbox VALUES ('owned','me','refused')"],
+      "refused",
+      true,
+    ],
+  ] as const) {
+    for (const row of rows) db.exec(row);
+    const vaults = (await status.readBackupStatus()).vaults;
+    const owned = vaults.find(({ id }: { id: string }) => id === "owned");
+    assert.deepEqual([owned.pending, owned.why, owned.canSend], [true, why, canSend], rows.join());
+    assert.ok(!("why" in vaults.find(({ id }: { id: string }) => id === "joined")));
+    for (const table of ["event_log", "hawala_outbox", "book_transactions", "book_inventory", "tally_media_outbox"])
+      db.exec("DELETE FROM " + table);
+  }
+  // Only a fresh failure to get an answer says something about now.
+  db.exec(event("'me'", "actor_account_id"));
+  const whyNow = async () =>
+    (await status.readBackupStatus()).vaults.find(({ id }: { id: string }) => id === "owned").why;
+  for (const [name, message, at, why] of [
+    ["SyncTimeoutError", "", Date.now(), "unreachable"],
+    ["TypeError", "Network request failed", Date.now(), "unreachable"],
+    ["TypeError", "undefined is not a function", Date.now(), "queued"],
+    ["PermissionRejectedError", "403", Date.now(), "queued"],
+    ["SyncTimeoutError", "", Date.now() - 3_600_000, "queued"],
+  ] as const) {
+    lastError = { name, message, at };
+    assert.equal(await whyNow(), why, `${name} ${message}`);
+  }
+  lastError = null;
+
+  // What the button may say afterwards.
+  const broken = (name: string) => Object.assign(new Error("x"), { name });
+  uploads = false;
+  calls = 0;
+  syncFails = () => broken("SyncTimeoutError");
+  await assert.rejects(status.syncBackupNow(), { code: "unreachable" });
+  assert.equal(calls, 2, "two kaatas without an answer are enough");
+  assert.equal(synced[0], "owned", "what waits goes first");
+  syncFails = () => broken("PermissionRejectedError");
+  await assert.rejects(status.syncBackupNow(), { code: "incomplete" });
+  syncFails = null;
+  skipped = "offline";
+  await assert.rejects(status.syncBackupNow(), { code: "offline" });
+  skipped = undefined;
+  uploads = true;
+  syncFails = (vault) => (vault === "joined" ? broken("PermissionRejectedError") : null);
+  await assert.rejects(
+    status.syncBackupNow(),
+    { code: "unchecked" },
+    "everything was sent, but one kaata gave no confirmation",
+  );
+  syncFails = null;
+  stamps = (vault) => vault !== "joined";
+  await assert.rejects(status.syncBackupNow(), { code: "unchecked" });
+  limited = ["joined"];
+  await status.syncBackupNow();
+  limited = [];
+  stamps = () => true;
+  const flushed = flushes;
+  sendsPhotos = true;
+  db.exec(media);
+  await status.syncBackupNow();
+  assert.equal(flushes, flushed + 1, "a waiting photo is tried too");
+  assert.equal((await status.readBackupStatus()).cloudUpToDate, true);
+  db.exec("INSERT INTO tab_outbox VALUES ('tab','joined',0)");
 
   // The drives, beside Kaata Cloud. They hold only the kaatas this person owns.
   const now = Date.now();

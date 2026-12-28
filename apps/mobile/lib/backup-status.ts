@@ -4,16 +4,42 @@ import { copyState } from "./backup-places";
 import { unansweredCash } from "./cash-book-store";
 import { getAppMeta } from "./db";
 import { listLocalBackups } from "./db-backup";
-import { getDb, getSessionAccountIdSync } from "./db-tx";
+import { getDb, getSessionAccountIdSync, isLimitedVault } from "./db-tx";
 import { resolveAccountIdCandidates } from "./effective-account";
 import { retryHawalas } from "./hawala-sync";
 import type { PersonalCloudProviderId, PersonalCloudStatus } from "./personal-cloud-backup";
 import { syncOnce } from "./sync";
+import { getLastSyncError } from "./sync/last-error";
 import { syncTab } from "./tabs/sync";
 import { syncTransactions } from "./transaction-sync";
 
-type CloudVault = { id: string; name: string; lastPushAt: number | null; pending: boolean };
-type CloudVaultRow = Omit<CloudVault, "pending"> & {
+/** Why something of a kaata isn't in Kaata Cloud yet. Only what the queues on this
+ *  phone say, never a guess.
+ *  refused: not accepted, and marked in the kaata. clock: the time of this phone was
+ *  ahead. unreachable: the last try got no answer. later: it comes again after a
+ *  pause. queued: it waits for its turn. account: only another account can send it.
+ *  declined: not accepted, and marked nowhere. files: only a photo, voice note or
+ *  file is missing. */
+export type UnsentReason =
+  | "refused"
+  | "clock"
+  | "unreachable"
+  | "later"
+  | "queued"
+  | "account"
+  | "declined"
+  | "files";
+type CloudVault = {
+  id: string;
+  name: string;
+  lastPushAt: number | null;
+  pending: boolean;
+  /** Only while something is pending. */
+  why?: UnsentReason;
+  /** Another try from this phone may still send some of it. */
+  canSend?: boolean;
+};
+type CloudVaultRow = Pick<CloudVault, "id" | "name" | "lastPushAt"> & {
   pending: number;
   lastPullAt: number | null;
   transactionsPending: number;
@@ -33,7 +59,9 @@ type BackupStatus = {
 };
 
 export class BackupSyncError extends Error {
-  constructor(readonly code: "offline" | "incomplete") {
+  /** unreachable: Kaata Cloud didn't answer. incomplete: something is still here.
+   *  unchecked: nothing is left here, but not every kaata could be checked. */
+  constructor(readonly code: "offline" | "unreachable" | "incomplete" | "unchecked") {
     super(code);
     this.name = "BackupSyncError";
   }
@@ -55,6 +83,13 @@ export type KaataSafety =
   | { kind: "waiting"; copies?: PersonalCopy[] }
   | { kind: "signedOut" }
   | { kind: "phone"; copies: PersonalCopy[] };
+
+// A refused correction was answered. The tally stays as it was, so nothing is
+// unsent; the customer's page says what became of it. `v` is the kaata.
+const refusedTabOps = `EXISTS (SELECT 1 FROM tab_links t JOIN tab_failed_ops f ON f.tab_id=t.tab_id AND f.vault_id=t.vault_id
+  WHERE t.vault_id=v.id AND json_extract(f.payload,'$._kaata_dismissed') IS NULL
+    AND f.op<>'proposal' AND (f.op<>'append' OR
+      COALESCE(json_extract(f.payload,'$._local.account_id'),json_extract(f.payload,'$.account_id'))=?))`;
 
 async function cloudVaults(
   session: SessionSnapshot,
@@ -86,12 +121,7 @@ async function cloudVaults(
                          AND e.tombstone_reason IS NULL)
                OR EXISTS (SELECT 1 FROM tab_links t JOIN tab_outbox o ON o.tab_id=t.tab_id AND o.vault_id=t.vault_id
                            WHERE t.vault_id=v.id)
-               OR EXISTS (SELECT 1 FROM tab_links t JOIN tab_failed_ops f ON f.tab_id=t.tab_id AND f.vault_id=t.vault_id
-                           WHERE t.vault_id=v.id AND json_extract(f.payload,'$._kaata_dismissed') IS NULL
-                             -- A refused correction was answered. The tally stays as it was, so
-                             -- nothing is unsent; the customer's page says what became of it.
-                             AND f.op<>'proposal' AND (f.op<>'append' OR
-                               COALESCE(json_extract(f.payload,'$._local.account_id'),json_extract(f.payload,'$.account_id'))=?))
+               OR ${refusedTabOps}
                OR EXISTS (SELECT 1 FROM customer_credit_limits c WHERE c.vault_id=v.id AND c.sync_pending<>0)
                OR EXISTS (SELECT 1 FROM credit_alert_policies p WHERE p.vault_id=v.id AND p.sync_pending<>0)
                OR EXISTS (SELECT 1 FROM customer_credit_limit_notifications n
@@ -122,6 +152,104 @@ async function cloudVaults(
       pending: row.pending || row.transactionsPending || row.cashPending || row.onlyHere,
     }));
   });
+}
+
+/** The connection of the phone can be fine while Kaata Cloud isn't there. */
+const unanswered = (name: string, message: string) =>
+  name === "SyncTimeoutError" ||
+  name === "SyncTransientError" ||
+  /network|fetch failed|timed out|unable to resolve|failed to connect/i.test(message);
+const gotNoAnswer = (error: unknown) =>
+  error instanceof Error && unanswered(error.name, error.message);
+/** The next sync that works clears it. An old one says nothing about now. */
+const RECENT_MS = 10 * 60_000;
+
+async function unsentReasons(
+  session: SessionSnapshot,
+  ids: string[],
+): Promise<Map<string, Pick<CloudVault, "why" | "canSend">>> {
+  if (!ids.length) return new Map();
+  const now = Date.now();
+  const rows = await applyForCurrentSession(session, async () =>
+    (await getDb()).getAllAsync<
+      { id: string } & Record<
+        "refused" | "clock" | "later" | "open" | "account" | "declined" | "files" | "filesOpen",
+        number
+      >
+    >(
+      `WITH me(id) AS (SELECT ?), v(id) AS (SELECT value FROM json_each(?)),
+       log AS (SELECT e.vault_id, e.rejected_at, e.next_push_at, e.last_reject_reason,
+                 (COALESCE(e.actor_account_id,'') NOT IN ('',(SELECT id FROM me))
+                   AND e.event_type NOT IN ('tally_note_added','tally_note_removed')) AS other
+               FROM event_log e JOIN v ON v.id=e.vault_id
+              WHERE e.server_acked_at IS NULL AND e.tombstone_reason IS NULL),
+       book AS (SELECT vault_id, problem FROM book_transactions
+                 WHERE pending IS NOT NULL AND account_id IN ('',(SELECT id FROM me))
+                UNION ALL SELECT vault_id, problem FROM book_inventory
+                 WHERE pending IS NOT NULL AND account_id IN ('',(SELECT id FROM me))
+                UNION ALL SELECT vault_id, problem FROM book_cashbook m
+                 WHERE pending IS NOT NULL AND account_id IN ('',(SELECT id FROM me))
+                   AND NOT ${unansweredCash}),
+       hawala AS (SELECT vault_id, status, account_id=(SELECT id FROM me) AS mine FROM hawala_outbox)
+       SELECT v.id,
+              (${refusedTabOps}
+               OR EXISTS (SELECT 1 FROM book b WHERE b.vault_id=v.id AND b.problem IS NOT NULL)
+               OR EXISTS (SELECT 1 FROM hawala h WHERE h.vault_id=v.id AND h.mine AND h.status='refused')) AS refused,
+              EXISTS (SELECT 1 FROM log l WHERE l.vault_id=v.id AND l.rejected_at IS NULL
+                       AND l.last_reject_reason='future_hlc') AS clock,
+              (EXISTS (SELECT 1 FROM log l WHERE l.vault_id=v.id AND NOT l.other
+                       AND l.rejected_at IS NULL AND l.next_push_at>?)
+               OR EXISTS (SELECT 1 FROM tab_outbox o WHERE o.vault_id=v.id AND o.next_at>?)) AS later,
+              (EXISTS (SELECT 1 FROM log l WHERE l.vault_id=v.id AND NOT l.other AND l.rejected_at IS NULL)
+               OR EXISTS (SELECT 1 FROM tab_links t JOIN tab_outbox o ON o.tab_id=t.tab_id AND o.vault_id=t.vault_id
+                           WHERE t.vault_id=v.id)
+               OR EXISTS (SELECT 1 FROM book b WHERE b.vault_id=v.id AND b.problem IS NULL)
+               OR EXISTS (SELECT 1 FROM hawala h WHERE h.vault_id=v.id AND h.mine AND h.status<>'refused')
+               OR EXISTS (SELECT 1 FROM customer_credit_limits c WHERE c.vault_id=v.id AND c.sync_pending<>0)
+               OR EXISTS (SELECT 1 FROM credit_alert_policies p WHERE p.vault_id=v.id AND p.sync_pending<>0)
+               OR EXISTS (SELECT 1 FROM customer_credit_limit_notifications n
+                           WHERE n.vault_id=v.id AND n.sync_pending<>0)) AS open,
+              (EXISTS (SELECT 1 FROM log l WHERE l.vault_id=v.id AND l.other AND l.rejected_at IS NULL)
+               OR EXISTS (SELECT 1 FROM hawala h WHERE h.vault_id=v.id AND NOT h.mine)) AS account,
+              EXISTS (SELECT 1 FROM log l WHERE l.vault_id=v.id AND l.rejected_at IS NOT NULL) AS declined,
+              EXISTS (SELECT 1 FROM tally_media_outbox f WHERE f.vault_id=v.id) AS files,
+              EXISTS (SELECT 1 FROM tally_media_outbox f WHERE f.vault_id=v.id AND f.blocked=0) AS filesOpen
+         FROM v`,
+      session.accountId,
+      JSON.stringify(ids),
+      session.accountId,
+      now,
+      now,
+    ),
+  );
+  const last = await getLastSyncError();
+  const away =
+    !!last && Math.abs(now - last.at) < RECENT_MS && unanswered(last.name, last.message);
+  return new Map(
+    rows.map((row) => [
+      row.id,
+      {
+        why: row.refused
+          ? "refused"
+          : row.clock
+            ? "clock"
+            : row.open
+              ? away
+                ? "unreachable"
+                : row.later
+                  ? "later"
+                  : "queued"
+              : row.account
+                ? "account"
+                : row.declined
+                  ? "declined"
+                  : row.files
+                    ? "files"
+                    : "queued",
+        canSend: !!row.open || !!row.filesOpen,
+      },
+    ]),
+  );
 }
 
 async function personalStatuses() {
@@ -205,6 +333,11 @@ export async function readBackupStatus(): Promise<BackupStatus> {
   const localBackupAt = listLocalBackups()[0]?.modifiedAt ?? null;
   const rows = signedIn ? await cloudVaults(session) : [];
   const current = rows.filter((vault) => !vault.archived || vault.pending);
+  // What can't be explained is still said to be unsent.
+  const reasons = await unsentReasons(
+    session,
+    rows.filter((vault) => vault.pending).map(({ id }) => id),
+  ).catch(() => null);
   return {
     signedIn,
     localBackupAt,
@@ -215,6 +348,7 @@ export async function readBackupStatus(): Promise<BackupStatus> {
       name,
       lastPushAt,
       pending: pending !== 0,
+      ...(pending ? reasons?.get(id) : undefined),
     })),
   };
 }
@@ -226,15 +360,22 @@ export async function syncBackupNow(): Promise<void> {
   const network = await Network.getNetworkStateAsync();
   if (network.isConnected === false || network.isInternetReachable === false)
     throw new BackupSyncError("offline");
-  const rows = (await cloudVaults(session)).filter((vault) => !vault.archived || vault.pending);
+  // What is still here goes first, in case the connection doesn't last.
+  const rows = (await cloudVaults(session))
+    .filter((vault) => !vault.archived || vault.pending)
+    .sort((a, b) => (b.pending ? 1 : 0) - (a.pending ? 1 : 0));
   if (rows.length === 0) return;
   const started = Date.now();
   let failed = false;
+  // One slow kaata doesn't hold up the others. Two without an answer mean that
+  // Kaata Cloud isn't there, and asking for each of them would take minutes.
+  let silent = 0;
   retryHawalas();
   for (const vault of rows) {
     await applyForCurrentSession(session, async () => {});
     try {
       const result = await syncOnce({ vaultId: vault.id });
+      if (result.skipped === "offline") throw new BackupSyncError("offline");
       if (result.rejected > 0) failed = true;
       const tabs = await applyForCurrentSession(session, async () =>
         (await getDb()).getAllAsync<{ tab_id: string }>(
@@ -249,8 +390,10 @@ export async function syncBackupNow(): Promise<void> {
         const tab = await syncTab(tab_id, vault.id);
         if (!tab.ok || tab.failed > 0) failed = true;
       }
-    } catch {
+    } catch (error) {
+      if (error instanceof BackupSyncError) throw error;
       failed = true;
+      if (gotNoAnswer(error) && ++silent > 1) break;
     }
     if (vault.transactionsPending || vault.cashPending) {
       await applyForCurrentSession(session, async () => {});
@@ -261,14 +404,21 @@ export async function syncBackupNow(): Promise<void> {
       }
     }
   }
+  if (!silent && rows.some((vault) => vault.onlyHere)) {
+    const { flushTallyMedia } = await import("./tally-media");
+    await flushTallyMedia().catch(() => {});
+  }
   const latest = new Map((await cloudVaults(session)).map((vault) => [vault.id, vault]));
+  const left = [...latest.values()].some((vault) => vault.pending);
+  if (silent) throw new BackupSyncError("unreachable");
+  if (left) throw new BackupSyncError("incomplete");
   if (
     failed ||
-    [...latest.values()].some((vault) => vault.pending) ||
     rows.some(({ id }) => {
       const vault = latest.get(id);
-      return !vault || vault.pending !== 0 || (vault.lastPushAt ?? 0) < started;
+      // A member with a restricted view sends nothing, so nothing is confirmed.
+      return !vault || (!isLimitedVault(id) && (vault.lastPushAt ?? 0) < started);
     })
   )
-    throw new BackupSyncError("incomplete");
+    throw new BackupSyncError("unchecked");
 }

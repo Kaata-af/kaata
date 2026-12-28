@@ -20,16 +20,34 @@ const en = {
     "In Ninja mode, your data stays on this phone unless you turn on a personal backup below. Sign in to use Kaata Cloud.",
   "backups.lastUpload": "Last confirmed sync: {when}",
   "backups.neverUploaded": "No confirmed sync from this phone yet",
-  "backups.pending": "Some changes are still waiting to upload.",
   "backups.kaataName": "“{name}”",
   "backups.unsent.in": "In {names}",
-  "backups.unsent.onlyIn": "Only in {names}. Your other Kaatas are safe.",
+  "backups.unsent.onlyIn": "In {names}. Your other Kaatas are safe.",
   "backups.unsent.more": "{name} and {count} more",
   "backups.noKaatas": "No Kaatas to back up yet.",
   "backups.syncNow": "Sync now",
   "backups.cloudUpToDate": "Synced to Kaata Cloud",
-  "backups.syncFailed":
-    "Some changes could not be uploaded. Check your connection and try again; the dates below show the last confirmed syncs.",
+  "backups.why.sending": "On the way to Kaata Cloud",
+  "backups.why.queued": "The entries are saved on this phone. Kaata keeps trying while it is open.",
+  "backups.why.later":
+    "Kaata Cloud hasn't taken them yet. The entries are saved on this phone and Kaata tries again by itself.",
+  "backups.why.unreachable":
+    "Kaata Cloud can't be reached just now. The entries are saved on this phone and Kaata tries again by itself.",
+  "backups.why.clock":
+    "The clock of this phone is or was ahead. Check the date and time in the phone settings. The entries are saved on this phone.",
+  "backups.why.account":
+    "These entries were made with another account. Only that account can send them.",
+  "backups.why.refused":
+    "Kaata Cloud didn't accept some entries. Open this Kaata: they are marked there.",
+  "backups.why.declined": "Kaata Cloud didn't accept a change. It is only on this phone.",
+  "backups.why.files":
+    "The amounts are in Kaata Cloud. A photo, voice note or file is not sent yet.",
+  "backups.until": "Everything until {when} is in Kaata Cloud.",
+  "backups.sync.sent": "Everything was sent.",
+  "backups.sync.offline": "There is no internet. Kaata sends the entries when you're online.",
+  "backups.sync.unreachable": "Kaata Cloud didn't answer. Try again a little later.",
+  "backups.sync.unchecked": "Nothing is left to send. Kaata couldn't check every Kaata just now.",
+  "backups.syncFailed": "Kaata tried just now. Some entries are still not sent.",
   "backups.restoreCloud": "Restore from Kaata Cloud",
   "backups.offline": "Connect to the internet to sync or restore from Kaata Cloud.",
   "backups.readFailed": "Could not read backup status. Try again.",
@@ -3234,16 +3252,36 @@ const fa: Partial<Record<Key, string>> = {
     "در حالت نینجا، اطلاعات در همین گوشی می‌ماند، مگر این‌که پشتیبان‌گیری شخصی را در پایین روشن کنید. برای استفاده از فضای ابری کاتا وارد حساب شوید.",
   "backups.lastUpload": "آخرین همگام‌سازی تأییدشده: {when}",
   "backups.neverUploaded": "هنوز همگام‌سازی از این گوشی تأیید نشده است",
-  "backups.pending": "بعضی تغییرات هنوز منتظر ارسال است.",
   "backups.kaataName": "«{name}»",
   "backups.unsent.in": "در {names}",
-  "backups.unsent.onlyIn": "فقط در {names}. کاتاهای دیگر محفوظ است.",
+  "backups.unsent.onlyIn": "در {names}. کاتاهای دیگر محفوظ است.",
   "backups.unsent.more": "{name} و {count} کاتای دیگر",
   "backups.noKaatas": "هنوز کاتایی برای پشتیبان‌گیری نیست.",
   "backups.syncNow": "همگام‌سازی اکنون",
   "backups.cloudUpToDate": "با فضای ابری کاتا همگام شد",
-  "backups.syncFailed":
-    "بعضی تغییرات ارسال نشد. اتصال انترنت را بررسی کرده دوباره تلاش کنید؛ تاریخ‌های زیر آخرین همگام‌سازی تأییدشده را نشان می‌دهد.",
+  "backups.why.sending": "به فضای ابری کاتا فرستاده می‌شود",
+  "backups.why.queued":
+    "ثبت‌ها روی همین تلفون محفوظ است. تا وقتی کاتا باز باشد، خودش دوباره می‌فرستد.",
+  "backups.why.later":
+    "فضای ابری کاتا هنوز آن‌ها را نگرفته. ثبت‌ها روی همین تلفون محفوظ است و کاتا خودش دوباره می‌فرستد.",
+  "backups.why.unreachable":
+    "فعلاً به فضای ابری کاتا وصل نمی‌شود. ثبت‌ها روی همین تلفون محفوظ است و کاتا خودش دوباره می‌فرستد.",
+  "backups.why.clock":
+    "ساعت این تلفون پیش است یا پیش بوده. تاریخ و ساعت را در تنظیمات تلفون بررسی کنید. ثبت‌ها روی همین تلفون محفوظ است.",
+  "backups.why.account":
+    "این ثبت‌ها با حساب دیگری نوشته شده. فقط همان حساب آن‌ها را فرستاده می‌تواند.",
+  "backups.why.refused":
+    "فضای ابری کاتا بعضی ثبت‌ها را قبول نکرد. همین کاتا را باز کنید، آن‌جا نشانی شده است.",
+  "backups.why.declined": "فضای ابری کاتا یک تغییر را قبول نکرد. آن تغییر فقط روی همین تلفون است.",
+  "backups.why.files":
+    "مبلغ‌ها در فضای ابری کاتا است. یک عکس، پیام صوتی یا فایل هنوز فرستاده نشده.",
+  "backups.until": "تا {when} همه‌چیز در فضای ابری کاتا است.",
+  "backups.sync.sent": "همه‌چیز فرستاده شد.",
+  "backups.sync.offline": "انترنت وصل نیست. وقتی وصل شد، کاتا ثبت‌ها را می‌فرستد.",
+  "backups.sync.unreachable": "فضای ابری کاتا جواب نداد. کمی بعد دوباره کوشش کنید.",
+  "backups.sync.unchecked":
+    "چیزی برای فرستادن نمانده. ولی کاتا فعلاً نتوانست همهٔ کاتاها را بررسی کند.",
+  "backups.syncFailed": "کاتا همین حالا کوشش کرد. بعضی ثبت‌ها هنوز فرستاده نشده.",
   "backups.restoreCloud": "بازیابی از فضای ابری کاتا",
   "backups.offline": "برای همگام‌سازی یا بازیابی از فضای ابری کاتا به انترنت وصل شوید.",
   "backups.readFailed": "وضعیت نسخه‌های پشتیبان خوانده نشد. دوباره تلاش کنید.",
@@ -6174,16 +6212,33 @@ const ps: Record<Key, string> = {
     "په نینجا حالت کې معلومات په همدې موبایل کې پاتې کېږي، مګر که لاندې شخصي شاتړ چالان کړئ. د کاتا کلاوډ لپاره حساب ته ننوځئ.",
   "backups.lastUpload": "وروستۍ تایید شوې همغږي: {when}",
   "backups.neverUploaded": "له دې موبایل څخه لا کومه همغږي نه ده تایید شوې",
-  "backups.pending": "ځینې بدلونونه لا لېږلو ته منتظر دي.",
   "backups.kaataName": "«{name}»",
   "backups.unsent.in": "په {names} کې",
-  "backups.unsent.onlyIn": "یوازې په {names} کې. نورې کاتې خوندي دي.",
+  "backups.unsent.onlyIn": "په {names} کې. نورې کاتې خوندي دي.",
   "backups.unsent.more": "{name} او {count} نورو کاتو",
   "backups.noKaatas": "لا د شاتړ لپاره کاتا نشته.",
   "backups.syncNow": "اوس همغږي کول",
   "backups.cloudUpToDate": "د کاتا له کلاوډ سره همغږی شو",
-  "backups.syncFailed":
-    "ځینې بدلونونه ونه لېږل شول. انټرنېټ وګورئ او بیا هڅه وکړئ؛ لاندې نېټې وروستۍ تایید شوې همغږۍ ښيي.",
+  "backups.why.sending": "د کاتا کلاوډ ته لېږل کېږي",
+  "backups.why.queued": "ثبتونه په همدې ټیلیفون کې خوندي دي. چې کاتا خلاصه وي، پخپله یې بیا لېږي.",
+  "backups.why.later":
+    "د کاتا کلاوډ لا نه دي اخیستي. ثبتونه په همدې ټیلیفون کې خوندي دي او کاتا یې پخپله بیا لېږي.",
+  "backups.why.unreachable":
+    "اوس د کاتا کلاوډ ته نه رسېږي. ثبتونه په همدې ټیلیفون کې خوندي دي او کاتا یې پخپله بیا لېږي.",
+  "backups.why.clock":
+    "د دې ټیلیفون ساعت مخکې دی یا مخکې و. د ټیلیفون په امستنو کې نېټه او وخت وګورئ. ثبتونه په همدې ټیلیفون کې خوندي دي.",
+  "backups.why.account": "دا ثبتونه په بل حساب لیکل شوي دي. یوازې هماغه حساب یې لېږلی شي.",
+  "backups.why.refused":
+    "د کاتا کلاوډ ځینې ثبتونه ونه منل. همدا کاتا خلاصه کړئ، هلته په نښه شوي دي.",
+  "backups.why.declined": "د کاتا کلاوډ یو بدلون ونه مانه. هغه یوازې په همدې ټیلیفون کې دی.",
+  "backups.why.files":
+    "مبلغونه د کاتا په کلاوډ کې دي. یو انځور، غږیز پیغام یا فایل لا نه دی لېږل شوی.",
+  "backups.until": "تر {when} هر څه د کاتا په کلاوډ کې دي.",
+  "backups.sync.sent": "هر څه ولېږل شول.",
+  "backups.sync.offline": "انټرنېټ نشته. چې وصل شي، کاتا ثبتونه لېږي.",
+  "backups.sync.unreachable": "د کاتا کلاوډ ځواب ورنه کړ. لږ وروسته بیا هڅه وکړئ.",
+  "backups.sync.unchecked": "د لېږلو لپاره څه نه دي پاتې. خو کاتا اوس ټولې کاتې ونه شوې کتلای.",
+  "backups.syncFailed": "کاتا همدا اوس هڅه وکړه. ځینې ثبتونه لا نه دي لېږل شوي.",
   "backups.restoreCloud": "د کاتا له کلاوډ څخه بېرته راوستل",
   "backups.offline": "د کاتا له کلاوډ سره د همغږۍ یا بېرته راوستلو لپاره انټرنېټ سره وصل شئ.",
   "backups.readFailed": "د شاتړ حالت ونه لوستل شو. بیا هڅه وکړئ.",

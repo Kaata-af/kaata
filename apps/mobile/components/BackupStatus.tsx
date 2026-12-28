@@ -20,10 +20,13 @@ export function BackupHeadline(props: {
   answer: string;
   /** Which kaatas it is about, when there are several. */
   who?: string;
+  /** Where they are, or why something isn't there yet. */
   places: string;
+  /** Up to when everything had arrived. */
+  until?: string;
   when?: string;
   isRTL: boolean;
-  /** What puts it right. */
+  /** What puts it right, and what came of it. */
   children?: ReactNode;
 }) {
   const direction = textDir(props.isRTL);
@@ -35,6 +38,7 @@ export function BackupHeadline(props: {
           <Text style={[s.answer, direction, { color: markInk(props.mark) }]}>{props.answer}</Text>
           {props.who ? <Text style={[s.who, direction]}>{props.who}</Text> : null}
           <Text style={[s.where, direction]}>{props.places}</Text>
+          {props.until ? <Text style={[s.where, direction]}>{props.until}</Text> : null}
           {props.when ? <Text style={[s.last, direction]}>{props.when}</Text> : null}
         </View>
       </View>
@@ -108,7 +112,7 @@ const s = StyleSheet.create({
   words: { flex: 1, minWidth: 0 },
   answer: typography.heading,
   who: { ...typography.label, color: colors.textEmphasis, marginTop: 2 },
-  where: { ...typography.bodySm, color: colors.textDefault, marginTop: 2 },
+  where: { ...typography.bodySm, color: colors.textDefault, marginTop: space.xs },
   last: { ...typography.label, color: colors.textEmphasis, marginTop: 6 },
   place: {
     alignItems: "center",
