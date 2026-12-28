@@ -45,9 +45,10 @@ import { DateField } from "./DateField";
 import { inventoryCSV } from "./inventory-list";
 import { FilterChip, FilterMenu, ListFooter, SearchField } from "./ListToolbar";
 import { MenuChoices } from "./MenuSheet";
-import { localDateValue, money } from "./model";
+import { localDateValue, money, numberText } from "./model";
 import { stockWebCopy } from "./stock-web-copy";
-import { numberText, Quantity, StockMoney, useStockWords } from "./StockParts";
+import { Quantity, StockMoney, useStockWords } from "./StockParts";
+import { useTallyWords } from "./tally-words";
 import { transactionsCopy } from "./transactions-copy";
 import { SMALL_SCREEN, useMedia } from "./use-media";
 import { GoldLink } from "./WebPro";
@@ -308,7 +309,7 @@ function Nothing({ text, query }: { text?: string; query: string }) {
 }
 
 /** The sum, what is missing from it with its way out, and what it is made of. */
-function Value({
+export function Value({
   ledger,
   products,
   query,
@@ -325,8 +326,7 @@ function Value({
   const here = stockWebCopy[lang];
   const [limit, setLimit] = useState(PAGE);
   useEffect(() => setLimit(PAGE), [query]);
-  const all = useMemo(() => stockValue(products), [products]);
-  const { without, below, counted, sums } = useMemo(() => {
+  const { all, without, below, counted, sums } = useMemo(() => {
     const found = productSearch(products, query)
       .filter(({ archived }) => !archived)
       .sort((a, b) => a.name.localeCompare(b.name) || a.sku.localeCompare(b.sku));
@@ -345,6 +345,8 @@ function Value({
       return apart || Number(cost.get(b)! - cost.get(a)!);
     });
     return {
+      // The sum above the table is the sum below it, also while somebody searches.
+      all: stockValue(found),
       without: found.filter(lacksCost),
       below: found.filter(isBelowZero),
       counted,
@@ -403,7 +405,7 @@ function Value({
                 <button
                   type="button"
                   className="workspace-button small"
-                  aria-label={`${c.correct} · ${product.name}`}
+                  aria-label={`${c.correct} · ${spoken(product)}`}
                   onClick={() => onCorrect(product)}
                 >
                   {c.correct}
@@ -529,12 +531,23 @@ function Gap({
   );
 }
 
+/** Two products can have the same name. Their codes tell them apart. */
+const spoken = ({ name, sku }: Product) => (sku ? `${name}, ${sku}` : name);
+
 function Named({ product }: { product: Product }) {
   const { lang } = useStockWords();
   return (
     <div>
       <strong>
         <bdi>{product.name}</bdi>
+        {product.sku && (
+          <>
+            {" "}
+            <small>
+              <bdi>{product.sku}</bdi>
+            </small>
+          </>
+        )}
       </strong>
       <span className="stock-left" data-below={isBelowZero(product) || undefined}>
         {balanceText(lang, product, product.on_hand_milli)}
@@ -544,7 +557,7 @@ function Named({ product }: { product: Product }) {
 }
 
 /** What it cost, typed right where it is missing. Enter goes on to the next one. */
-function MissingCost({
+export function MissingCost({
   product,
   onSave,
 }: {
@@ -553,11 +566,13 @@ function MissingCost({
 }) {
   const { c, lang } = useStockWords();
   const w = workspaceCopy[lang];
+  const words = useTallyWords();
   const toast = useToast();
   const id = useId();
   const field = useRef<HTMLInputElement>(null);
   const here = useRef(true);
-  const [text, setText] = useState("");
+  // A cost is meant in the currency and the size that stood here at its first digit.
+  const [{ text, of }, setTyped] = useState({ text: "", of: product });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   useLayoutEffect(() => {
@@ -569,6 +584,12 @@ function MissingCost({
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy) return;
+    if (text && of.mutation_id !== product.mutation_id) {
+      setTyped({ text: "", of: product });
+      setError(words.edit("changedSince"));
+      field.current?.focus();
+      return;
+    }
     const minor = parsePrice(text);
     if (!minor) {
       setError(catalogCopy[lang].invalidPrice);
@@ -603,13 +624,16 @@ function MissingCost({
             autoComplete="off"
             maxLength={18}
             placeholder="0"
-            aria-label={`${catalogCopy[lang].costPrice} · ${product.name}`}
+            aria-label={`${catalogCopy[lang].costPrice} · ${spoken(product)}`}
             aria-invalid={!!error || undefined}
             aria-describedby={error ? id : undefined}
             readOnly={busy}
             value={text}
             onChange={(event) => {
-              setText(numberText(event.currentTarget.value));
+              setTyped({
+                text: numberText(event.currentTarget.value),
+                of: text ? of : product,
+              });
               setError("");
             }}
           />

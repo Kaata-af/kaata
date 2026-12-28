@@ -10,9 +10,13 @@ import {
   type Movement,
   type Product,
 } from "../../lib/mobile-domain";
-import { stockCopy } from "../../lib/mobile-stock";
+import { productRights, stockCopy } from "../../lib/mobile-stock";
+import { inventoryCopy } from "./inventory-copy";
 import { StockGoods } from "./StockGoods";
 import { StockProduct } from "./StockProduct";
+import { tallyMediaCopy } from "./tally-media-copy";
+import { tallyWords } from "./tally-words";
+import { goldLocks, noTradeReason } from "./use-stock";
 
 const languages: Lang[] = ["en", "fa", "ps"];
 const id = () => crypto.randomUUID();
@@ -112,6 +116,45 @@ function page(
   );
 }
 
+test("somebody who may only look is told why, and never to buy Gold", () => {
+  const free = { manageRequiresGold: true, useRequiresGold: true };
+  const verbs = (create: boolean) =>
+    productRights(stock([soap]).products[0] as Product, {
+      locked: goldLocks(free, { create }),
+      canManage: false,
+      canCreate: false,
+      canAccessTransactions: true,
+    }).verbs;
+  assert.deepEqual(verbs(true), ["sell", "buy", "correct"]);
+  // Gold wouldn't give them the right to add a sale.
+  assert.deepEqual(verbs(false), ["correct"]);
+
+  const look = {
+    goldLoading: false,
+    goldUnknown: false,
+    failed: false,
+    accessDenied: false,
+    canUse: false,
+  };
+  const open = { manage: false, trade: false };
+  for (const lang of languages) {
+    const words = tallyWords(lang, { incoming: "", outgoing: "" });
+    const why = (inventory: Partial<typeof look>, locked = open, canTrade = false, create = true) =>
+      noTradeReason(
+        { inventory: { ...look, ...inventory }, sales: { create }, canTrade, locked },
+        words,
+      );
+    const only = words.edit("whyView", { owner: words.edit("ownerWord") });
+    assert.equal(why({}), only);
+    assert.equal(why({ canUse: true }, open, false, false), only);
+    assert.equal(why({ canUse: true }, open, true), undefined);
+    assert.ok(why({}, { manage: true, trade: true })?.includes(stockCopy[lang].needsGold));
+    // Nobody is told that they may only look, or need Gold, when it isn't known.
+    assert.equal(why({ goldUnknown: true }), tallyMediaCopy[lang].retryPro);
+    assert.equal(why({ goldLoading: true }), inventoryCopy[lang].loading);
+  }
+});
+
 test("the products page counts every filter and lists what is not removed", () => {
   const text = read(goods("en"));
   assert.match(text, /All 3 Low 1 Sold out 1/);
@@ -136,6 +179,13 @@ test("the value line says what its sum leaves out, and leads on only where it ca
   const { products, movements } = stock([row("Lamp", { cost_minor: 0 })]);
   for (const lang of languages)
     assert.ok(read(goods(lang, { products, movements })).includes(stockCopy[lang].valueNone));
+});
+
+test("what came in and went out can be opened after the last product was removed", () => {
+  const { products, movements } = stock([gone]);
+  const more = { products, onValue: nothing };
+  assert.match(goods("en", { ...more, movements }), /<button type="button" class="stock-value">/);
+  assert.doesNotMatch(goods("en", { ...more, movements: [] }), /class="stock-value"/);
 });
 
 test("a product shows each size with its own price and cost", () => {

@@ -34,6 +34,9 @@ export function asciiDigits(value: string): string {
   );
 }
 
+/** A number while somebody types it, also with the digits and the point of a Persian keyboard. */
+export const numberText = (text: string) => asciiDigits(text).replaceAll("٫", ".");
+
 export function amountInput(value: string): string | null {
   let normalized = asciiDigits(value).replace(/٫/g, ".").trim();
   if (/^\d*,\d{0,2}$/.test(normalized)) normalized = normalized.replace(",", ".");
@@ -331,6 +334,12 @@ export function csvCell(value: unknown): string {
   // A CSV opened in Excel must treat names/notes as text, never formulas.
   if (/^[\s]*[=+@-]/.test(text) || /^[\t\r\n]/.test(text)) text = `'${text}`;
   return `"${text.replace(/"/g, '""')}"`;
+}
+
+/** A number that Kaata wrote itself. Unlike a name it can start with a minus, and a table
+ *  still counts with it. */
+export function csvNumber(value: string): string {
+  return /^-?\d+(\.\d+)?$/.test(value) ? `"${value}"` : csvCell(value);
 }
 
 const statementCopy = {

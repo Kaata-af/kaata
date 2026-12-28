@@ -53,6 +53,7 @@ const place = {
   photo: null,
   canWrite: true,
   onSaved: () => undefined,
+  onBefore: () => undefined,
   onRefresh: () => undefined,
   onClose: () => undefined,
 };

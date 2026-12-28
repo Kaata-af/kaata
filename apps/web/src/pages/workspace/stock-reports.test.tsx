@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { ComponentProps } from "react";
+import { isValidElement, type ComponentProps, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import { ToastProvider } from "../../components/Toast";
@@ -10,7 +10,7 @@ import { inventoryReportCopy, stockCopy } from "../../lib/mobile-stock";
 import type { WebLedger } from "../../lib/web-ledger";
 import type { Transaction } from "../../lib/web-transactions";
 import { stockWebCopy } from "./stock-web-copy";
-import { StockReports } from "./StockReports";
+import { MissingCost, StockReports, Value } from "./StockReports";
 
 const languages: Lang[] = ["en", "fa", "ps"];
 const id = () => crypto.randomUUID();
@@ -148,6 +148,76 @@ test("what holds the most money stands first, each currency for itself", () => {
   // Without a second currency its name isn't repeated in every row.
   const one = read(page("en", { products: products.filter(({ currency }) => currency === "AFN") }));
   assert.ok(one.includes("20,000 Juice"), one);
+});
+
+test("two products with the same name are told apart by their codes", () => {
+  const twins = ["T-1", "T-2"].map((sku) => row("Tea", { sku, cost_minor: 0 }));
+  const { products } = inventoryView(
+    twins.map((record) => ({ ...record, status: "saved" as const })),
+    [] as never,
+  );
+  const html = page("en", { products, ...write });
+  assert.match(read(html), /Tea T-1 10 pieces .*Tea T-2 10 pieces/);
+  for (const { sku } of twins) assert.ok(html.includes(`aria-label="Purchase cost · Tea, ${sku}"`));
+});
+
+test("a cost that was typed before the product changed is asked for again", () => {
+  const [before] = products.filter(({ name }) => name === "Tea");
+  const changed = { ...before, currency: "USD", mutation_id: id() };
+  /** Types 30, and presses Save once `later` stands there. */
+  function save(later: typeof before) {
+    const sent: [string, number][] = [];
+    let page: ReactNode;
+    let step = 0;
+    const find = (
+      node: ReactNode,
+      type: string,
+    ): ReactElement<Record<string, never>> | undefined => {
+      if (Array.isArray(node)) return node.map((child) => find(child, type)).find(Boolean);
+      if (!isValidElement<{ children?: ReactNode }>(node)) return;
+      return node.type === type ? (node as never) : find(node.props.children, type);
+    };
+    const call = (type: string, name: string, event: object) =>
+      (find(page, type)!.props[name] as (event: object) => void)(event);
+    function Probe() {
+      page = MissingCost({
+        product: step ? later : before,
+        onSave: async (of, minor) => void sent.push([of.currency, minor]),
+      });
+      step += 1;
+      if (step === 1) call("input", "onChange", { currentTarget: { value: "30" } });
+      if (step === 2) call("form", "onSubmit", { preventDefault: () => undefined });
+      return page;
+    }
+    const html = renderToStaticMarkup(
+      <I18nProvider initial="en">
+        <ToastProvider>
+          <Probe />
+        </ToastProvider>
+      </I18nProvider>,
+    );
+    return { sent, html };
+  }
+  assert.deepEqual(save(before).sent, [[before.currency, 3_000]]);
+  const { sent, html } = save(changed);
+  assert.deepEqual(sent, []);
+  assert.match(read(html), /changed since you opened it/);
+  assert.match(html, /<input[^>]* value=""/);
+});
+
+test("the sum above follows the search like the table below it", () => {
+  const props = { ledger, products, photo: () => null, onShown: () => undefined };
+  const text = read(
+    renderToStaticMarkup(
+      <I18nProvider initial="en">
+        <Value {...props} query="Rice" />
+      </I18nProvider>,
+    ),
+  );
+  assert.ok(
+    text.startsWith(`${stockCopy.en.stockCost} 20,000 AFN ${stockCopy.en.inTotal} 1`),
+    text,
+  );
 });
 
 test("who may not change products only reads what is missing", () => {

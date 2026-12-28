@@ -9,6 +9,7 @@ import type { WebVaultMember } from "../../lib/web-vault-settings";
 import { workspaceCopy } from "./copy";
 import { StockForm } from "./StockForm";
 import { maySetSizes, StockSizes } from "./StockSizes";
+import { stockWebCopy } from "./stock-web-copy";
 import { useTallyWords } from "./tally-words";
 import type { useStock } from "./use-stock";
 
@@ -48,7 +49,12 @@ export function StockEditor({
   const { products, movements } = view;
   const product = "id" in task ? products.find(({ id }) => id === task.id) : undefined;
   const onClose = () => onTask(undefined);
-  const place = { ledger, session, records, canWrite: canManage, onRefresh, onClose };
+  function onBefore() {
+    onClose();
+    onRefresh();
+    toast.push(stockWebCopy[lang].savedBefore, "success");
+  }
+  const place = { ledger, session, records, canWrite: canManage, onBefore, onRefresh, onClose };
   function saved(record: InventoryRecord, text: string | null, sent: boolean) {
     inventory.apply(record);
     onSaved(record, task.kind === "add");

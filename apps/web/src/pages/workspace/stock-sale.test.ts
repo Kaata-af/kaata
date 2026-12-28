@@ -1,18 +1,23 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { setBillRate, type Product } from "../../lib/mobile-domain";
-import { addAmount, emptySale, stepLine, writePrice } from "../../lib/mobile-sale";
+import { setBillRate, stockKey, type Product } from "../../lib/mobile-domain";
+import { addAmount, emptySale, writePrice } from "../../lib/mobile-sale";
 import type { WebPerson } from "../../lib/web-ledger";
 import type { Transaction } from "../../lib/web-transactions";
 import { quotedRate } from "./exchange-quote";
 import { newPOSDraft, addPOSProduct, readPendingPOSCheckout } from "./inventory-pos-model";
 import {
   addToSale,
+  currentSale,
+  joinSale,
   nameLine,
+  openSale,
   prepareSale,
   readSale,
   saleParts,
+  sellAmount,
   typeQuantity,
+  writeSplitPrice,
   type Paid,
   type WebSale,
 } from "./stock-sale";
@@ -226,8 +231,93 @@ test("every product can be paid in its own currency, on one bill", () => {
   assert.equal(readPendingPOSCheckout(kept, "sale")?.length, 2);
   // A debt has one currency.
   assert.match(stopped(sale, "account").text, /one currency/);
-  // With only one currency left it is an ordinary bill again.
-  assert.equal(save({ ...stepLine(sale, sale.items[1].key, -1), splitPayment: true }).length, 2);
+});
+
+const unwritten = { ...book, products: [flour, charger] };
+/** Flour for 80 AFN and a charger for 10 USD, both written by hand. */
+function splitBill() {
+  let sale: WebSale = { ...bill([flour], [charger]), splitPayment: true };
+  sale = writeSplitPrice(sale, sale.items[0], "80", "AFN");
+  return writeSplitPrice(sale, sale.items[1], "10", "USD");
+}
+const now = (sale: WebSale, goods = products, ratesOn = false) =>
+  currentSale(sale, goods, currencies, ratesOn).sale;
+const without = (sale: WebSale, line: number) =>
+  now({ ...sale, items: sale.items.filter((_, index) => index !== line) });
+const paid = (sale: WebSale, given = book) =>
+  save(sale, "cash", {}, given).map(({ currency, amount_minor }) => [currency, amount_minor]);
+
+test("the last currency of a split bill keeps its currency and its written price", () => {
+  assert.deepEqual(paid(splitBill()), [
+    ["AFN", 8_000],
+    ["USD", 1_000],
+  ]);
+  for (const [gone, currency, amount] of [
+    [0, "USD", 1_000],
+    [1, "AFN", 8_000],
+  ] as const) {
+    const left = without(splitBill(), gone);
+    assert.equal(left.splitPayment, undefined);
+    assert.equal(left.splitPrices, undefined);
+    assert.deepEqual(paid(left), [[currency, amount]]);
+    // A second look at it changes nothing any more.
+    assert.equal(now(left), left);
+  }
+});
+
+test("an amount never puts a split bill into one currency without a word", () => {
+  const split = splitBill();
+  for (const lang of ["en", "fa", "ps"] as const)
+    assert.ok("problem" in sellAmount(split, currencies, lang));
+  assert.ok("sale" in sellAmount(without(split, 1), currencies, "en"));
+  // Once it is one bill again, 10 USD aren't 10 AFN. They come back when it is split again.
+  const joined = joinSale(split);
+  assert.deepEqual(
+    joined.items.map(({ price }) => price),
+    ["80", ""],
+  );
+  assert.match(stopped(joined).text, /price of .?Charger/);
+  assert.deepEqual(paid({ ...joined, splitPayment: true }), [
+    ["AFN", 8_000],
+    ["USD", 1_000],
+  ]);
+});
+
+test("a price that was written in one currency is never taken in another", () => {
+  const euro = { ...charger, currency: "EUR", price_minor: 0 };
+  const given = { ...unwritten, products: [flour, euro], currencies: ["AFN", "USD", "EUR"] };
+  const { sale } = currentSale(splitBill(), given.products, given.currencies, false);
+  const problem = stopped(sale, "cash", given);
+  assert.match(problem.text, /Charger/);
+  assert.equal(problem.line, sale.items[1].key);
+  const written = writeSplitPrice(sale, sale.items[1], "9", "EUR");
+  assert.deepEqual(paid(written, given), [
+    ["AFN", 8_000],
+    ["EUR", 900],
+  ]);
+});
+
+test("a bill with products needs the right to sell them, an amount alone doesn't", () => {
+  const given = { ...book, noTrade: "Only looking" };
+  assert.equal(stopped(bill([flour]), "cash", given).text, "Only looking");
+  const amount = sellAmount(emptySale(), currencies, "en");
+  assert.ok("sale" in amount);
+  assert.equal(save(writePrice(amount.sale, amount.key, "250"), "cash", {}, given).length, 1);
+});
+
+test("nothing is converted any more once exchange rates are switched off", () => {
+  const rated = setBillRate(bill([flour], [charger]), "USD", quotedRate("AFN", "USD", "70"));
+  assert.equal(now(rated, products, true), rated);
+  assert.equal(rated.items[1].price, "840");
+  const off = now(rated);
+  assert.equal(off.rates, undefined);
+  assert.deepEqual(
+    off.items.map(({ price }) => price),
+    ["650", ""],
+  );
+  assert.match(stopped(off).text, /price of .?Charger/);
+  // What somebody wrote in the bill's own currency was never converted.
+  assert.equal(now(writePrice(rated, rated.items[1].key, "900")).items[1].price, "900");
 });
 
 test("a cart that the old page left in this tab goes on here", () => {
@@ -243,4 +333,29 @@ test("a cart that the old page left in this tab goes on here", () => {
   assert.equal(save(sale)[0].amount_minor, 130_000);
   for (const broken of ["{", "null", { ...old, currency: "EUR" }, { ...old, items: "no" }])
     assert.deepEqual(read(broken).items, []);
+});
+
+test("the old page's cart moves here once, and can't be sold a second time there", () => {
+  const values = new Map<string, string>();
+  const tab = {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => void values.set(key, value),
+    removeItem: (key: string) => void values.delete(key),
+  };
+  const open = () => openSale(tab, "new", "old", currencies);
+  let old = addPOSProduct(newPOSDraft("AFN"), flour, currencies, "2");
+  old = addPOSProduct(old, charger, currencies, "1");
+  // The old page kept a written price without its currency.
+  const splitPrices = { [stockKey({ product_id: charger.id })]: "10" };
+  values.set("old", JSON.stringify({ ...old, splitPayment: true, splitPrices }));
+  assert.deepEqual(paid(open()), [
+    ["AFN", 130_000],
+    ["USD", 1_000],
+  ]);
+  assert.equal(values.has("old"), false);
+  // What the old page keeps later doesn't replace the bill of this one.
+  values.set("old", JSON.stringify(addPOSProduct(newPOSDraft("AFN"), flour, currencies, "9")));
+  assert.equal(open().items.length, 2);
+  values.set("new", JSON.stringify(emptySale()));
+  assert.equal(open().items.length, 0);
 });

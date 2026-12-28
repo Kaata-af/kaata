@@ -50,6 +50,8 @@ import { StockQuestion } from "./StockParts";
 import { StockChanges, StockProduct } from "./StockProduct";
 import { StockReports } from "./StockReports";
 import { StockSell } from "./StockSell";
+import { StockUnsure } from "./StockUnsure";
+import { stockWebCopy } from "./stock-web-copy";
 import { useTallyWords } from "./tally-words";
 import { unsentCopy } from "./unsent-copy";
 import { SMALL_SCREEN, useMedia } from "./use-media";
@@ -311,6 +313,15 @@ function Goods({
     setMove(undefined);
     toast.push(sent ? text : words.edit("savedLater"), "success");
   }
+  function movedBefore() {
+    inventory.refresh();
+    setMove(undefined);
+    toast.push(stockWebCopy[lang].savedBefore, "success");
+  }
+  function closeForms() {
+    setMove(undefined);
+    setTask(undefined);
+  }
   const asked = (): RecordQuestion => {
     if (question!.ask === "remove") return removeProductQuestion(question!.product);
     const { product: of, movement, after } = question!;
@@ -549,46 +560,50 @@ function Goods({
           onClose={() => setQuestion(undefined)}
         />
       )}
-      {move && moving && session && view && move.verb === "correct" && (
-        <StockCorrect
-          {...{ ledger, session, product: moving, photo: photo(moving.id) }}
-          canWrite={canManage}
-          records={inventory.records}
-          onSaved={(record, sent) => {
-            inventory.apply(record);
-            moved(sent, c.corrected);
-          }}
-          onRefresh={inventory.refresh}
-          onClose={() => setMove(undefined)}
-        />
-      )}
-      {move && moving && session && view && move.verb !== "correct" && (
-        <StockTrade
-          {...{ ledger, session, product: moving, photo: photo(moving.id) }}
-          kind={move.verb === "sell" ? "sale" : "purchase"}
-          canWrite={canTrade}
-          transactions={inventory.transactions}
-          onSaved={(row, sent) => {
-            inventory.applySales([row]);
-            moved(sent, move.verb === "sell" ? c.soldSaved : c.bought);
-          }}
-          onRefresh={inventory.refresh}
-          onClose={() => setMove(undefined)}
-        />
-      )}
-      {task && (
-        <StockEditor
-          task={task}
-          stock={stock}
-          {...{ ledger, members, online, photo }}
-          photoRow={"id" in task ? photos.rows?.get(task.id) : undefined}
-          onTask={setTask}
-          onSaved={(record, added) => {
-            photos.refresh();
-            if (added) setOpenID(record.id);
-          }}
-        />
-      )}
+      <StockUnsure {...{ ledger, inventory, photo }} open={!!(move || task)} onClose={closeForms}>
+        {move && moving && session && view && move.verb === "correct" && (
+          <StockCorrect
+            {...{ ledger, session, product: moving, photo: photo(moving.id) }}
+            canWrite={canManage}
+            records={inventory.records}
+            onSaved={(record, sent) => {
+              inventory.apply(record);
+              moved(sent, c.corrected);
+            }}
+            onBefore={movedBefore}
+            onRefresh={inventory.refresh}
+            onClose={() => setMove(undefined)}
+          />
+        )}
+        {move && moving && session && view && move.verb !== "correct" && (
+          <StockTrade
+            {...{ ledger, session, product: moving, photo: photo(moving.id) }}
+            kind={move.verb === "sell" ? "sale" : "purchase"}
+            canWrite={canTrade}
+            transactions={inventory.transactions}
+            onSaved={(row, sent) => {
+              inventory.applySales([row]);
+              moved(sent, move.verb === "sell" ? c.soldSaved : c.bought);
+            }}
+            onBefore={movedBefore}
+            onRefresh={inventory.refresh}
+            onClose={() => setMove(undefined)}
+          />
+        )}
+        {task && (
+          <StockEditor
+            task={task}
+            stock={stock}
+            {...{ ledger, members, online, photo }}
+            photoRow={"id" in task ? photos.rows?.get(task.id) : undefined}
+            onTask={setTask}
+            onSaved={(record, added) => {
+              photos.refresh();
+              if (added) setOpenID(record.id);
+            }}
+          />
+        )}
+      </StockUnsure>
     </>
   );
 }

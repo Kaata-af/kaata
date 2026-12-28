@@ -117,7 +117,9 @@ test("search normalizes localized digits and excludes archived items from alerts
   assert.equal(stockState(negative), "negative");
   const csv = inventoryCSV([negative], "en");
   assert.ok(csv.includes('"\'=Lemon"'));
-  assert.ok(csv.includes('"\'-0.7"'));
+  // Less than nothing is still a number. What somebody typed never starts a formula.
+  assert.ok(csv.includes('"-0.7"'));
+  assert.ok(inventoryCSV([{ ...negative, sku: "-0.7" }], "en").includes('"\'-0.7"'));
 });
 
 test("unit prices use integer hundredths with no rounding or silent currency conversion", () => {

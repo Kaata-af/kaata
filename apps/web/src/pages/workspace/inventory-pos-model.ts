@@ -58,6 +58,11 @@ export function posCartKey(account: string, vaultID: string) {
   return `kaata_pos_cart:${account}:${vaultID}`;
 }
 
+/** The new page has a bill of its own, because the old one can't read every line of it. */
+export function saleKey(account: string, vaultID: string) {
+  return `kaata_stock_bill:${account}:${vaultID}`;
+}
+
 export function readPOSCart(
   storage: Pick<Storage, "getItem">,
   key: string,
@@ -180,7 +185,8 @@ export function preparePOS(
   };
 }
 
-export function splitPOSDrafts(
+/** One part for each currency of the products, or none when a line has no such currency. */
+export function currencyParts(
   draft: BillDraft,
   currencies: readonly string[],
   splitPrices?: ReadonlyMap<string, string>,
@@ -199,7 +205,6 @@ export function splitPOSDrafts(
     }
     items.push({ ...line, price, priceOverride: override !== undefined || keepPrice });
   }
-  if (groups.size < 2) return [];
   return [...groups].map(([currency, items]) => ({
     ...draft,
     currency,
@@ -208,6 +213,15 @@ export function splitPOSDrafts(
     discount: draft.percent ? draft.discount : "",
     paid: null,
   }));
+}
+
+export function splitPOSDrafts(
+  draft: BillDraft,
+  currencies: readonly string[],
+  splitPrices?: ReadonlyMap<string, string>,
+): BillDraft[] {
+  const parts = currencyParts(draft, currencies, splitPrices);
+  return parts.length < 2 ? [] : parts;
 }
 
 export function prepareSplitPOS(

@@ -29,8 +29,10 @@ import { inventoryCopy } from "./inventory-copy";
 import { priceText } from "./inventory-list";
 import { ProductPhoto } from "./ProductPhoto";
 import { keptSizes } from "./stock-draft";
-import { Chips, numberText, useStockWords } from "./StockParts";
+import { numberText } from "./model";
+import { Chips, useStockWords } from "./StockParts";
 import { PhotoNotSaved } from "./stock-save";
+import { arrivedStock, productForPhoto } from "./stock-sending";
 import { TallyDialog, type FormLine } from "./TallyFields";
 import { tallyMediaCopy } from "./tally-media-copy";
 import { useTallyWords } from "./tally-words";
@@ -58,6 +60,7 @@ export function StockForm({
   photoRow,
   records,
   onSaved,
+  onBefore,
   onRefresh,
   onClose,
 }: {
@@ -75,6 +78,8 @@ export function StockForm({
   photoRow?: MediaRow;
   records?: ReadonlyMap<string, InventoryRecord>;
   onSaved: (saved: InventoryRecord, sent: boolean, sizes: boolean) => void;
+  /** It arrived the first time, and somebody changed it since. */
+  onBefore: () => void;
   onRefresh: () => void;
   onClose: () => void;
 }) {
@@ -112,10 +117,12 @@ export function StockForm({
   const { busy, error, setError, again, save } = useOneSave({
     session,
     ledger,
+    base: live?.mutation_id,
     async send(place, change: InventoryChange) {
+      const confirmed = productForPhoto(kept, records?.get(`product:${id}`));
       const result = await saveInventoryWithPhoto(
         place,
-        { change, photo, confirmed: kept },
+        { change, photo, confirmed },
         live,
         form.name.trim(),
       );
@@ -125,11 +132,9 @@ export function StockForm({
       if (cause instanceof WebApiError && cause.code === "pro_required") refreshWebProDisplays();
       throw new PhotoNotSaved(cause);
     },
-    arrived(change) {
-      const row = records?.get(`product:${change.id}`);
-      return !photo && row?.mutation_id === change.mutation_id ? row : undefined;
-    },
+    arrived: (change) => (photo ? undefined : arrivedStock(change, records)),
     onSaved: (saved, sent) => onSaved(saved, sent, form.sizes),
+    onBefore,
     onRefresh,
   });
   const changed =

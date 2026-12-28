@@ -44,11 +44,18 @@ import { HawalaAccountDialog, type HawalaAccountSeed } from "./HawalaAccountDial
 import { posCopy } from "./inventory-pos-copy";
 import { changePOSCurrency } from "./inventory-pos-model";
 import { ActionMenu, MenuChoices, usePanel } from "./MenuSheet";
-import { localDateValue, money } from "./model";
+import { localDateValue, money, numberText } from "./model";
 import { RateField } from "./RateField";
 import { SaleSummary } from "./SaleSummary";
-import { lineKey, nameLine, typeQuantity, type Paid, type WebSale } from "./stock-sale";
-import { numberText, Stepper, StockMoney, useStockWords } from "./StockParts";
+import {
+  joinSale,
+  nameLine,
+  typeQuantity,
+  writeSplitPrice,
+  type Paid,
+  type WebSale,
+} from "./stock-sale";
+import { Stepper, StockMoney, useStockWords } from "./StockParts";
 import { useTallyWords } from "./tally-words";
 import { unsentCopy } from "./unsent-copy";
 import { lineTotal, type Sale } from "./use-sale";
@@ -503,10 +510,7 @@ export function StockBill({
                       const price = numberText(event.currentTarget.value);
                       sale.update(
                         split
-                          ? {
-                              ...bill,
-                              splitPrices: { ...bill.splitPrices, [lineKey(item)]: price },
-                            }
+                          ? writeSplitPrice(bill, item, price, part.currency)
                           : writePrice(bill, key, price),
                       );
                     }}
@@ -629,8 +633,9 @@ export function StockBill({
                   disabled={!!splitStop}
                   aria-describedby={id + "-split"}
                   onChange={(event) => {
-                    const on = event.currentTarget.checked;
-                    sale.set({ splitPayment: on, ...(on && !bill.percent && { percent: true }) });
+                    if (event.currentTarget.checked)
+                      sale.set({ splitPayment: true, percent: true });
+                    else sale.update(joinSale(bill));
                   }}
                 />
                 {p.splitCurrencies}

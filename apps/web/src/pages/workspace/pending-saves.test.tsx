@@ -12,6 +12,7 @@ import {
 import { WebLedgerError } from "../../lib/web-ledger-protocol";
 import { fakeBrowser } from "../../lib/web-outbox.fixture";
 import { workspaceCopy } from "./copy";
+import { inventoryCopy } from "./inventory-copy";
 import { saleRefusal } from "./InventoryPOS";
 import { PendingUnitNotice } from "./PendingUnitNotice";
 import { book, customer, privateRow } from "./tally-fixture";
@@ -30,6 +31,17 @@ test("only a definitive refusal unlocks the cart on a repeat sale", () => {
     }
     assert.equal(saleRefusal(new WebApiError("", 503, code), true, "en"), undefined);
   }
+});
+
+test("a repeat that the server has nothing of unlocks the cart, and only that one", () => {
+  const conflict = (details: Record<string, unknown>) =>
+    new WebApiError("", 409, "transaction_conflict", undefined, undefined, details);
+  for (const lang of ["en", "fa", "ps"] as const) {
+    const refused = saleRefusal(conflict({ not_saved: true }), true, lang);
+    assert.deepEqual(refused, { message: inventoryCopy[lang].conflict, clear: true });
+  }
+  for (const details of [{}, { not_saved: false }, { not_saved: true, saved_revision: 8 }])
+    assert.equal(saleRefusal(conflict(details), true, "en")?.clear, false);
 });
 
 test("ambiguous refusals explain why the original sale must stay pending", () => {

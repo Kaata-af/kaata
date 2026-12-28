@@ -34,7 +34,6 @@ import { inventoryChange } from "../../lib/web-inventory";
 import type { WebLedger } from "../../lib/web-ledger";
 import { saveSales, saveStock } from "../../lib/web-record-saves";
 import {
-  confirmsTransaction,
   transactionChange,
   validTransactionDate,
   type Transaction,
@@ -42,8 +41,9 @@ import {
 import { workspaceCopy } from "./copy";
 import { DateField } from "./DateField";
 import { priceText } from "./inventory-list";
-import { localDateValue } from "./model";
-import { Chips, numberText, StockLeft, StockMoney, Stepper, useStockWords } from "./StockParts";
+import { localDateValue, numberText } from "./model";
+import { arrivedStock, arrivedTrade } from "./stock-sending";
+import { Chips, StockLeft, StockMoney, Stepper, useStockWords } from "./StockParts";
 import { TallyDialog, type FormLine } from "./TallyFields";
 import { useTallyWords } from "./tally-words";
 import { transactionsCopy } from "./transactions-copy";
@@ -59,6 +59,8 @@ type MoveProps<Saved> = {
   photo: ReactNode;
   canWrite: boolean;
   onSaved: (saved: Saved, sent: boolean) => void;
+  /** It arrived the first time, and somebody changed it since. */
+  onBefore: () => void;
   onRefresh: () => void;
   onClose: () => void;
 };
@@ -79,6 +81,7 @@ export function StockTrade({
   canWrite,
   transactions,
   onSaved,
+  onBefore,
   onRefresh,
   onClose,
 }: MoveProps<Transaction> & {
@@ -106,11 +109,9 @@ export function StockTrade({
     ledger,
     send: async (place, change: ReturnType<typeof transactionChange>) =>
       (await saveSales(place, [change]))[0],
-    arrived(change) {
-      const row = transactions?.get(change.id);
-      return row && confirmsTransaction(row, change) ? row : undefined;
-    },
+    arrived: (change) => arrivedTrade(change, transactions),
     onSaved,
+    onBefore,
     onRefresh,
   });
   const { busy, error, setError, again } = sending;
@@ -249,6 +250,7 @@ export function StockCorrect({
   canWrite,
   records,
   onSaved,
+  onBefore,
   onRefresh,
   onClose,
 }: MoveProps<InventoryRecord> & { records?: ReadonlyMap<string, InventoryRecord> }) {
@@ -269,11 +271,9 @@ export function StockCorrect({
     ledger,
     send: (place, change: ReturnType<typeof inventoryChange>) =>
       saveStock(place, change, undefined, live.name),
-    arrived(change) {
-      const row = records?.get(`${change.kind}:${change.id}`);
-      return row?.mutation_id === change.mutation_id ? row : undefined;
-    },
+    arrived: (change) => arrivedStock(change, records),
     onSaved,
+    onBefore,
     onRefresh,
   });
   const { busy, error, setError, again } = sending;

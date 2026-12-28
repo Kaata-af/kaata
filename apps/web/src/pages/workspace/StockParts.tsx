@@ -10,7 +10,7 @@ import {
   type RecordQuestion,
 } from "../../lib/mobile-domain";
 import { balanceText, say, stockCopy, stockLevel, stockText } from "../../lib/mobile-stock";
-import { asciiDigits, money } from "./model";
+import { money, numberText } from "./model";
 import { QuestionStep } from "./QuestionStep";
 import { useTallyWords } from "./tally-words";
 import { Icon } from "./WorkspaceUI";
@@ -72,9 +72,6 @@ export function Quantity({ product, milli }: { product: Product; milli: number }
   const { lang } = useStockWords();
   return <span>{stockText(lang, product, milli)}</span>;
 }
-
-/** What was typed into a number field, with the digits that every number here has. */
-export const numberText = (text: string) => asciiDigits(text).replaceAll("٫", ".");
 
 /** − 2 +, or a bin while only one is left on the bill. */
 export function Stepper({

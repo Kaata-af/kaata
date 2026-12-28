@@ -65,6 +65,7 @@ const place = {
   online: true,
   canWrite: true,
   onSaved: () => undefined,
+  onBefore: () => undefined,
   onRefresh: () => undefined,
   onClose: () => undefined,
 };

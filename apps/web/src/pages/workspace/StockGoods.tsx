@@ -138,7 +138,8 @@ export function StockGoods({
           </div>
           {tools}
         </div>
-        {groups.all.length > 0 && filter !== "removed" && (
+        {/* What came in and went out is still behind it once every product is removed. */}
+        {(groups.all.length > 0 || movements.length > 0) && filter !== "removed" && (
           <ValueLine value={value} onOpen={onValue} />
         )}
       </div>

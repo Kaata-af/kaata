@@ -1,6 +1,6 @@
 import type { Lang } from "../../lib/i18n";
 import { baseUnit, originalFactor, formatQuantity, type Product } from "../../lib/mobile-domain";
-import { asciiDigits, csvCell, money } from "./model";
+import { asciiDigits, csvCell, csvNumber, money } from "./model";
 import { inventoryCopy } from "./inventory-copy";
 import { transactionsCopy } from "./transactions-copy";
 import { workspaceCopy } from "./copy";
@@ -52,36 +52,34 @@ export function unitPrice(raw: string) {
 export function inventoryCSV(products: readonly Product[], lang: Lang) {
   const t = inventoryCopy[lang];
   const sized = products.some((p) => p.sizes);
-  const data = [
-    [
-      t.product,
-      t.sku,
-      transactionsCopy[lang].category,
-      t.unit,
-      t.opening,
-      t.balance,
-      t.lowAt,
-      t.cost,
-      t.price,
-      workspaceCopy[lang].currency,
-      t.archived,
-      ...(sized ? [t.unit + " (" + t.cost + " / " + t.price + ")", t.unit + " (JSON)"] : []),
-    ],
+  const heads = [
+    t.product,
+    t.sku,
+    transactionsCopy[lang].category,
+    t.unit,
+    t.opening,
+    t.balance,
+    t.lowAt,
+    t.cost,
+    t.price,
+    workspaceCopy[lang].currency,
+    t.archived,
+    ...(sized ? [t.unit + " (" + t.cost + " / " + t.price + ")", t.unit + " (JSON)"] : []),
   ];
-  for (const p of products)
-    data.push([
-      p.name,
-      p.sku,
-      p.category,
-      baseUnit(p),
+  const rows = products.map((p) => [
+    ...[p.name, p.sku, p.category, baseUnit(p)].map(csvCell),
+    ...[
       formatQuantity(p.opening_milli * originalFactor(p)),
       formatQuantity(p.on_hand_milli),
       formatQuantity(p.low_milli * originalFactor(p)),
       priceText(p.cost_minor),
       priceText(p.price_minor),
+    ].map(csvNumber),
+    ...[
       p.currency,
       p.archived ? t.archived : "",
       ...(sized ? [p.unit, JSON.stringify(p.sizes ?? [])] : []),
-    ]);
-  return "\uFEFF" + data.map((row) => row.map(csvCell).join(",")).join("\r\n");
+    ].map(csvCell),
+  ]);
+  return "\uFEFF" + [heads.map(csvCell), ...rows].map((row) => row.join(",")).join("\r\n");
 }

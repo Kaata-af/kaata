@@ -398,7 +398,11 @@ asks the server as always.
   A checkout in several currencies is one item with several records.
 - **A repeat is safe.** The server recognises the `mutation_id`, also if somebody
   changed the record since (`saved_revision` in the 409). So the same request goes
-  again unchanged, and nothing has to be downloaded and compared before.
+  again unchanged, and nothing has to be downloaded and compared before. A 409 with
+  `not_saved: true` says that the server looked and has nothing of it, so the person can
+  change it and save anew. Without either field nobody knows, and it stays.
+- **A stock form** keeps what it sends in the tab (`stock-sending.ts`) until its fate is
+  known, also where this browser has no outbox. `StockUnsure` brings it back.
 - **Revisions** are only known when an earlier save arrives. A later change to the
   same record learns its `base_revision` then, or from the saved list.
 - **After a new sign-in** the server takes no signature of the old one. A sale on

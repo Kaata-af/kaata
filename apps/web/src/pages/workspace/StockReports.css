@@ -86,6 +86,11 @@ form.stock-gap-row {
   font-weight: 500;
   overflow-wrap: anywhere;
 }
+.stock-gap-row strong small {
+  color: var(--neutral-550);
+  font-size: 13px;
+  font-weight: 400;
+}
 .stock-gap-row > p {
   grid-column: 1 / -1;
   color: var(--pay-text);

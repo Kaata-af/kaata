@@ -19,7 +19,6 @@ import {
 import { Link, useNavigate } from "react-router-dom";
 import { useToast } from "../../components/Toast";
 import {
-  billBookCopy,
   parseQuantity,
   productSearch,
   sameProductCode,
@@ -28,7 +27,7 @@ import {
   suggestPriceMinor,
   type Product,
 } from "../../lib/mobile-domain";
-import { addAmount, lineOf, onBill, saleFull, stepLine } from "../../lib/mobile-sale";
+import { lineOf, onBill, saleFull, stepLine } from "../../lib/mobile-sale";
 import { catalogCopy, commaText, countOf, orderCatalog, say } from "../../lib/mobile-stock";
 import type { WebSession } from "../../lib/web-auth";
 import { WEB_ROUTES, WORKSPACE_PATHS } from "../../lib/web-routes";
@@ -37,20 +36,21 @@ import { workspaceCopy } from "./copy";
 import { inventoryCopy } from "./inventory-copy";
 import { posCopy } from "./inventory-pos-copy";
 import { ListFooter, SearchField } from "./ListToolbar";
-import { money } from "./model";
+import { money, numberText } from "./model";
 import { ReportLoading } from "./ReportControls";
-import { addToSale, typeQuantity, type WebSale } from "./stock-sale";
+import { addToSale, sellAmount, typeQuantity, type WebSale } from "./stock-sale";
 import { stockWebCopy } from "./stock-web-copy";
 import { StockBill, StockBillSheet, type LineShown } from "./StockBill";
 import { StockEditor, type StockTask } from "./StockEditor";
 import type { StockPageProps } from "./StockPage";
-import { numberText, PriceTag, StockLeft, StockMoney, Stepper, useStockWords } from "./StockParts";
+import { PriceTag, StockLeft, StockMoney, Stepper, useStockWords } from "./StockParts";
+import { StockUnsure } from "./StockUnsure";
 import { useTallyWords } from "./tally-words";
 import { unsentCopy } from "./unsent-copy";
 import { SMALL_SCREEN, useMedia } from "./use-media";
 import { useSale } from "./use-sale";
-import { useStock, useStockPhotos } from "./use-stock";
-import { GoldLink } from "./WebPro";
+import { noTradeReason, useStock, useStockPhotos } from "./use-stock";
+import { GoldLink, refreshWebProDisplays } from "./WebPro";
 import { WorkspaceHeader } from "./WorkspaceHeader";
 import { inventorySections } from "./workspace-navigation";
 import { Empty, Icon, Notice } from "./WorkspaceUI";
@@ -175,18 +175,21 @@ function Selling({
   const { c, lang, rtl } = useStockWords();
   const t = inventoryCopy[lang];
   const p = posCopy[lang];
-  const { edit } = useTallyWords();
+  const words = useTallyWords();
+  const { edit } = words;
   const toast = useToast();
   const navigate = useNavigate();
   const narrow = useMedia(NARROW);
   const issueID = useId();
   const { inventory, pins, canBill, canTrade, canManage, locked } = stock;
   const records = inventory.transactions;
+  const noTrade = noTradeReason(stock, words);
   const sale = useSale({
     ledger,
     session,
     products,
     records,
+    noTrade,
     onSaved(rows) {
       inventory.applySales(rows);
       inventory.refresh();
@@ -311,10 +314,10 @@ function Selling({
     if (narrow) setSheet(true);
   }, [handed]);
 
-  function sellAmount() {
+  function addAmountLine() {
     if (resting || !canBill) return;
-    const next = addAmount(bill, billBookCopy[lang].amount, currencies[0] ?? "");
-    if (next.key === null) return setIssue(p.limit);
+    const next = sellAmount(bill, currencies, lang);
+    if ("problem" in next) return setIssue(next.problem);
     sale.update(next.sale);
     setLine({ key: next.key, ask: true });
     if (narrow) setSheet(true);
@@ -394,7 +397,7 @@ function Selling({
       className="workspace-button"
       disabled={!canBill || resting || full}
       title={c.amountOnlyHint}
-      onClick={sellAmount}
+      onClick={addAmountLine}
     >
       <Calculator aria-hidden="true" />
       {c.amountOnly}
@@ -416,11 +419,11 @@ function Selling({
             <GoldLink />
           </>
         ) : (
-          <p>{goods.length ? p.empty : c.amountOnlyHint}</p>
+          <p>{goods.length && !noTrade ? p.empty : c.amountOnlyHint}</p>
         )
       }
       close={narrow ? () => setSheet(false) : undefined}
-      onAmount={sellAmount}
+      onAmount={addAmountLine}
       onEmptied={(before: WebSale) =>
         toast.push(c.billEmptied, "success", {
           label: edit("undo"),
@@ -510,6 +513,17 @@ function Selling({
       <div className="stock-sell">
         <section className="stock-goods" aria-labelledby="stock-heading">
           {top}
+          {noTrade && !inventory.failed && !inventory.goldLoading && !locked.trade && (
+            <Notice>
+              {inventory.goldUnknown ? (
+                <button type="button" className="workspace-button" onClick={refreshWebProDisplays}>
+                  {noTrade}
+                </button>
+              ) : (
+                noTrade
+              )}
+            </Notice>
+          )}
           {blank ? (
             <Empty
               icon="bill"
@@ -677,19 +691,25 @@ function Selling({
           {billPane}
         </StockBillSheet>
       )}
-      {task && (
-        <StockEditor
-          {...{ task, stock, ledger, members, online, photo }}
-          onTask={setTask}
-          onSaved={(record) => {
-            // It stands alone in the list now, so Enter sells it.
-            if (record.kind !== "product") return;
-            setCategory("");
-            setQuery(record.sku || record.name);
-            window.setTimeout(() => searchField()?.focus());
-          }}
-        />
-      )}
+      <StockUnsure
+        {...{ ledger, inventory, photo }}
+        open={!!task}
+        onClose={() => setTask(undefined)}
+      >
+        {task && (
+          <StockEditor
+            {...{ task, stock, ledger, members, online, photo }}
+            onTask={setTask}
+            onSaved={(record) => {
+              // It stands alone in the list now, so Enter sells it.
+              if (record.kind !== "product") return;
+              setCategory("");
+              setQuery(record.sku || record.name);
+              window.setTimeout(() => searchField()?.focus());
+            }}
+          />
+        )}
+      </StockUnsure>
     </>
   );
 }

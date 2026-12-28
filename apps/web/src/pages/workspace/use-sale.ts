@@ -1,13 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "../../lib/i18n";
 import { calculateBill, stockTotal, type Product } from "../../lib/mobile-domain";
-import {
-  billRateCurrencies,
-  emptySale,
-  saleTotals,
-  settleSale,
-  type SaleBill,
-} from "../../lib/mobile-sale";
+import { billRateCurrencies, emptySale, saleTotals, type SaleBill } from "../../lib/mobile-sale";
 import { WebApiError, type WebSession } from "../../lib/web-auth";
 import type { WebLedger } from "../../lib/web-ledger";
 import { WebLedgerError } from "../../lib/web-ledger-protocol";
@@ -23,13 +17,15 @@ import {
   posCustomers,
   pricedPOSDraft,
   readPendingPOSCheckout,
+  saleKey as saleKeyOf,
 } from "./inventory-pos-model";
 import { localDateValue } from "./model";
 import { saleBoard } from "./rates-model";
 import {
+  currentSale,
   lineKey,
+  openSale,
   prepareSale,
-  readSale,
   saleParts,
   type Paid,
   type SaleProblem,
@@ -47,6 +43,7 @@ export function useSale({
   session,
   products = nothing,
   records,
+  noTrade,
   onSaved,
   onDenied,
   onRefresh,
@@ -55,6 +52,8 @@ export function useSale({
   session: WebSession;
   products?: readonly Product[];
   records?: ReadonlyMap<string, Transaction>;
+  /** Why this person can't sell products now, if so. */
+  noTrade?: string;
   onSaved: (rows: Transaction[]) => void;
   onDenied: () => void;
   onRefresh: () => void;
@@ -64,11 +63,12 @@ export function useSale({
   const { on: ratesOn, rates } = useRates();
   const currencies = posCurrencies(ledger);
   const pendingKey = pendingPOSKey(session.account_id, ledger.vault_id);
-  const saleKey = posCartKey(session.account_id, ledger.vault_id);
+  const saleKey = saleKeyOf(session.account_id, ledger.vault_id);
   const [initial] = useState(() => {
     try {
       const pending = readPendingPOSCheckout(window.sessionStorage, pendingKey);
-      return { pending, sale: readSale(window.sessionStorage, saleKey, currencies) };
+      const oldKey = posCartKey(session.account_id, ledger.vault_id);
+      return { pending, sale: openSale(window.sessionStorage, saleKey, oldKey, currencies) };
     } catch {
       return { pending: null, sale: emptySale(), unavailable: true };
     }
@@ -82,13 +82,14 @@ export function useSale({
   const [saving, setSaving] = useState<Paid | "again">();
   const [changedPrices, setChangedPrices] = useState<string[]>([]);
   const last = useRef<SaleBill>(undefined);
+  if (!ratesOn) last.current = undefined;
   const sending = useRef<AbortController | null>(null);
   useEffect(() => () => sending.current?.abort(), []);
 
   // While it is being saved its goods already leave the stock. It rests until then.
   const settled = useMemo(
-    () => (saving || pending ? undefined : settleSale(kept, products)),
-    [saving, pending, kept, products],
+    () => (saving || pending ? undefined : currentSale(kept, products, currencies, ratesOn)),
+    [saving, pending, kept, products, currencies.join(), ratesOn],
   );
   const sale: WebSale = settled?.sale ?? kept;
   useEffect(() => {
@@ -236,7 +237,7 @@ export function useSale({
         priced,
         day,
         { how: "cash" },
-        { products, currencies, people, records, lang },
+        { products, currencies, people, records, noTrade, lang },
       );
       if ("problem" in ready) setProblem(ready.problem);
       return !("problem" in ready);
@@ -247,7 +248,7 @@ export function useSale({
         priced,
         localDateValue(),
         { how, paid, by },
-        { products, currencies, people, records, lang },
+        { products, currencies, people, records, noTrade, lang },
       );
       if ("problem" in ready) return setProblem(ready.problem);
       const { changes } = ready;

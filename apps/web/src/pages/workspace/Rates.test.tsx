@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { ReactNode } from "react";
+import { isValidElement, type ComponentProps, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import { ToastProvider } from "../../components/Toast";
@@ -184,6 +184,39 @@ test("a customer with several currencies gets the same total below them, only on
     /^All in AFN You owe them ≈ 12,515 AFN At the middle price/,
   );
   assert.equal(text(render(<PersonTotal balances={balances.slice(0, 1)} />, { rates })), "");
+});
+
+test("a rate that is typed with Persian digits is shown with English ones", () => {
+  // Runs the field inside another component, which types into it once.
+  function typed(text: string) {
+    let sent = "";
+    let shown: unknown;
+    let done = false;
+    const props = {
+      currency: "AFN",
+      code: "USD",
+      hint: "",
+      onChange: (rate: string) => (sent = rate),
+    };
+    const input = (node: ReactNode): ReactElement<ComponentProps<"input">> | undefined => {
+      if (Array.isArray(node)) return node.map(input).find(Boolean);
+      if (!isValidElement<{ children?: ReactNode }>(node)) return;
+      return node.type === "input" ? (node as never) : input(node.props.children);
+    };
+    function Probe() {
+      const { props: field } = input(RateField({ ...props, rate: sent }))!;
+      if (!done) {
+        done = true;
+        field.onChange!({ currentTarget: { value: text } } as never);
+      }
+      shown = field.value;
+      return null;
+    }
+    render(<Probe />, { rates: null });
+    return [sent, shown];
+  }
+  assert.deepEqual(typed("70.5"), ["1/70.5", "70.5"]);
+  assert.deepEqual(typed("۷۰٫۵"), ["1/70.5", "70.5"]);
 });
 
 test("prices only offer themselves beside a field, and never fill it in", () => {

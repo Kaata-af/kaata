@@ -65,6 +65,10 @@ export function useInventory(vaultID: string, enabled: boolean, online = true, r
     access,
     manageRequiresGold: plan === "free" && inventorySeatAccess(seat, true).manage,
     useRequiresGold: plan === "free" && inventorySeatAccess(seat, true).use,
+    /** Whether this person has Gold isn't known yet, and selling depends on it. */
+    goldLoading: plan === "loading" && inventorySeatAccess(seat, true).use,
+    /** It could not be found out. */
+    goldUnknown: plan === "unavailable" && inventorySeatAccess(seat, true).use,
     view,
     records,
     supportsAdjustmentUndo: !!about?.supportsAdjustmentUndo,

@@ -15,6 +15,7 @@ import {
   type Product,
 } from "../../lib/mobile-domain";
 import {
+  addAmount,
   billRateCurrencies,
   emptySale,
   lineOf,
@@ -28,7 +29,12 @@ import type { WebPerson } from "../../lib/web-ledger";
 import type { Transaction, TransactionChange } from "../../lib/web-transactions";
 import { badRate } from "./exchange-quote";
 import { posCopy } from "./inventory-pos-copy";
-import { posSaleChange, prepareSplitPOS, splitPOSDrafts } from "./inventory-pos-model";
+import {
+  currencyParts,
+  posSaleChange,
+  prepareSplitPOS,
+  splitPOSDrafts,
+} from "./inventory-pos-model";
 import { ratesCopy } from "./rates-copy";
 import { stockWebCopy } from "./stock-web-copy";
 
@@ -39,8 +45,9 @@ export type Paid = "cash" | "online" | "account";
 export type WebSale = SaleBill & {
   /** Every product is paid in its own currency. */
   splitPayment?: boolean;
-  /** Prices that were written in such a bill, by product and size. */
-  splitPrices?: Record<string, string>;
+  /** Prices that were written in such a bill, by product and size. Each one only counts in
+   *  the currency it was written in. */
+  splitPrices?: Record<string, { price: string; currency: string }>;
 };
 /** What stops the sale, and the place where it can be put right. */
 export type SaleProblem = {
@@ -97,9 +104,131 @@ export const nameLine = (sale: WebSale, key: number, name: string, lang: Lang): 
   ),
 });
 
+/** What was written for the lines of a split bill. Once a product has another currency, its
+ *  price has to be written again. */
+const writtenPrices = (sale: WebSale) =>
+  new Map(
+    sale.items.flatMap((line) => {
+      const written = sale.splitPrices?.[lineKey(line)];
+      if (!written) return [];
+      return [[lineKey(line), written.currency === line.catalog?.currency ? written.price : ""]];
+    }),
+  );
+
 /** One bill for each currency, or none when the whole bill has only one. */
 export const saleParts = (sale: WebSale, currencies: readonly string[]) =>
-  splitPOSDrafts(sale, currencies, new Map(Object.entries(sale.splitPrices ?? {})));
+  splitPOSDrafts(sale, currencies, writtenPrices(sale));
+
+/** One more line for an amount without a product. It has no currency of its own, so in a
+ *  split bill it would put everything into one currency without a word. */
+export function sellAmount(
+  sale: WebSale,
+  currencies: readonly string[],
+  lang: Lang,
+): { sale: WebSale; key: number } | { problem: string } {
+  if (sale.splitPayment && saleParts(sale, currencies).length > 1)
+    return { problem: stockWebCopy[lang].amountOneCurrency };
+  const { sale: next, key } = addAmount(sale, billBookCopy[lang].amount, currencies[0] ?? "");
+  return key === null ? { problem: posCopy[lang].limit } : { sale: next, key };
+}
+
+export const writeSplitPrice = (
+  sale: WebSale,
+  line: WebSale["items"][number],
+  price: string,
+  currency: string,
+): WebSale => ({
+  ...sale,
+  splitPrices: { ...sale.splitPrices, [lineKey(line)]: { price, currency } },
+});
+
+/** The whole bill in its one currency again. A price that was written in that currency
+ *  stays. In any other one it isn't converted: the line asks for its price, and what was
+ *  written comes back when the bill is split again. */
+export function joinSale(sale: WebSale): WebSale {
+  const written = writtenPrices(sale);
+  const splitPrices = { ...sale.splitPrices };
+  const items = sale.items.map((line) => {
+    const price = written.get(lineKey(line));
+    if (price === undefined) return line;
+    const same = line.catalog?.currency === sale.currency;
+    if (same) delete splitPrices[lineKey(line)];
+    else if (line.priceOverride && line.price) return line;
+    return { ...line, price: same ? price : "", priceOverride: true };
+  });
+  return { ...sale, items, splitPayment: undefined, splitPrices };
+}
+
+/** A split bill that has only one currency left is an ordinary bill in that currency, at the
+ *  prices that stood there. */
+function settleSplit(sale: WebSale, currencies: readonly string[]): WebSale {
+  if (!sale.splitPayment) return sale;
+  const parts = currencyParts(sale, currencies, writtenPrices(sale));
+  if (parts.length > 1) return sale;
+  if (!parts.length) return sale.items.length ? joinSale(sale) : sale;
+  const [{ currency, items }] = parts;
+  const same = currency === sale.currency;
+  return {
+    ...sale,
+    currency,
+    items,
+    rates: same ? sale.rates : undefined,
+    paid: same ? sale.paid : null,
+    splitPayment: undefined,
+    splitPrices: undefined,
+  };
+}
+
+/** Nothing is converted while exchange rates are off. A rate from before goes, and what it
+ *  had priced asks for a price. */
+function withoutRates(sale: WebSale): WebSale {
+  if (!sale.rates) return sale;
+  const items = sale.items.map((line) =>
+    line.catalog && line.catalog.currency !== sale.currency && !line.priceOverride && line.price
+      ? { ...line, price: "" }
+      : line,
+  );
+  return { ...sale, items, rates: undefined };
+}
+
+/** The bill as the products, the currencies and the rates of the kaata are now. Without a
+ *  change it is the same bill. */
+export function currentSale(
+  sale: WebSale,
+  products: readonly Product[],
+  currencies: readonly string[],
+  ratesOn: boolean,
+) {
+  const now = settleSale(ratesOn ? sale : withoutRates(sale), products);
+  return { ...now, sale: settleSplit(now.sale, currencies) };
+}
+
+/** The bill that this tab kept. One of the old page goes on here, and is taken from there so
+ *  that it can't be sold a second time. */
+export function openSale(
+  storage: Pick<Storage, "getItem" | "setItem" | "removeItem">,
+  key: string,
+  oldKey: string,
+  currencies: readonly string[],
+): WebSale {
+  if (storage.getItem(key) === null) {
+    const old = readSale(storage, oldKey, currencies);
+    if (old.items.length) {
+      // There a price that was written had no currency beside it. It was the product's.
+      const splitPrices = Object.fromEntries(
+        old.items.flatMap((line) => {
+          const price: unknown = old.splitPrices?.[lineKey(line)];
+          return typeof price === "string"
+            ? [[lineKey(line), { price, currency: line.catalog?.currency ?? "" }]]
+            : [];
+        }),
+      );
+      storage.setItem(key, JSON.stringify({ ...old, splitPrices }));
+      storage.removeItem(oldKey);
+    }
+  }
+  return readSale(storage, key, currencies);
+}
 
 export function readSale(
   storage: Pick<Storage, "getItem">,
@@ -137,6 +266,8 @@ type Book = {
   people: readonly WebPerson[];
   /** Without them the number comes from the sale itself. */
   records?: ReadonlyMap<string, Transaction>;
+  /** Why this person can't sell products now. An amount alone can still be sold. */
+  noTrade?: string;
   lang: Lang;
 };
 
@@ -165,11 +296,12 @@ export function prepareSale(
   priced: WebSale,
   day: string,
   { how, paid = "0", by = "cash" }: { how: Paid; paid?: string; by?: "cash" | "bank" },
-  { products, currencies, people, records, lang }: Book,
+  { products, currencies, people, records, noTrade, lang }: Book,
 ): { changes: TransactionChange[] } | { problem: SaleProblem } {
   const b = billBookCopy[lang];
   const p = posCopy[lang];
   const stop = (text: string, more?: Omit<SaleProblem, "text">) => ({ problem: { text, ...more } });
+  if (noTrade && priced.items.some((line) => line.productId)) return stop(noTrade);
   const { gone } = settleSale(priced, products);
   if (gone) return stop(`${catalogCopy[lang].missing}: ${gone.name}`, { line: gone.key });
   const number = priced.numbered ? toAsciiDigits(priced.number.trim()) : undefined;
@@ -202,7 +334,7 @@ export function prepareSale(
       currencies,
       people,
       records?.values(),
-      new Map(Object.entries(priced.splitPrices ?? {})),
+      writtenPrices(priced),
     );
     if ("changes" in prepared) return named(prepared.changes);
     const { error, line } = prepared;

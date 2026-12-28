@@ -10,6 +10,16 @@ const words = {
     "For “On account”, the whole bill has to be in one currency.",
     "د «د پېرودونکي پر حساب» لپاره باید ټول بل په یوه اسعار وي.",
   ],
+  amountOneCurrency: [
+    "برای «فروش بدون جنس» باید همهٔ بل به یک ارز باشد.",
+    "For “Sell without a product”, the whole bill has to be in one currency.",
+    "د «بې توکي پلور» لپاره باید ټول بل په یوه اسعار وي.",
+  ],
+  savedBefore: [
+    "این قبلاً ذخیره شده بود و بعد از آن تغییر کرده است.",
+    "This was already saved, and changed since.",
+    "دا له مخکې خوندي شوی و او وروسته بدل شوی دی.",
+  ],
   tooMany: [
     "مقدار این جنس در بل خیلی زیاد می‌شود.",
     "That is too much of this product for one bill.",

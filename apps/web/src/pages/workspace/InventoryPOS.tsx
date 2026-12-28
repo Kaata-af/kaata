@@ -117,8 +117,10 @@ export function saleRefusal(cause: unknown, retry: boolean, lang: Lang) {
       ["bill_entry_rejected", [422, posCopy[lang].balanceRejected]],
       ["pro_required", [403, c.goldRequired]],
     ]).get(code);
-    const definitive = final?.[0] === status;
-    const message = definitive ? final[1]
+    const known = final?.[0] === status;
+    // The server looked for this very sale and has nothing of it.
+    const definitive = known || (status === 409 && cause.details?.not_saved === true);
+    const message = known ? final[1]
       : status === 401 ? c.sessionEnded
       : status === 403 ? c.forbidden
       : status === 409 ? inventoryCopy[lang].conflict

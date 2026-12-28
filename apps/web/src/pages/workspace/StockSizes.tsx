@@ -60,8 +60,10 @@ import { useArmedPress } from "./armed-press";
 import { workspaceCopy } from "./copy";
 import { inventoryCopy } from "./inventory-copy";
 import { priceText } from "./inventory-list";
-import { Chips, numberText, StockDialog, StockMoney, useStockWords } from "./StockParts";
+import { numberText } from "./model";
+import { Chips, StockDialog, StockMoney, useStockWords } from "./StockParts";
 import { Fields } from "./StockMove";
+import { arrivedStock } from "./stock-sending";
 import { stockWebCopy } from "./stock-web-copy";
 import { TallyDialog, type FormLine } from "./TallyFields";
 import { useTallyWords } from "./tally-words";
@@ -88,6 +90,7 @@ type Props = {
   records?: ReadonlyMap<string, InventoryRecord>;
   transactions?: ReadonlyMap<string, Transaction>;
   onSaved: (saved: InventoryRecord, sent: boolean) => void;
+  onBefore: () => void;
   onRefresh: () => void;
   onClose: () => void;
 };
@@ -127,6 +130,7 @@ function SizesForm({
   records,
   transactions,
   onSaved,
+  onBefore,
   onRefresh,
   onClose,
 }: Props) {
@@ -141,12 +145,11 @@ function SizesForm({
   const { busy, error, setError, again, save } = useOneSave({
     session,
     ledger,
+    base: base.mutation_id,
     send: (place, change: InventoryChange) => saveStock(place, change, base, base.name),
-    arrived(change) {
-      const row = records?.get(`product:${change.id}`);
-      return row?.mutation_id === change.mutation_id ? row : undefined;
-    },
+    arrived: (change) => arrivedStock(change, records),
     onSaved,
+    onBefore,
     onRefresh,
   });
   const changed = !busy && !again && live.mutation_id !== base.mutation_id;

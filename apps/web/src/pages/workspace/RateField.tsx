@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useI18n } from "../../lib/i18n";
 import { badRate, quote, quotedRate, quoteUnit } from "./exchange-quote";
+import { numberText } from "./model";
 import { RateSuggestion } from "./RateSuggestion";
 import { ratesCopy } from "./rates-copy";
 
@@ -58,8 +59,9 @@ export function RateField({
             aria-invalid={invalid}
             disabled={disabled}
             onChange={(event) => {
-              setTyped(event.currentTarget.value);
-              onChange(quotedRate(currency, code, event.currentTarget.value, rate));
+              const text = numberText(event.currentTarget.value);
+              setTyped(text);
+              onChange(quotedRate(currency, code, text, rate));
             }}
           />
           <span dir="ltr">{asked.other}</span>
