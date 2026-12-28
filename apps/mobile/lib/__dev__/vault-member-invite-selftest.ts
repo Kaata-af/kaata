@@ -44,6 +44,8 @@ function fixture(
     reply: ReturnType<typeof deferred<any>>;
   }> = [];
   const links: Array<{ vault: string; input: any; session: any }> = [];
+  const rosterReads: string[] = [];
+  let delayLink: Promise<void> | undefined;
   const copies: string[] = [];
   const shares: unknown[] = [];
   const remembered: Array<{ vault: string; rows: any[] }> = [];
@@ -128,6 +130,7 @@ function fixture(
       },
       "../../lib/members-store": {
         membersChanged: () => {},
+        refreshMembers: async (id: string) => { rosterReads.push(id); },
         peekMembers: () => options.known ?? null,
         noteInvitations: async (vault: string, _: unknown, change: (rows: any[]) => any[]) => {
           remembered.push({ vault, rows: change([]) });
@@ -242,6 +245,7 @@ function fixture(
           registered ? [{ vault_id: vault, name: `Shop ${vault}`, role: actorRole }] : [],
         createVaultInvite: async (id: string, input: any, session: any) => {
           links.push({ vault: id, input, session });
+          await delayLink;
           return {
             invite_url: "https://kaata.af/invite/secret",
             invite_email: "",
@@ -318,6 +322,8 @@ function fixture(
     pick,
     writes,
     links,
+    rosterReads,
+    delayLink: (wait: Promise<void>) => { delayLink = wait; },
     copies,
     shares,
     remembered,
@@ -892,6 +898,19 @@ async function main() {
     assert.ok(copy);
     await copy.props.onPress();
     assert.deepEqual(f.copies, ["https://kaata.af/invite/secret"]);
+    const late = fixture();
+    await late.settle();
+    late.openLink();
+    const gate = deferred<void>();
+    late.delayLink(gate.promise);
+    const request = late.button("invite.link.create").props.onPress();
+    await late.settle();
+    assert.equal(late.links.length, 1);
+    late.hooks.unmount();
+    gate.resolve();
+    await request;
+    assert.deepEqual(late.rosterReads, [late.links[0].vault], "Members sees the new link after Back");
+    assert.deepEqual(late.messages, []);
     assert.equal(f.writes.length, 0);
   }
   console.log(

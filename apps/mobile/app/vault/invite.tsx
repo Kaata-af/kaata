@@ -52,7 +52,7 @@ import { fonts, sansLineHeight } from "../../lib/fonts";
 import { getBillLanguage } from "../../lib/bill-link-settings";
 import { resolveShareLang, t, tIn, type LocaleCode } from "../../lib/i18n";
 import { memberRoleName, membersText } from "../../lib/members-copy";
-import { membersChanged, noteInvitations, peekMembers } from "../../lib/members-store";
+import { membersChanged, noteInvitations, peekMembers, refreshMembers } from "../../lib/members-store";
 import { icon, radius } from "../../lib/tokens";
 import { useVaultPermission, useVaultRole } from "../../lib/use-vault-role";
 import { useLedgerRefresh } from "../../lib/ledger-events";
@@ -625,6 +625,12 @@ export default function VaultInviteScreen() {
         session,
       );
       membersChanged();
+      // Back can put Members in front before this reply. Only the roster
+      // supplies the invitation id. Never cache the secret URL in its place.
+      if (!scopeCurrent(target)) {
+        void refreshMembers(vaultId, false).catch(() => membersChanged());
+        return;
+      }
       await applyForCurrentSession(session, async () => {
         if (!scopeCurrent(target)) return;
         setResult({ ...r, role, customName: custom?.name });
