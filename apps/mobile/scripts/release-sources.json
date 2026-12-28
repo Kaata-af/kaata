@@ -29,5 +29,11 @@
       "sha256": "6b8fff94e7e87f168da74f36d7b384047030819ce77a462d87bf4f2d79b4cfcc",
       "easBuildId": "a1bd6fc1-06fe-4932-9b21-0cbe9f23f931"
     }
+  },
+  {
+    "version": "3.3.0",
+    "commit": "b22d0251d35e5d77a14fff9c6df255859015cc5d",
+    "androidCode": 118,
+    "iosBuild": "79"
   }
 ]
