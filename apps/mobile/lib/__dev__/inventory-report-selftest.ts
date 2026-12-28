@@ -109,6 +109,15 @@ assert.equal(
     .rows[0][1],
   "1 carton + 177 piece",
 );
+// A cost that nobody wrote is a dash, not "— / carton".
+assert.deepEqual(
+  [18000, 0].map(
+    (cost_minor) =>
+      buildInventoryReport({ ...input, kind: "value", products: [{ ...carton, cost_minor }] })
+        .rows[0][2],
+  ),
+  ["180 AFN / carton", "—"],
+);
 const large = { ...product, on_hand_milli: 999999500, cost_minor: 999999999999 };
 assert.deepEqual(inventoryValues([large]), [
   { currency: "AFN", valueMinor: null, incomplete: true },

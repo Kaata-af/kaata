@@ -150,7 +150,7 @@ export function buildInventoryReport({
         name(p),
         // «زیر صفر 6 دانه», as everywhere else. A minus changes its side with the language.
         isBelowZero(p) ? balanceText(locale, p, p.on_hand_milli) : units(p.on_hand_milli, p),
-        money(p.cost_minor || null, p.currency) + (p.sizes ? " / " + p.unit : ""),
+        money(p.cost_minor || null, p.currency) + (p.sizes && p.cost_minor ? " / " + p.unit : ""),
         money(value, p.currency),
       ]);
     }
