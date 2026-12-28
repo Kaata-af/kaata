@@ -1,0 +1,18 @@
+[
+ {"from":"IRR","rows":[
+ {"id":"a","unit":"IRR","minor":12500,"side":"give","group":"ali"},
+ {"id":"b","unit":"IRT","minor":45,"side":"give","group":"ali"},
+ {"id":"c","unit":"IRR","minor":120,"side":"receive","group":"mary"},
+ {"id":"d","unit":"AFN","minor":51,"side":"give","group":"mary"},
+ {"id":"day","unit":"IRR","minor":100,"side":"opening","group":"01"},
+ {"id":"bill","unit":"IRR","minor":230,"side":"in","group":"01"},
+ {"id":"count","unit":"IRR","minor":0,"side":"counted","group":"01"},
+ {"id":"fee","unit":"IRR","minor":20,"side":"out","group":"02"},
+ {"id":"price","unit":"IRR","minor":10}],
+ "minor":[1250,45,12,51,10,23,0,2,1],"blocks":[],
+ "totals":{"collect":"12950","pay":"120","expected/01":"330","difference/01":"-330","carry/02":"-20"}},
+ {"from":"IRT","rows":[{"id":"limit","unit":"IRT","minor":99999999999}],"minor":[999999999990],"blocks":[]},
+ {"from":"IRR","rows":[{"id":"line","unit":"IRR","minor":123}],"minor":[123],"blocks":["fraction"]},
+ {"from":"IRT","rows":[{"id":"cost","unit":"IRT","minor":100000000000}],"minor":[100000000000],"blocks":["range"]},
+ {"from":"IRR","rows":[{"id":"a","unit":"IRR","minor":100,"side":"give","group":"a"},{"id":"b","unit":"IRT","minor":10,"side":"receive","group":"a"}],"minor":[10,10],"blocks":["opposite"],"totals":{"collect":"100","pay":"100"}}
+]

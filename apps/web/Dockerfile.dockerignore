@@ -9,6 +9,7 @@
 !apps/_shared/brand-palette.json
 !apps/mobile/
 !apps/mobile/lib/
+!apps/mobile/lib/rial-toman.ts
 !apps/mobile/lib/currency-catalog.ts
 !apps/mobile/lib/vault-preferences-model.ts
 !apps/mobile/lib/customer-list-preferences.ts
