@@ -112,7 +112,7 @@ async function exercise() {
   } else {
     const { vault, request, product } = JSON.parse(fs.readFileSync(fixture, "utf8"));
     assert.deepEqual(await pending(), request);
-    assert.equal((await sql.getFirstAsync("SELECT count(*) AS n FROM schema_migrations")).n, 73);
+    assert.equal((await sql.getFirstAsync("SELECT count(*) AS n FROM schema_migrations")).n, 74);
     await assert.rejects(
       store.readTransactions(session, vault, true),
       store.TransactionAccessError,

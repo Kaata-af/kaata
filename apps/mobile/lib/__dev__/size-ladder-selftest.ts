@@ -148,6 +148,25 @@ assert.equal(plain(countOf("en", "بوجی", 2000)), "2 بوجی", "a typed name
     }
 }
 
+// An English phone with Dari units showed "دانه19 ,1 کارتن". Between left-to-right marks
+// each number belongs to the unit behind it, and every Dari word is turned by itself.
+{
+  const goods = {
+    ...eggs,
+    unit: "دانه",
+    sizes: [
+      { id: randomUUID(), name: "دانه", factor: 1 },
+      { id: randomUUID(), name: "کارتن", factor: 180 },
+    ],
+  };
+  const mark = "\u200e";
+  assert.equal(
+    stockText("en", goods, 199000),
+    `${mark}${mark}1\u00a0کارتن${mark}, ${mark}19\u00a0دانه${mark}${mark}`,
+  );
+  assert.equal(plain(balanceText("en", goods, -199000)), "Below zero 1 کارتن, 19 دانه");
+}
+
 // Opening what is saved gives the same ladder back, and the ends come off again.
 const again = openLadder({ ...eggs, sizes }, randomUUID);
 assert.deepEqual(again.steps, ["6", "30"]);
