@@ -278,7 +278,7 @@ export function StockForm({
   // Its photo was changed by somebody else, so there is nothing left to send again.
   const photoLeft = !!kept && !again;
   const line: FormLine =
-    !canWrite && !kept
+    !canWrite && !kept && !again
       ? { text: w.forbidden, alert: true }
       : changed
         ? { text: words.edit("changedSince"), alert: true }

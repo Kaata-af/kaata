@@ -8,6 +8,7 @@ import { WebApiError, type WebSession } from "../../lib/web-auth";
 import type { WebLedger } from "../../lib/web-ledger";
 import { workspaceCopy } from "./copy";
 import { saveFailure } from "./stock-save";
+import { stockWebCopy } from "./stock-web-copy";
 import { StockCorrect, StockTrade } from "./StockMove";
 
 const languages: Lang[] = ["en", "fa", "ps"];
@@ -90,6 +91,13 @@ test("gold and silver are sold here, at the price of the day", () => {
   const text = read(trade("en", ring, "sale"));
   assert.match(text, /^Sell Ring/);
   assert.match(text, /After saving piece 14 13/);
+  // For afghani or on account it is written somewhere else, and the page says where.
+  for (const lang of languages) {
+    const said = stockWebCopy[lang].metalElsewhere;
+    assert.ok(read(trade(lang, ring, "sale")).includes(said), lang);
+    assert.ok(!read(trade(lang, ring)).includes(said), lang);
+    assert.ok(!read(trade(lang, flour, "sale")).includes(said), lang);
+  }
 });
 
 test("a count starts with what Kaata has, and then there is nothing to save", () => {

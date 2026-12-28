@@ -33,7 +33,10 @@ import { isTransferAccount } from "../../lib/web-transfer";
 import { posSaleChange } from "./inventory-pos-model";
 import { WebApiError } from "../../lib/web-auth";
 import { WebLedgerError } from "../../lib/web-ledger-protocol";
+import { saleRefusal, savedBefore } from "./sale-refusal";
+import { stockWebCopy } from "./stock-web-copy";
 import { notKept } from "./unsent-copy";
+import { useToast } from "../../components/Toast";
 import { confirmsTransaction, type Transaction, type TransactionChange } from "../../lib/web-transactions";
 import {
   accountEffect,
@@ -75,6 +78,7 @@ export function BillDialog({ row, ...place }: TransactionFormProps & { row: Tran
   const { onClose, onSaved, onRefresh } = place;
   const { lang } = useI18n();
   const words = useTallyWords();
+  const toast = useToast();
   const c = workspaceCopy[lang];
   const t = transactionsCopy[lang];
   const p = posCopy[lang];
@@ -175,8 +179,21 @@ export function BillDialog({ row, ...place }: TransactionFormProps & { row: Tran
           if (!controller.signal.aborted) onSaved(saved, saved.revision > 0);
         } catch (cause) {
           if (controller.signal.aborted) return;
+          if (savedBefore(cause)) {
+            // It arrived the first time, and somebody changed it since.
+            toast.push(stockWebCopy[lang].savedBefore, "success");
+            onRefresh();
+            return onClose();
+          }
           const unkept = notKept(cause, lang);
-          if (unkept || cause instanceof WebLedgerError ||
+          // A refusal of the second try says nothing about the first one, unless the server
+          // looked for it.
+          const refused = newRetry && saleRefusal(cause, true, lang);
+          if (refused?.clear) {
+            setNewRetry(null);
+            setError(refused.message);
+          } else if (newRetry) setError(t.uncertain);
+          else if (unkept || cause instanceof WebLedgerError ||
             (cause instanceof WebApiError && cause.status >= 400 && cause.status < 500)) {
             setNewRetry(null);
             setError(unkept ?? c.saveError);

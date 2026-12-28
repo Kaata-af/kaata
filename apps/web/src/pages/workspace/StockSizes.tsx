@@ -202,26 +202,29 @@ function SizesForm({
     setError("");
     setAsked(next);
   }
-  const line: FormLine = !canWrite
-    ? { text: w.forbidden, alert: true }
-    : changed
-      ? { text: words.edit("changedSince"), alert: true }
-      : error
-        ? { text: error, alert: true }
-        : mispriced.size
-          ? { text: catalogCopy[lang].invalidPrice, alert: true }
-          : lost
-            ? {
-                text: say(lang, "sizeGone", {
-                  what: `${
-                    lost.kind === "adjustment" || lost.kind === "private" || lost.kind === "shared"
-                      ? catalogCopy[lang][lost.kind]
-                      : transactionsCopy[lang][lost.kind]
-                  } · ${words.date(transactionTime(lost.date))}`,
-                }),
-                alert: true,
-              }
-            : { text: "" };
+  const line: FormLine =
+    !canWrite && !again
+      ? { text: w.forbidden, alert: true }
+      : changed
+        ? { text: words.edit("changedSince"), alert: true }
+        : error
+          ? { text: error, alert: true }
+          : mispriced.size
+            ? { text: catalogCopy[lang].invalidPrice, alert: true }
+            : lost
+              ? {
+                  text: say(lang, "sizeGone", {
+                    what: `${
+                      lost.kind === "adjustment" ||
+                      lost.kind === "private" ||
+                      lost.kind === "shared"
+                        ? catalogCopy[lang][lost.kind]
+                        : transactionsCopy[lang][lost.kind]
+                    } · ${words.date(transactionTime(lost.date))}`,
+                  }),
+                  alert: true,
+                }
+              : { text: "" };
   return (
     <TallyDialog
       className={`stock-move ${line.text ? "" : "stock-move-quiet"}`}

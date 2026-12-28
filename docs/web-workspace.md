@@ -221,7 +221,7 @@ Open **Inventory → Point of sale**. It needs [Kaata Gold](web-pro.md) and perm
 
 One request saves the sale, the stock movement and any balance due. Cash goes into the Cash book. The unit cost is saved with each line, so a later price change leaves the profit of older sales alone. To change the items or price of a saved sale, delete it in Daybook and sell again. Deleting returns the goods to stock and removes the linked debt.
 
-If the reply is lost, the tab keeps the sale and locks the cart. **Check sale** sends the same sale again, so it can't be recorded twice.
+If the reply is lost, the tab keeps the sale and locks the cart. **Check sale** sends the same sale again, so it can't be recorded twice. Opening another page doesn't stop a sale that is being saved.
 
 ## Change the currency of a balance
 

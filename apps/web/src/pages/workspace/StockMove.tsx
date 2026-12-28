@@ -4,6 +4,7 @@ import { ArrowLeft, ArrowRight } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   convertMilli,
+  isMetal,
   metalUnitLabel,
   originalFactor,
   suggestPriceMinor,
@@ -43,6 +44,7 @@ import { DateField } from "./DateField";
 import { priceText } from "./inventory-list";
 import { localDateValue, numberText } from "./model";
 import { arrivedStock, arrivedTrade } from "./stock-sending";
+import { stockWebCopy } from "./stock-web-copy";
 import { Chips, StockLeft, StockMoney, Stepper, useStockWords } from "./StockParts";
 import { TallyDialog, type FormLine } from "./TallyFields";
 import { useTallyWords } from "./tally-words";
@@ -149,9 +151,10 @@ export function StockTrade({
       return setError(unsentCopy[lang].currencyOff);
     void sending.save(transactionChange(null, input));
   }
+  // The refresh after a lost answer often fails too. That takes no right away.
   const line: FormLine = changed
     ? { text: words.edit("changedSince"), alert: true }
-    : !canWrite
+    : !canWrite && !again
       ? { text: w.forbidden, alert: true }
       : { text: error, alert: !!error };
   return (
@@ -159,7 +162,7 @@ export function StockTrade({
       className={moveClass(line)}
       title={kind === "sale" ? c.sell : c.buy}
       submit={busy ? w.saving : again ? w.retry : c.save}
-      ready={canWrite && !changed}
+      ready={!!again || (canWrite && !changed)}
       busy={busy}
       touched={!!again || JSON.stringify(draft) !== JSON.stringify(start.draft)}
       line={line}
@@ -231,6 +234,9 @@ export function StockTrade({
       <After product={product} after={result.after} label={c.total}>
         {result.total !== null && <StockMoney minor={result.total} currency={product.currency} />}
       </After>
+      {kind === "sale" && isMetal(product.currency) && (
+        <p className="tally-form-help">{stockWebCopy[lang].metalElsewhere}</p>
+      )}
     </TallyDialog>
   );
 }
