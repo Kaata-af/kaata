@@ -30,6 +30,8 @@ import {
   normalizeWebAuthReturn,
   webAuthPath,
 } from "../../lib/web-routes";
+// Reads "?inventory=new" now. The sign-in page's address no longer has it.
+import "./stock-switch";
 
 const Auth = lazy(() => import("./Auth").then((module) => ({ default: module.WorkspaceAuth })));
 const loadLedger = () => import("./Workspace");
