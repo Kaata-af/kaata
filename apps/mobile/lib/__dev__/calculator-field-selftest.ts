@@ -118,6 +118,7 @@ assert.equal(keypad()?.nextDisabled, false);
 keypad()!.onNext();
 render();
 assert.deepEqual(changes, ["0.123456789012"]);
+assert.equal(back, 2, "Done dismisses any late keyboard focus before the modal closes");
 assert.equal(keypad(), undefined);
 
 open();

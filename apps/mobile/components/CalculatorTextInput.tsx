@@ -82,6 +82,9 @@ export const CalculatorTextInput = forwardRef<TextInputInstance, CalculatorTextI
     };
 
     function close() {
+      // A tap can focus the field after open() dismissed the previous keyboard.
+      // Blur it before Android returns focus to the underlying form.
+      Keyboard.dismiss();
       active.current = null;
       setEdit(null);
     }
