@@ -23,19 +23,20 @@ import (
 )
 
 type rialPreview struct {
-	MinimumPhone string            `json:"minimum_phone,omitempty"`
-	Phones       []rialPhone       `json:"phones,omitempty"`
-	PhonesClosed bool              `json:"phones_closed,omitempty"`
-	Change       rialChange        `json:"change"`
-	Entries      int               `json:"entries"`
-	Customers    int               `json:"customers"`
-	Records      int               `json:"records"`
-	Before       map[string]string `json:"before"`
-	After        map[string]string `json:"after"`
-	Blocks       []rt.Block        `json:"blocks"`
-	Names        map[string]string `json:"names"`
-	CanUndo      bool              `json:"can_undo"`
-	Version      int64             `json:"version"`
+	PhonesEnabled bool              `json:"phones_enabled"`
+	MinimumPhone  string            `json:"minimum_phone,omitempty"`
+	Phones        []rialPhone       `json:"phones,omitempty"`
+	PhonesClosed  bool              `json:"phones_closed,omitempty"`
+	Change        rialChange        `json:"change"`
+	Entries       int               `json:"entries"`
+	Customers     int               `json:"customers"`
+	Records       int               `json:"records"`
+	Before        map[string]string `json:"before"`
+	After         map[string]string `json:"after"`
+	Blocks        []rt.Block        `json:"blocks"`
+	Names         map[string]string `json:"names"`
+	CanUndo       bool              `json:"can_undo"`
+	Version       int64             `json:"version"`
 }
 type rialUnusedConfirmed struct{}
 
@@ -120,6 +121,7 @@ func (s *Service) prepareRial(ctx context.Context, tx pgx.Tx, vault, from string
 	settings := rialChange{Currency: cur, Default: def, Enabled: enabled}
 	preview := &rialPreview{Blocks: []rt.Block{}, Names: map[string]string{}}
 	w := &rialPlan{rialWork: rialWork{From: from, Rows: rows, Before: before, Changed: map[string]bool{}, Preview: preview, Offset: offset}, Seq: seq, Projection: &p, Backup: rialBackup{Settings: settings, Rows: map[string]rialRow{}}}
+	preview.PhonesEnabled = s.rialPhones
 	preview.MinimumPhone = minimumRialPhone
 	preview.Phones, err = rialPhones(ctx, tx, vault, seq)
 	if err != nil {

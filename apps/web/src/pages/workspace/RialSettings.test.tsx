@@ -34,9 +34,14 @@ test("preview isolates English money in all languages and warns before confirmat
     const ui = render(0);
     assert.match(ui, /<strong dir="ltr"><bdi dir="ltr">45,000,000\.1 /);
     assert.match(ui, /<bdi dir="ltr">4,500,000\.01 /);
-    if (lang === "fa") assert.ok(ui.includes("همهٔ گوشی‌ها"));
+    assert.ok(ui.includes(({en:"only on the web",fa:"فقط در وب",ps:"یوازې په وېب"})[lang]));
+    const closed = renderToStaticMarkup(<RialPreviewDetails lang={lang} vault="book" undo={false}
+      preview={{...preview, phones_closed:true, phones:[{name:"Hidden",version:"3.3.2",status:"update",last_sync:null}]}}
+      blocks={[{id:"book",reason:"phone"}]} />);
+    assert.match(closed,/role="status"/);
+    assert.doesNotMatch(closed,/Hidden|3\.3\.|role="alert"/);
     const phones = renderToStaticMarkup(<RialPreviewDetails lang={lang} vault="book" undo={false}
-      preview={{...preview, minimum_phone:"3.3.3", phones_closed:true, phones:[
+      preview={{...preview, minimum_phone:"3.3.3", phones_enabled:true, phones:[
         {name:"Owner",model:"Android",version:"3.3.1",status:"update",last_sync:"2026-12-01T10:00:00Z"},
         {name:"Editor",model:"iOS",version:"3.3.3",status:"sync",last_sync:null},
       ]}} blocks={[{id:"book",reason:"phone"}]} />);

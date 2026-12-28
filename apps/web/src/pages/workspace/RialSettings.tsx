@@ -16,7 +16,8 @@ const words = {
     saved: "واحد پول تغییر کرد.", wait: "در حال بررسی…", retry: "بررسی دوباره",
     failed: "نتیجه روشن نیست. دوباره بررسی کنید.", blocked: "پیش از تبدیل این موارد را بررسی کنید.",
     phone: "کاتا را در گوشی‌ها به‌روز یا همگام کنید.",
-    webOnly: "پیش از تبدیل، کاتا را با اینترنت در همهٔ گوشی‌ها باز کنید تا همهٔ ثبت‌ها فرستاده شوند.",
+    warning: "بعد از تبدیل، این کاتا تا نسخهٔ تازهٔ برنامه فقط در وب باز می‌شود.",
+    syncFirst: "پیش از تبدیل، کاتا را با اینترنت در همهٔ گوشی‌ها باز کنید تا همهٔ ثبت‌ها فرستاده شوند.",
     update: "کاتا را به نسخهٔ {version} یا تازه‌تر به‌روز کنید.", sync: "همگام‌سازی کنید و دوباره بررسی کنید.",
     ready: "آماده", unused: "بیش از 90 روز استفاده نشده", unknown: "نامعلوم", last: "آخرین همگام‌سازی",
     retired: "تأیید می‌کنم که دیگر از گوشی‌های غیرفعال استفاده نمی‌شود.",
@@ -41,7 +42,8 @@ const words = {
     backHint: "All Toman amounts will change to Rial, including new entries.",
     saved: "Currency changed.", wait: "Checking…", retry: "Check again", failed: "The result is uncertain. Check again.",
     blocked: "Review these items before converting.", phone: "Update or sync the listed phones.",
-    webOnly: "Before converting, open Kaata on every phone with internet and let all work sync.",
+    warning: "After conversion, this kaata will open only on the web until the next app version.",
+    syncFirst: "Before converting, open Kaata on every phone with internet and let all work sync.",
     update: "Update Kaata to {version} or newer.", sync: "Sync and check again.", ready: "Ready",
     unused: "No activity for 90 days", unknown: "Unknown", last: "Last sync",
     retired: "I confirm that the inactive phones are no longer used.",
@@ -65,7 +67,8 @@ const words = {
     back: "ټول په ریال بدل کړئ", undo: "بدلون بېرته واخلئ", undoHint: "تر بل مالي ثبت یا د امستنو تر بدلون پورې دا بدلون بېرته اخیستلای شئ.",
     backHint: "ټول تومان، د نویو ثبتونو په ګډون، په ریال بدلېږي.",
     saved: "د پیسو واحد بدل شو.", wait: "کتل کېږي…", retry: "بیا وګورئ", failed: "پایله روښانه نه ده. بیا وګورئ.",
-    webOnly: "تر بدلولو مخکې په ټولو موبایلونو کې کاتا له انټرنېټ سره پرانیزئ او ټول ثبتونه ولېږئ.",
+    warning: "له بدلولو وروسته دا کاتا د اپ تر نوې نسخې پورې یوازې په وېب کې خلاصېږي.",
+    syncFirst: "تر بدلولو مخکې په ټولو موبایلونو کې کاتا له انټرنېټ سره پرانیزئ او ټول ثبتونه ولېږئ.",
     update: "کاتا {version} یا نوې نسخې ته تازه کړئ.", sync: "ثبتونه ولېږئ او بیا یې وګورئ.",
     ready: "چمتو", unused: "له 90 ورځو راهیسې نه دی کارول شوی", unknown: "ناڅرګند", last: "وروستۍ همغږي",
     retired: "تاییدوم چې غیر فعال موبایلونه نور نه کارول کېږي.",
@@ -99,6 +102,7 @@ export function RialPreviewDetails({ lang, preview, blocks, vault, undo }: {
   undo: boolean;
 }) {
   const c = words[lang];
+  if (preview.phones_closed) return <p role="status">{c.closed}</p>;
   const source = preview.change.from;
   const target = otherUnit(source) as "IRR" | "IRT";
   return <>
@@ -111,9 +115,8 @@ export function RialPreviewDetails({ lang, preview, blocks, vault, undo }: {
         <strong dir="ltr"><bdi dir="ltr">{money(value, source)} {c[source]}</bdi> = <bdi dir="ltr">{money(value, target)} {c[target]}</bdi></strong>
       </div>;
     })}
-    <p>{c.webOnly}</p>
-    {preview.phones_closed && <p role="status">{c.closed}</p>}
-    {!!preview.phones?.length && <ul>{preview.phones.map((phone,i) => (
+    {preview.phones_enabled ? <p>{c.syncFirst}</p> : !undo && <p>{c.warning}</p>}
+    {preview.phones_enabled && !!preview.phones?.length && <ul>{preview.phones.map((phone,i) => (
       <li key={i}>
         <bdi>{phone.name || c.unknown}</bdi> · <bdi>{phone.model || c.unknown}</bdi> · <bdi dir="ltr">{phone.version || c.unknown}</bdi>
         <br />{c.last} · <bdi dir="ltr">{phone.last_sync ? new Date(phone.last_sync).toLocaleString("en-GB", {dateStyle:"short",timeStyle:"short"}) : c.unknown}</bdi>
@@ -147,7 +150,7 @@ export function RialSettings({ ledger, online, refresh }: {
   const [retry, setRetry] = useState(false);
   const [saved, setSaved] = useState(false);
   const [unused, setUnused] = useState(false);
-  const needsAck = preview?.phones?.some(p => p.status === "unused");
+  const needsAck = preview?.phones_enabled && preview.phones?.some(p => p.status === "unused");
   const [busy, setBusy] = useState(false);
   const from = ledger.rial_version && !ledger.enabled_currencies.includes("IRR") ? "IRT" : "IRR";
   useEffect(() => {
