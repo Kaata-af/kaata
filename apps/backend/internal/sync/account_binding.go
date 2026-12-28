@@ -32,14 +32,15 @@ import (
 //        - the HLC of the event identified by retroactive_through_event_id
 //          is >= E's HLC (event E is at or before the cut-off).
 //
-//   2. We scan the earliest 10 bindings at or after E in the vault by HLC
-//      and pick the FIRST (earliest by HLC) whose cut-off covers E. Reason:
+//   2. Check up to 10 bindings at or after E, the author's device first.
+//      Other devices can still cover an old key after a backup restore.
+//      Within each group the first covering binding wins. Reason:
 //      a later account_bound (different google_sub) MAY have re-bound on
 //      this device; that later binding cannot retroactively claim events
 //      already claimed by the earlier one.
 //
-//   3. If no binding covers E, the event remains unattributed → permission
-//      check fails (reason: unauthored_pre_binding).
+//   3. No covering binding leaves the event unattributed. Push may separately
+//      verify a signed-out writer. Never cache that proof or rewrite the actor.
 //
 // HLC ordering is (physical_ms, logical, device_id) lexicographic.
 // ============================================================================
@@ -91,6 +92,55 @@ func NewBindingResolver(pool *pgxpool.Pool) *BindingResolver {
 	return &BindingResolver{pool: pool, cache: c}
 }
 
+// Released phones can sign work while signed out but never emit a second
+// binding for the same account. A generic install key is insufficient. A
+// receiving phone can authenticate only a vault device or its original anchor.
+// The signed actor remains null. This is an admission check, not a new binding.
+func signedOutWriter(ctx context.Context, tx pgx.Tx, vault, account uuid.UUID, ev *PushEvent) (bool, error) {
+	if ev.ActorAccountID != nil || IsMembershipEventType(ev.EventType) {
+		return false, nil
+	}
+	key := verifiedEventSigner(vault.String(), ev)
+	if key == nil {
+		return false, nil
+	}
+	transferred, err := requiresCurrentMembershipAuthority(ctx, tx, vault.String(), ev.EventID)
+	if err != nil || transferred {
+		return false, err
+	}
+	// Reject a conflicting registration, even when one of the two registries
+	// still has the former identity. Do not override another account's claim
+	// on this device or authorize an event from before the key was admitted.
+	const q = `
+	WITH devices AS (
+	  SELECT * FROM vault_devices WHERE vault_id=$1 AND (device_id=$3 OR device_pubkey=$4)
+	), installation AS (
+	  SELECT account_id, account_deleted_at, ed25519_pubkey FROM installs
+	    LEFT JOIN device_keys USING(install_id) WHERE install_id=$3
+	)
+	SELECT NOT EXISTS (
+	  SELECT 1 FROM devices WHERE device_id<>$3 OR device_pubkey<>$4 OR account_id<>$2
+	    OR removed_at_ms IS NOT NULL OR added_at_ms>$5
+	) AND NOT EXISTS (
+	  SELECT 1 FROM installation WHERE account_id IS DISTINCT FROM $2 OR account_deleted_at IS NOT NULL
+	    OR (ed25519_pubkey IS NOT NULL AND ed25519_pubkey<>$4)
+	) AND NOT EXISTS (
+	  SELECT 1 FROM events WHERE vault_id=$1 AND event_type='account_bound' AND hlc_device_id=$3
+	    AND (hlc_physical_ms, hlc_logical)>=($5,$6) AND account_id IS DISTINCT FROM $2
+	) AND COALESCE((
+	  SELECT account_id=$2 FROM events WHERE vault_id=$1 AND event_type='account_bound' AND hlc_device_id=$3
+	    AND (hlc_physical_ms, hlc_logical)<($5,$6)
+	  ORDER BY hlc_physical_ms DESC, hlc_logical DESC, event_id DESC LIMIT 1
+	), true) AND (
+	  EXISTS (SELECT 1 FROM devices)
+	  OR (EXISTS (SELECT 1 FROM vaults WHERE vault_id=$1 AND owner_account_id=$2 AND vault_trust_anchor_pubkey=$4)
+	      AND EXISTS (SELECT 1 FROM installation WHERE ed25519_pubkey=$4))
+	)`
+	var ok bool
+	err = tx.QueryRow(ctx, q, vault, account, ev.HLC.DeviceID, key, ev.HLC.PhysicalMS, ev.HLC.Logical).Scan(&ok)
+	return ok, err
+}
+
 // ResolveTx is the transaction-aware variant. Used inside PushEvents where a
 // pgx.Tx is already in flight (so the binding lookup sees the same snapshot
 // as the insert).
@@ -107,7 +157,7 @@ func (br *BindingResolver) ResolveTx(
 	hlcLogical int64,
 	hlcDeviceID uuid.UUID,
 ) (uuid.UUID, bool, error) {
-	key := vaultID.String() + "|" + eventID.String()
+	key := fmt.Sprintf("%s|%s|%d|%d|%s", vaultID, eventID, hlcPMS, hlcLogical, hlcDeviceID)
 	if entry, ok := br.cache.Get(key); ok && time.Since(entry.storedAt) < boundingCacheTTL {
 		if entry.resolved == nil {
 			return uuid.Nil, false, nil
@@ -152,7 +202,7 @@ func (br *BindingResolver) ResolvePool(
 	hlcLogical int64,
 	hlcDeviceID uuid.UUID,
 ) (uuid.UUID, bool, error) {
-	key := vaultID.String() + "|" + eventID.String()
+	key := fmt.Sprintf("%s|%s|%d|%d|%s", vaultID, eventID, hlcPMS, hlcLogical, hlcDeviceID)
 	if entry, ok := br.cache.Get(key); ok && time.Since(entry.storedAt) < boundingCacheTTL {
 		if entry.resolved == nil {
 			return uuid.Nil, false, nil
@@ -195,7 +245,7 @@ func (br *BindingResolver) ResolvePool(
 // Previously this purged the entire LRU, which let any adversary that
 // pushed a single account_bound event evict cached bindings across every
 // other vault on the deployment — a throughput-DoS surface. The cache key
-// shape is "<vault_id>|<event_id>" so a prefix scan is correct.
+// starts with "<vault_id>|" so a prefix scan is correct.
 func (br *BindingResolver) InvalidateVault(vaultID string) {
 	if vaultID == "" {
 		br.cache.Purge()
@@ -225,7 +275,7 @@ func scanBindings(
 		 WHERE vault_id   = $1::uuid
 		   AND event_type = 'account_bound'
 		   AND (hlc_physical_ms, hlc_logical, hlc_device_id) >= ($2, $3, $4::uuid)
-		 ORDER BY hlc_physical_ms ASC, hlc_logical ASC, hlc_device_id ASC
+		 ORDER BY (hlc_device_id=$4::uuid) DESC, hlc_physical_ms, hlc_logical, hlc_device_id, event_id
 		 LIMIT 10
 	`
 	rows, err := tx.Query(ctx, q, vaultID, evtPMS, evtLogical, evtDeviceID)
@@ -281,7 +331,7 @@ func scanBindingsPool(
 		 WHERE vault_id   = $1::uuid
 		   AND event_type = 'account_bound'
 		   AND (hlc_physical_ms, hlc_logical, hlc_device_id) >= ($2, $3, $4::uuid)
-		 ORDER BY hlc_physical_ms ASC, hlc_logical ASC, hlc_device_id ASC
+		 ORDER BY (hlc_device_id=$4::uuid) DESC, hlc_physical_ms, hlc_logical, hlc_device_id, event_id
 		 LIMIT 10
 	`
 	rows, err := pool.Query(ctx, q, vaultID, evtPMS, evtLogical, evtDeviceID)

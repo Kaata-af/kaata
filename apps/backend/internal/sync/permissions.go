@@ -47,8 +47,9 @@ const RejectReasonUnknownEventType = "unknown_event_type"
 //
 // Phase 4.1: when the EVENT's stored actor_account_id is NULL (the event was
 // authored before the device signed in), we look for a covering account_bound
-// event and attribute the event to that account for ACL purposes. If no
-// binding covers it, we reject. Empty currentRole + storedActorAccountID nil
+// event and attribute the event to that account for ACL purposes. Older
+// phones may sign out and back in without publishing another binding.
+// Empty currentRole + storedActorAccountID nil
 // signals the caller to mark the rejection as "unauthored_pre_binding"
 // instead of "insufficient_role".
 //
@@ -61,13 +62,12 @@ func CheckEventPermission(
 	pushingAccountID uuid.UUID,
 	vaultID uuid.UUID,
 	eventID uuid.UUID,
-	eventType string,
-	payload json.RawMessage,
+	event *PushEvent,
 	storedActorAccountID *uuid.UUID,
-	hlcPhysicalMS int64,
-	hlcLogical int64,
 	hlcDeviceID uuid.UUID,
 ) (allowed bool, currentRole string, requiredRole string, err error) {
+	eventType, payload := event.EventType, event.Payload
+	hlcPhysicalMS, hlcLogical := event.HLC.PhysicalMS, event.HLC.Logical
 	if eventType == "account_bound" {
 		return true, "", "", nil
 	}
@@ -83,7 +83,7 @@ func CheckEventPermission(
 	// Phase 4.1: resolve the effective author.
 	//   - storedActorAccountID present → use it directly.
 	//   - storedActorAccountID NULL → look for an account_bound that covers
-	//     this event's HLC; on hit use that account; on miss reject.
+	//     this event's HLC or independently verify the pusher's signing key.
 	effectiveAuthor := pushingAccountID
 	if storedActorAccountID != nil && *storedActorAccountID != uuid.Nil {
 		effectiveAuthor = *storedActorAccountID
@@ -94,25 +94,15 @@ func CheckEventPermission(
 		if lookupErr != nil {
 			return false, "", required, fmt.Errorf("binding lookup: %w", lookupErr)
 		}
-		if !found {
-			// No binding covers this event. Empty currentRole signals the
-			// caller to render this as "unauthored_pre_binding".
-			return false, "", required, nil
+		// SEC B6: never adopt the role of a different account. Another
+		// device's cutoff can cross this signed-out period. Without our own
+		// covering binding, require independent proof of the JWT account.
+		if !found || bound != pushingAccountID {
+			ok, err := signedOutWriter(ctx, tx, vaultID, pushingAccountID, event)
+			if err != nil || !ok {
+				return false, "", required, err
+			}
 		}
-		// SEC (B6): a NULL-actor event may only be attributed to the account
-		// that is PUSHING it. account_bound retroactive attribution exists for a
-		// device that authored events BEFORE signing in and then bound them to
-		// ITS OWN account — so the covering binding must resolve to the pushing
-		// (JWT) account. Without this equality check a lower-privileged member
-		// could craft a NULL-actor event whose HLC falls just under the OWNER's
-		// account_bound cutoff and have it attributed to — and authorized as —
-		// the owner, forging owner-grade events (vault archive, role changes,
-		// financial mutations). The legitimate re-attribution always pushes
-		// under the bound account's own JWT, so this never rejects honest data.
-		if bound != pushingAccountID {
-			return false, "", required, nil
-		}
-		effectiveAuthor = bound
 	}
 
 	roleAtHLC, found, err := roleAtHLC(ctx, tx, effectiveAuthor, vaultID, hlcPhysicalMS)

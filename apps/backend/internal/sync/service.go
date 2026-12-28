@@ -695,8 +695,7 @@ func (s *Service) PushEvents(ctx context.Context, in PushInput) (*PushResponse, 
 			allowed, atRole, requiredRole, err := CheckEventPermission(
 				ctx, tx, s.binding,
 				accountUUID, vaultUUID,
-				evIDUUID, ev.EventType, ev.Payload, storedActor,
-				ev.HLC.PhysicalMS, ev.HLC.Logical, hlcDevUUID,
+				evIDUUID, &ev, storedActor, hlcDevUUID,
 			)
 			if err != nil {
 				// Unknown event_type is a per-event rejection, not a batch
