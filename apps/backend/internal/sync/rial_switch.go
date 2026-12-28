@@ -213,7 +213,18 @@ func prepareRial(ctx context.Context, tx pgx.Tx, vault, from string, undo bool, 
 	for i, row := range before {
 		if w.Changed[row.key()] {
 			w.Backup.Rows[rows[i].key()] = row
-			if name := str(row.Data["name"]); name != "" {
+			name := str(row.Data["name"])
+			switch row.Source {
+			case "limit", "alert":
+				name = preview.Names[row.ID]
+			case "hawala":
+				name = str(row.Data["number"])
+			case "sale":
+				if bill, ok := row.Data["bill"].(map[string]any); ok {
+					name = preview.Names[str(bill["relationship_id"])]
+				}
+			}
+			if name != "" {
 				preview.Names[row.key()] = name
 			}
 		}
@@ -385,9 +396,23 @@ func (s *Service) rialSwitch(ctx context.Context, v, account, device, from strin
 			for _, totals := range []map[string]string{plan.Preview.Before, plan.Preview.After} {
 				maps.DeleteFunc(totals, func(key, _ string) bool { return key != "collect" && key != "pay" })
 			}
-			plan.Preview.Names = nil
+			// A full-ledger member already sees the shared customer names.
+			// Keep those blockers even when other stores are private.
+			names := map[string]string{}
+			blocks := []rt.Block{{ID: v, Reason: "owner"}}
+			for _, b := range plan.Preview.Blocks {
+				switch b.Reason {
+				case "shared":
+					names[b.ID] = plan.Preview.Names[b.ID]
+				case "phone":
+				default:
+					continue
+				}
+				blocks = append(blocks, b)
+			}
+			plan.Preview.Names = names
 			plan.Preview.Records = 0
-			plan.Preview.Blocks = []rt.Block{{ID: v, Reason: "owner"}}
+			plan.Preview.Blocks = blocks
 		}
 		return plan.Preview, nil
 	}

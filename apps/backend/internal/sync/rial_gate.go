@@ -46,6 +46,10 @@ func (h *Handler) RialGate(next http.Handler) http.Handler {
 				Vault string `json:"vault_id"`
 			}
 			if json.Unmarshal(data, &body) == nil && body.Vault != "" {
+				if v != "" && !strings.EqualFold(v, body.Vault) {
+					httpx.Error(w, 400, "conflicting book IDs")
+					return
+				}
 				v = body.Vault
 			}
 		}

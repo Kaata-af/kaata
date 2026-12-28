@@ -133,6 +133,24 @@ func TestRialBookPostgres(t *testing.T) {
 			t.Fatal(path, rr.Code)
 		}
 	}
+	for _, tc := range []struct {
+		body, version string
+		status        int
+	}{
+		{v, "", 409},
+		{v, "1", 409},
+		{uuid.NewString(), "", 400},
+	} {
+		req := httptest.NewRequest("POST", "/v1/sync/push?vault_id="+v, bytes.NewBufferString(`{"vault_id":"`+tc.body+`"}`))
+		req.Header.Set("Authorization", "Bearer "+f.token)
+		req.Header.Set("X-Kaata-Rial-Toman", "1")
+		req.Header.Set("X-Kaata-Book-Version", tc.version)
+		rr := httptest.NewRecorder()
+		auth.RequireSession(testJWTSecret)(h.RialGate(http.NotFoundHandler())).ServeHTTP(rr, req)
+		if rr.Code != tc.status {
+			t.Fatal("stale or ambiguous write", rr.Code)
+		}
+	}
 	u := preview(true)
 	if !u.CanUndo || len(u.Blocks) > 0 {
 		t.Fatalf("undo %+v", u)
@@ -194,5 +212,14 @@ func TestRialBookPostgres(t *testing.T) {
 	blocked := preview(false)
 	if len(blocked.Blocks) < 2 || blocked.Blocks[1].Reason != "shared" || blocked.Names[rel] != "Customer" {
 		t.Fatal("closed shared period", blocked)
+	}
+	memberView, err := f.svc.rialSwitch(ctx, v, other, uuid.NewString(), "IRR", false, 270, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	member := memberView.(*rialPreview)
+	if len(member.Blocks) != 3 || member.Blocks[2].Reason != "shared" || member.Names[rel] != "Customer" ||
+		len(member.Names) != 1 || member.Records != 0 || member.Before["expected/2026-11-01"] != "" {
+		t.Fatal("member should see the shared customer, without private stores", member)
 	}
 }
