@@ -439,9 +439,18 @@ test("stock-only retry after a lost confirmation never creates a second loan", a
     0,
   );
   const requests: string[] = [];
+  let versionChecked = false;
   globalThis.fetch = async (input, init) => {
+    if (String(input).endsWith("/v1/sync/ledger?vault_id=" + vaultID)) {
+      assert.equal(requests.length, 1);
+      versionChecked = true;
+      return Response.json({ vault_id: vaultID, role: "owner", people: [], entries: [], rial_version: 0 });
+    }
+    if (String(input).endsWith(`/v1/vaults/${vaultID}/shared-customer-list-preferences`))
+      return Response.json({ preferences: [] });
     assert.ok(String(input).endsWith("/inventory/shared/" + id));
     assert.equal(init?.method, "PUT");
+    assert.equal(versionChecked, requests.length === 1);
     requests.push(String(init.body));
     if (requests.length === 1) throw new Error("response lost");
     const { base_revision, ...fields } = JSON.parse(requests[0]);

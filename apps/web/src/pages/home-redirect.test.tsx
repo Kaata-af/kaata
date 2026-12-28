@@ -77,6 +77,7 @@ function fixture(raw: string | null, base = "") {
     }),
     "./web-browser-storage": store,
     "./web-routes": routes,
+    "./web-sync-headers": evaluateModule("../lib/web-sync-headers.ts", browser, {}),
     "./web-shared-invite": evaluateModule("../lib/web-shared-invite.ts", browser, {}),
   });
   const workspaceReturn = evaluateModule("../lib/web-workspace-return.ts", browser, {

@@ -180,7 +180,7 @@ export function RialSettings({ ledger, online, refresh }: {
           <button type="button" className="workspace-button" disabled={busy} onClick={() => setUndo(true)}>{c.undo}</button>}
         {open && preview && !blocks.length && ledger.role === "owner" &&
           <button type="button" className="workspace-button primary" disabled={busy || !online} onClick={() => void confirm()}>
-            {busy ? c.wait : undo ? c.undo : source === "IRR" ? c.convert : c.back}
+            {busy ? c.wait : undo ? c.undo : preview.change.from === "IRR" ? c.convert : c.back}
           </button>}
       </div>
     </section>

@@ -93,6 +93,12 @@ function change(path: string, body: Record<string, unknown>): Response {
 
 async function server(url: string, init?: RequestInit): Promise<Response> {
   const path = new URL(url).pathname;
+  if (path === "/v1/sync/ledger") {
+    assert.equal(new URL(url).searchParams.get("vault_id"), vault);
+    return Response.json(ledger);
+  }
+  if (path === `/v1/vaults/${vault}/shared-customer-list-preferences`)
+    return Response.json({ preferences: [] });
   if (path === "/v1/sync/capabilities")
     return Response.json({
       multi_currency: true,
@@ -333,6 +339,16 @@ const answer = (id: string, kind: "accept" | "dispute" | "void") => {
   const entry = { id, rev, direction, amount, status };
   return save(kind === "dispute" ? { kind, entry, reason: "Not mine" } : { kind, entry });
 };
+
+test("a change of book version holds an offline shared tally before sending", async () => {
+  offline();
+  await give("1.25");
+  ledger = { ...ledger, rial_version: 2 };
+  await online();
+  assert.deepEqual(states(), ["waiting"]);
+  assert.equal(outbox.heldReason(outbox.outboxItems()[0]), "book_changed");
+  assert.equal(calls.length, 0);
+});
 
 test("one-way creator can add offline, then receive the recorded row", async () => {
   use("notify_one_way");
