@@ -80,6 +80,80 @@ func TestCustomerNumbersManagerPermission(t *testing.T) {
 	}
 }
 
+func TestCustomerNumbersCannotBlockAdds(t *testing.T) {
+	f, helper, key := newManagerFixture(t)
+	ctx := t.Context()
+	var device string
+	if err := f.pool.QueryRow(ctx, `SELECT device_id::text FROM vault_devices WHERE vault_id=$1 AND account_id=$2`, f.vaultID, helper).Scan(&device); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(ctx, `WITH add_only AS (
+		INSERT INTO vault_custom_roles(id,vault_id,name,base_role,permissions) VALUES(gen_random_uuid(),$1,'Add only','manager',ARRAY['person.add']) RETURNING id)
+		UPDATE vault_members SET custom_role_id=add_only.id FROM add_only WHERE vault_id=$1 AND account_id=$2`, f.vaultID, helper); err != nil {
+		t.Fatal(err)
+	}
+	unsigned := f.numberedCustomer(t, "81")
+	unsigned.EventSigB64, unsigned.SignerDevicePubkeyB64 = nil, nil
+	wrongKey := f.numberedCustomer(t, "82")
+	wrongKey.HLC.DeviceID = device
+	f.signEvent(t, &wrongKey, key)
+	future := f.numberedCustomer(t, "83")
+	future.SchemaVersion = 2
+	f.signEvent(t, &future, f.anchorPriv)
+	first := f.numberedCustomer(t, nil)
+	requireAccepted(t, f.pushAs(t, f.ownerAcct, first), 1)
+	second := f.numberedCustomer(t, "84")
+	second.TargetID, second.RelationshipID = first.TargetID, first.RelationshipID
+	second.HLC.DeviceID, second.ActorAccountID = device, &helper
+	second.Payload = json.RawMessage(`{"user_id":"` + *first.TargetID + `","name":"Customer","customer_number":"84"}`)
+	f.signEvent(t, &second, key)
+	want := map[string]bool{}
+	for _, add := range []PushEvent{unsigned, wrongKey, future, second} {
+		requireAccepted(t, f.pushAs(t, *add.ActorAccountID, add), 1)
+		id, rel := uuid.NewString(), *add.RelationshipID
+		entry := f.membershipEvent(EventEntryCreated, f.anchorDeviceID, f.ownerAcct, id, map[string]any{
+			"entry_id": id, "relationship_id": rel, "amount_afn": 12, "type": "debt", "occurred_at_ms": f.nextPMS(), "currency": "AFN",
+		})
+		entry.RelationshipID = &rel
+		f.signEvent(t, &entry, f.anchorPriv)
+		requireAccepted(t, f.pushAs(t, f.ownerAcct, entry), 1)
+		want[rel] = true
+	}
+	view, err := f.svc.WebLedger(ctx, f.ownerAcct, f.anchorDeviceID, f.vaultID)
+	if err != nil || view.MaxCustomerNumber != 0 || len(view.People) != 4 || len(view.Entries) != 4 {
+		t.Fatal(err, view)
+	}
+	for _, p := range view.People {
+		if !want[p.RelationshipID] || p.CustomerNumber != "" || p.CustomerNumberHLC != nil {
+			t.Fatal(p)
+		}
+	}
+	for _, e := range view.Entries {
+		delete(want, e.RelationshipID)
+	}
+	if len(want) != 0 {
+		t.Fatal("missing entries", want)
+	}
+	verified := f.numberedCustomer(t, "25")
+	requireAccepted(t, f.pushAs(t, f.ownerAcct, verified), 1)
+	page, err := f.svc.PullEvents(ctx, PullInput{AccountID: f.ownerAcct, VaultID: f.vaultID, Limit: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	adds := 0
+	for _, event := range page.Events {
+		if event.EventType == EventPersonAdded {
+			adds++
+			if event.CustomerNumberVerified != (event.EventID == verified.EventID) {
+				t.Fatal("bad verification flag", event)
+			}
+		}
+	}
+	if adds != 6 {
+		t.Fatal("missing adds", adds)
+	}
+}
+
 func TestCustomerNumbersSignedRecovery(t *testing.T) {
 	f := newM2Fixture(t)
 	ctx := t.Context()
@@ -120,10 +194,7 @@ func TestCustomerNumbersSignedRecovery(t *testing.T) {
 	}
 	forged := setting(key, "41")
 	f.signEvent(t, &forged, other)
-	reused := f.numberedCustomer(t, "44")
-	reused.RelationshipID = a.RelationshipID
-	f.signEvent(t, &reused, f.anchorPriv)
-	bad = append(bad, unsigned, forged, reused)
+	bad = append(bad, unsigned, forged)
 	if got := f.pushAs(t, f.ownerAcct, bad...); len(got.Rejected) != len(bad) {
 		t.Fatalf("bad admission: %+v", got)
 	}
@@ -167,7 +238,7 @@ func TestCustomerNumbersSignedRecovery(t *testing.T) {
 		e.Payload = row.Payload
 		e.EventSigB64 = row.EventSigB64
 		e.SignerDevicePubkeyB64 = row.SignerDevicePubkey
-		if row.EventID != e.EventID || verifiedEventSigner(f.vaultID, &e) == nil {
+		if row.EventID != e.EventID || !row.CustomerNumberVerified || verifiedEventSigner(f.vaultID, &e) == nil {
 			t.Fatalf("bad signed history %d", i)
 		}
 	}

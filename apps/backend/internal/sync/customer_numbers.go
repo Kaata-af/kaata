@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/matee/kaata-backend/internal/rolepolicy"
 )
 
 const (
@@ -54,26 +55,25 @@ func initialNumber(raw json.RawMessage) string {
 
 // An add-only helper must not be able to change a number by sending another
 // creation for an existing relationship. Push holds the vault row lock.
-func admitNumberedAdd(ctx context.Context, tx pgx.Tx, vault, author uuid.UUID, anchor []byte, ev *PushEvent) (*RejectedEvent, error) {
+// Failure to prove the optional label never changes admission of the customer.
+func verifyNumberedAdd(ctx context.Context, tx pgx.Tx, vault, author uuid.UUID, anchor []byte, ev *PushEvent) (bool, error) {
 	var person personAddedPayload
 	if !ledgerUUID(derefStr(ev.RelationshipID)) || json.Unmarshal(ev.Payload, &person) != nil ||
 		!ledgerUUID(person.UserID) || person.UserID != derefStr(ev.TargetID) {
-		return &RejectedEvent{EventID: ev.EventID, Reason: "invalid_payload"}, nil
+		return false, nil
 	}
 	if refusal, err := admitSignedMetadata(ctx, tx, vault, author, anchor, ev); err != nil || refusal != nil {
-		return refusal, err
+		return false, err
 	}
-	var exists bool
-	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM events WHERE vault_id=$1 AND relationship_id=$2::uuid
-        AND event_type='person_added' AND redacted_at IS NULL AND event_id<>$3::uuid)`,
-		vault, *ev.RelationshipID, ev.EventID).Scan(&exists)
-	if err != nil {
-		return nil, err
+	if allowed, err := rolepolicy.Allows(ctx, tx, vault.String(), author.String(), rolepolicy.PersonAdd); err != nil || !allowed {
+		return false, err
 	}
-	if exists {
-		return &RejectedEvent{EventID: ev.EventID, Reason: "invalid_payload"}, nil
-	}
-	return nil, nil
+	var verified bool
+	err := tx.QueryRow(ctx, `SELECT NOT vault_limited($1,$4) AND NOT EXISTS (
+		SELECT 1 FROM events WHERE vault_id=$1 AND relationship_id=$2::uuid
+		AND event_type='person_added' AND redacted_at IS NULL AND event_id<>$3::uuid)`,
+		vault, *ev.RelationshipID, ev.EventID, author).Scan(&verified)
+	return verified, err
 }
 
 type numberWrite struct {

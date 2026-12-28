@@ -621,7 +621,8 @@ const pulledEventColumns = `
 		event_sig_b64,
 		signer_device_pubkey,
 		server_seq,
-		server_received_at`
+		server_received_at,
+		customer_number_verified IS TRUE`
 
 // scanPulledEvents drains rows shaped by pulledEventColumns into PulledEvents.
 func scanPulledEvents(rows pgx.Rows) ([]PulledEvent, error) {
@@ -653,6 +654,7 @@ func scanPulledEvents(rows pgx.Rows) ([]PulledEvent, error) {
 			&ev.SignerDevicePubkey,
 			&ev.ServerSeq,
 			&serverReceivedAt,
+			&ev.CustomerNumberVerified,
 		); err != nil {
 			return nil, err
 		}

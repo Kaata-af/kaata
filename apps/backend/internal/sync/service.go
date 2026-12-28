@@ -742,9 +742,8 @@ func (s *Service) PushEvents(ctx context.Context, in PushInput) (*PushResponse, 
 			eventActor = *ev.ActorAccountID
 		}
 		policyActor := in.AccountID
-		numberedAdd := ev.EventType == EventPersonAdded && initialNumber(ev.Payload) != ""
-		numberWrite := numberedAdd || numberSetting(vss.Key)
-		if numberWrite && (ev.SchemaVersion != 1 || (!numberedAdd && !validNumberSetting(ev.Payload))) {
+		numberWrite := numberSetting(vss.Key)
+		if numberWrite && (ev.SchemaVersion != 1 || !validNumberSetting(ev.Payload)) {
 			rejected = append(rejected, RejectedEvent{EventID: ev.EventID, Reason: "invalid_payload"})
 			continue
 		}
@@ -756,8 +755,6 @@ func (s *Service) PushEvents(ctx context.Context, in PushInput) (*PushResponse, 
 			var refusal *RejectedEvent
 			if isTallyNoteEvent(ev.EventType) {
 				refusal, err = admitTallyNote(ctx, tx, vaultUUID, author, &ev)
-			} else if numberedAdd {
-				refusal, err = admitNumberedAdd(ctx, tx, vaultUUID, author, vaultAnchor, &ev)
 			} else {
 				refusal, err = admitSignedMetadata(ctx, tx, vaultUUID, author, vaultAnchor, &ev)
 			}
@@ -807,6 +804,16 @@ func (s *Service) PushEvents(ctx context.Context, in PushInput) (*PushResponse, 
 						CurrentRole: eventRole, RequiredRole: RequiredRoleFor(ev.EventType)})
 				}
 				continue
+			}
+		}
+		if ev.EventType == EventPersonAdded && !limited && ev.SchemaVersion == 1 && initialNumber(ev.Payload) != "" {
+			author := accountUUID
+			if storedActor != nil {
+				author = *storedActor
+			}
+			numberWrite, err = verifyNumberedAdd(ctx, tx, vaultUUID, author, vaultAnchor, &ev)
+			if err != nil {
+				return nil, fmt.Errorf("verify customer number: %w", err)
 			}
 		}
 		privateShared, err := privateSharedGroupMutation(ctx, tx, in.VaultID, ev, sharedScopes, creditState)
@@ -1377,10 +1384,11 @@ type PullResult struct {
 }
 
 type PulledEvent struct {
-	EventID   string  `json:"event_id"`
-	HLC       HLC     `json:"hlc"`
-	DeviceID  string  `json:"device_id"`
-	AccountID *string `json:"account_id"`
+	CustomerNumberVerified bool    `json:"customer_number_verified,omitempty"`
+	EventID                string  `json:"event_id"`
+	HLC                    HLC     `json:"hlc"`
+	DeviceID               string  `json:"device_id"`
+	AccountID              *string `json:"account_id"`
 	// Envelope columns. Required for projection appliers on the receiving
 	// device (entry_amended / entry_deleted / person_renamed /
 	// person_archived / person_phone_changed / shop_profile_updated all
@@ -1499,7 +1507,8 @@ func (s *Service) PullEvents(ctx context.Context, in PullInput) (*PullResult, er
 			event_sig_b64,
 			signer_device_pubkey,
 			server_seq,
-			server_received_at
+			server_received_at,
+			customer_number_verified IS TRUE
 		FROM events
 		WHERE vault_id = $1::uuid
 		  AND server_seq > $2
@@ -1544,6 +1553,7 @@ func (s *Service) PullEvents(ctx context.Context, in PullInput) (*PullResult, er
 			&ev.SignerDevicePubkey,
 			&ev.ServerSeq,
 			&serverReceivedAt,
+			&ev.CustomerNumberVerified,
 		); err != nil {
 			return nil, fmt.Errorf("pull events: scan: %w", err)
 		}

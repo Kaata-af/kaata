@@ -18,6 +18,7 @@ S = apps/backend/internal/sync, W = apps/web/src/lib and P = apps/web/src/pages/
 - Add optional `customer_number: "25"` to schema 1 `person_added`. Omission makes no
   number write. Read it separately as raw JSON so bad metadata cannot fail the add.
   Preserve the signed payload. Keep the wire version and event types. Allow duplicates.
+  If a pulled add lacks `customer_number_verified: true`, only the author keeps the local label until a signed setting corrects it.
 - For a later assignment or correction use signed `vault_setting_set`, key
   `customer_number:<relationship_id>`, value `"25"` or `""` for an explicit clear.
   This follows per-customer language settings (S/bill_settings.go:21,100–117,

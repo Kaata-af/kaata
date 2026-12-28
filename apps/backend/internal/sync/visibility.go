@@ -94,7 +94,8 @@ func admitLimitedEvent(ctx context.Context, tx pgx.Tx, in PushInput, role string
 	}
 	if ev.EventType == EventPersonAdded {
 		var person personAddedPayload
-		if !limitedPayload(ev.Payload, "user_id", "name", "phone_e164", "relationship_context") ||
+		// The signed extra field is inert for limited authors. Never project it.
+		if !limitedPayload(ev.Payload, "user_id", "name", "phone_e164", "relationship_context", "customer_number") ||
 			json.Unmarshal(ev.Payload, &person) != nil || person.UserID != target || strings.TrimSpace(person.Name) == "" ||
 			person.RelationshipContext != "peer" || p.Users[target] != nil || p.Relationships[relID] != nil {
 			return ErrVisibilityRestricted
