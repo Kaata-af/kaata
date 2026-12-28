@@ -1,7 +1,6 @@
-import { Ionicons } from "@expo/vector-icons";
 import * as Network from "expo-network";
 import { useFocusEffect, useRouter } from "expo-router";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   Animated,
   AppState,
@@ -13,9 +12,8 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
-import Svg, { Circle, Path } from "react-native-svg";
 import { askBackups } from "../lib/backup-request";
-import { colors, moneyPaper } from "../lib/colors";
+import { colors } from "../lib/colors";
 import { rowDir, textDir, useIsRTL } from "../lib/direction";
 import { fonts, sansLineHeight } from "../lib/fonts";
 import {
@@ -33,38 +31,40 @@ import {
   placesWithTime,
   safetyWords,
   spokenSafety,
-  type SafetyMark,
+  type SafetyMark as Mark,
 } from "../lib/home-safety-words";
 import { t } from "../lib/i18n";
 import { useLedgerRefresh } from "../lib/ledger-events";
 import { useReducedMotion } from "../lib/reduced-motion";
-import { gutter, icon, radius, space, TOUCH_MIN, typography } from "../lib/tokens";
+import { gutter, radius, space, TOUCH_MIN, typography } from "../lib/tokens";
 import { startForegroundRefresh } from "../lib/use-vault-summary";
+import { markInk, SafetyMark, TICK_LENGTH } from "./SafetyMark";
 
 const MAX_FONT_SCALE = 1.4;
 /** The mark stands under the arrows of the cards, the time under their amounts. */
 const INSET = gutter.ledger + 14;
 const GAP = 10;
+const MARK = 24;
 
 /** The room follows from the phone and its text size, never from what the line
  * says, so nothing below it ever moves. */
 function roomFor(width: number, fontScale: number) {
   const scale = Math.min(fontScale, MAX_FONT_SCALE);
-  const words = (width - 2 * INSET - icon.row - GAP) / scale;
+  const words = (width - 2 * INSET - MARK - GAP) / scale;
   // Large text on a small phone: the time and the button don't fit beside the answer.
   const tight = words < 220;
   // Two drives exist only on an iPhone, and need the second line on a narrow one.
   const lines = tight || (Platform.OS === "ios" && words < 276) ? 2 : 1;
   const answer = s.answer.lineHeight * scale;
   const place = typography.hint.lineHeight * scale;
-  const height = Math.max(TOUCH_MIN, Math.ceil(answer + lines * place) + 3);
+  const height = Math.max(TOUCH_MIN, Math.ceil(answer + lines * place) + 1);
   return {
     tight,
     lines,
     answer,
     beside: answer + place,
     height,
-    paddingTop: lines > 1 ? 1.5 : (height - answer - place) / 2,
+    paddingTop: lines > 1 ? 0.5 : (height - answer - place) / 2,
   };
 }
 
@@ -101,11 +101,8 @@ function useSoftChange(id: string, still: boolean) {
   return opacity;
 }
 
-const DrawnPath = Animated.createAnimatedComponent(Path);
-const TICK_LENGTH = 13;
-
 /** Draws the tick once when another mark was here before, else it is just there. */
-function useTickDrawing(mark: SafetyMark | "", still: boolean) {
+function useTickDrawing(mark: Mark | "", still: boolean) {
   const left = useRef(new Animated.Value(0)).current;
   const before = useRef(mark);
   useLayoutEffect(() => {
@@ -127,54 +124,6 @@ function useTickDrawing(mark: SafetyMark | "", still: boolean) {
     return () => animation.stop();
   }, [mark, still, left]);
   return left;
-}
-
-const CLOUDS = {
-  up: "cloud-upload-outline",
-  offline: "cloud-offline-outline",
-  cloud: "cloud-outline",
-} as const;
-const WHITE_LINE = {
-  fill: "none",
-  stroke: colors.bgDefault,
-  strokeWidth: 2,
-  strokeLinecap: "round",
-  strokeLinejoin: "round",
-} as const;
-
-/** Each has its own shape, so none of them needs its color to be told apart. */
-function Mark({ mark, tick }: { mark: SafetyMark; tick: Animated.Value }) {
-  if (mark === "up" || mark === "offline" || mark === "cloud")
-    return <Ionicons name={CLOUDS[mark]} size={icon.row} color={colors.textSubtle} />;
-  let sign: ReactNode;
-  if (mark === "tick")
-    sign = (
-      <DrawnPath
-        d="M6.7 11.4l2.9 2.9 5.7-6.2"
-        {...WHITE_LINE}
-        strokeDasharray={[TICK_LENGTH, TICK_LENGTH]}
-        strokeDashoffset={tick}
-      />
-    );
-  else if (mark === "wait") sign = <Path d="M11 6.2V11l3.2 2" {...WHITE_LINE} />;
-  else
-    sign = (
-      <>
-        <Path d="M11 6.2v5.6" {...WHITE_LINE} />
-        <Circle cx={11} cy={15.4} r={1.25} fill={colors.bgDefault} />
-      </>
-    );
-  return (
-    <Svg width={icon.row} height={icon.row} viewBox="0 0 22 22">
-      <Circle
-        cx={11}
-        cy={11}
-        r={10}
-        fill={mark === "tick" ? moneyPaper.collect.mark : colors.needsYou}
-      />
-      {sign}
-    </Svg>
-  );
 }
 
 /** Answers "are my accounts safe?" on Home, and leads to what is left to do. */
@@ -298,15 +247,15 @@ export function HomeSafetyLine({ vault }: { vault: string }) {
       style={({ pressed }) => [s.row, box, rowDir(rtl), pressed && s.pressed]}
     >
       <Animated.View style={[s.beside, { height: room.beside, opacity: markOpacity }]}>
-        <Mark mark={mark} tick={tick} />
+        <SafetyMark mark={mark} size={MARK} tick={tick} />
       </Animated.View>
       <View style={s.words}>
         <View style={[s.first, { height: room.answer }, rowDir(rtl)]}>
           <Animated.Text
-            style={[s.answer, textDir(rtl), { opacity: answerOpacity }]}
+            style={[s.answer, textDir(rtl), { color: markInk(mark), opacity: answerOpacity }]}
             numberOfLines={1}
             adjustsFontSizeToFit
-            minimumFontScale={0.85}
+            minimumFontScale={0.78}
             maxFontSizeMultiplier={MAX_FONT_SCALE}
           >
             {answer.text}
@@ -369,9 +318,8 @@ const s = StyleSheet.create({
   answer: {
     flex: 1,
     fontFamily: fonts.sansSemi,
-    fontSize: 14,
-    lineHeight: sansLineHeight(14, 20),
-    color: colors.textEmphasis,
+    fontSize: 15,
+    lineHeight: sansLineHeight(15, 22),
   },
   place: { ...typography.hint, color: colors.textSubtle },
   link: {

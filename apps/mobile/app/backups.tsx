@@ -1,27 +1,35 @@
+import { Ionicons } from "@expo/vector-icons";
 import { Stack, useIsFocused, useLocalSearchParams, useRouter } from "expo-router";
 import * as Network from "expo-network";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import {
-  AppState,
-  BackHandler,
-  Platform,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from "react-native";
+import { AppState, BackHandler, Platform, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { LoadingIndicator } from "../components/LoadingIndicator";
+import { BackupHeadline, PlaceRow } from "../components/BackupStatus";
 import { Button } from "../components/Button";
 import { ConfirmDialog } from "../components/ConfirmDialog";
+import { SafetyMark } from "../components/SafetyMark";
 import { NavRow, ScreenHeader, SectionGap, SectionHeader } from "../components/SettingsScreen";
 import { useToast } from "../components/Toast";
+import {
+  backupHeadline,
+  cloudPlace,
+  drivePlace,
+  kaataMark,
+  type PlaceState,
+} from "../lib/backup-places";
 import { takeBackupRequest, type BackupRequest } from "../lib/backup-request";
 import { readBackupStatus, syncBackupNow } from "../lib/backup-status";
 import { colors } from "../lib/colors";
-import { getAccountIdSync, getSessionAccountIdSync, onAccountIdentityChanged } from "../lib/db-tx";
-import { ltrIsolate, textDir, useIsRTL } from "../lib/direction";
-import { formatTimestamp } from "../lib/format";
+import {
+  getAccountIdSync,
+  getActiveVaultIdSyncMaybe,
+  getSessionAccountIdSync,
+  onAccountIdentityChanged,
+} from "../lib/db-tx";
+import { ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
+import { formatRelative, formatTimestamp } from "../lib/format";
+import { nextChange, nextRead, recallSafety, refreshSafety, safetyView } from "../lib/home-safety";
 import { t } from "../lib/i18n";
 import {
   PersonalBackupError,
@@ -41,10 +49,13 @@ import {
   type PersonalCloudProviderId,
   type PersonalCloudStatus,
 } from "../lib/personal-cloud-backup";
-import { gutter, typography } from "../lib/tokens";
+import { gutter, icon, space, typography } from "../lib/tokens";
 
+type Place = PersonalCloudProviderId | "kaata";
 type BackupView = {
   scope: string;
+  /** The open kaata first, then every other one with something still to send. */
+  asked: string[];
   kaata: Awaited<ReturnType<typeof readBackupStatus>> | null;
   personal: Awaited<ReturnType<typeof readPersonalCloudBackupStatuses>> | null;
 };
@@ -61,13 +72,15 @@ type Notice = {
   scope: string;
   message: string;
   error: boolean;
-  destination?: PersonalCloudProviderId | "kaata" | "phone";
+  destination?: Place | "phone";
 };
 type RestoreCandidate = {
   scope: string;
   destination: PersonalCloudProviderId;
   backup: NonNullable<Awaited<ReturnType<typeof findLatestPersonalCloudBackup>>>;
 };
+
+const LOGOS = { googleDrive: "logo-google", icloudDrive: "logo-apple" } as const;
 
 function destinationLabel(destination: PersonalCloudProviderId) {
   return t(destination === "googleDrive" ? "backups.googleDrive" : "backups.icloudDrive");
@@ -111,17 +124,16 @@ function backupError(code: string | undefined, destination?: PersonalCloudProvid
   }
 }
 
-function coverageHints(coverage: PersonalCloudStatus["coverage"]) {
-  return [
-    coverage?.skipped
-      ? t("backups.coverage", { included: coverage.included, skipped: coverage.skipped })
-      : null,
-    coverage?.skippedPending ? t("backups.skippedPending") : null,
-  ];
+/** A kaata that is left out is always said, also while the drive is folded. */
+function skippedHint(coverage: PersonalCloudStatus["coverage"]) {
+  return coverage?.skipped
+    ? t("backups.coverage", { included: coverage.included, skipped: coverage.skipped })
+    : undefined;
 }
 
-function providerHint(destination: PersonalCloudProviderId, status?: PersonalCloudStatus) {
-  if (!status) return t("backups.automaticOff");
+/** Said once a drive is unfolded. Its row has the state and the time. */
+function driveDetails(destination: PersonalCloudProviderId, status?: PersonalCloudStatus) {
+  if (!status) return t("backups.readableBackup");
   return [
     t(status.error === "reconnect" ? "backups.automaticPaused" : "backups.automaticOn"),
     status.connection.label ? ltrIsolate(status.connection.label) : null,
@@ -129,12 +141,9 @@ function providerHint(destination: PersonalCloudProviderId, status?: PersonalClo
       ? t(status.pending ? "backups.backupQueued" : "backups.lastBackup", {
           when: formatTimestamp(status.savedAt),
         })
-      : status.running || status.error
-        ? null
-        : t("backups.noBackupYet"),
-    status.running ? t("backups.backingUp") : null,
+      : null,
     status.error ? backupError(status.error, destination) : null,
-    ...coverageHints(status.coverage),
+    status.coverage?.skippedPending ? t("backups.skippedPending") : null,
   ]
     .filter(Boolean)
     .join("\n");
@@ -154,6 +163,8 @@ export default function BackupsScreen() {
   focusedRef.current = focused;
   const network = Network.useNetworkState();
   const offline = network.isConnected === false || network.isInternetReachable === false;
+  const latestOffline = useRef(offline);
+  latestOffline.current = offline;
   const revision = useRef(0);
   const subscribe = useCallback(
     (notify: () => void) =>
@@ -178,7 +189,8 @@ export default function BackupsScreen() {
   const [busy, setBusy] = useState<Busy | null>(null);
   const [stored, setStored] = useState<BackupView | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
-  const [form, setForm] = useState<{ scope: string; mode: PersonalCloudProviderId } | null>(null);
+  const [form, setForm] = useState<{ scope: string; mode: Place } | null>(null);
+  const [explained, setExplained] = useState(false);
   const [candidate, setCandidate] = useState<RestoreCandidate | null>(null);
   const pendingRestore = useRef<RestoreCandidate | null>(null);
   const request = useRef<(BackupRequest & { scope: string }) | null>(null);
@@ -186,7 +198,8 @@ export default function BackupsScreen() {
   const mode = form?.scope === scope ? form.mode : null;
   const currentCandidate = candidate?.scope === scope ? candidate : null;
   const currentNotice = notice?.scope === scope ? notice : null;
-  const cloudUpToDate = view?.kaata?.cloudUpToDate === true &&
+  const cloudUpToDate =
+    view?.kaata?.cloudUpToDate === true &&
     !(currentNotice?.destination === "kaata" && currentNotice.error);
   const readFailed = view !== null && (!view.personal || !view.kaata);
   const signedIn = Boolean(getSessionAccountIdSync());
@@ -207,9 +220,16 @@ export default function BackupsScreen() {
       readBackupStatus(),
       readPersonalCloudBackupStatuses(),
     ]);
+    const waiting = kaata.status === "fulfilled" ? kaata.value.vaults.filter((v) => v.pending) : [];
+    const asked = [
+      ...new Set([getActiveVaultIdSyncMaybe(), ...waiting.map(({ id }) => id)]),
+    ].filter((id): id is string => !!id);
+    if (!current() || readVersion.current !== version) return;
+    await Promise.all(asked.map((id) => refreshSafety(id, latestOffline.current).catch(() => {})));
     if (!current() || readVersion.current !== version) return;
     setStored({
       scope,
+      asked,
       kaata: kaata.status === "fulfilled" ? kaata.value : null,
       personal: personal.status === "fulfilled" ? personal.value : null,
     });
@@ -250,6 +270,25 @@ export default function BackupsScreen() {
       unsubscribe();
     };
   }, [focused, refresh, restoreOnly]);
+  // What is on its way is followed as closely as on Home.
+  useEffect(() => {
+    if (!view || !focused) return;
+    const now = Date.now();
+    const waits = view.asked.flatMap((id) => {
+      const note = recallSafety(id);
+      return [nextChange(note, offline, now), nextRead(note, offline, now)].filter(
+        (ms) => ms !== null,
+      );
+    });
+    if (!waits.length) return;
+    const timer = setTimeout(
+      () => {
+        if (AppState.currentState === "active" && !operation.current) void refresh();
+      },
+      Math.max(500, Math.min(...waits)),
+    );
+    return () => clearTimeout(timer);
+  }, [view, focused, offline, refresh]);
   useEffect(() => {
     if (!focused) return;
     const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
@@ -267,7 +306,7 @@ export default function BackupsScreen() {
     return () => subscription.remove();
   }, [focused, scope, mode, currentCandidate]);
 
-  function choose(next: PersonalCloudProviderId | null) {
+  function choose(next: Place | null) {
     if (!canAct() || opening.current || pendingRestore.current) return;
     setNotice(null);
     setForm(next && next !== mode ? { scope, mode: next } : null);
@@ -388,7 +427,8 @@ export default function BackupsScreen() {
       showNotice(
         [
           t("backups.savedFile", { name: ltrIsolate(saved.displayName) }),
-          ...coverageHints(saved.coverage),
+          skippedHint(saved.coverage),
+          saved.coverage.skippedPending ? t("backups.skippedPending") : null,
         ]
           .filter(Boolean)
           .join("\n"),
@@ -398,16 +438,85 @@ export default function BackupsScreen() {
     });
   }
 
+  function syncNow() {
+    if (signedIn && !offline) void run("sync", syncBackupNow);
+  }
+
   const locked = Boolean(busy || currentCandidate);
   const destinations: PersonalCloudProviderId[] =
     Platform.OS === "ios" ? ["googleDrive", "icloudDrive"] : ["googleDrive"];
+  const now = Date.now();
+  const ago = (at: number) =>
+    formatRelative(Math.min(at, now), now, { alwaysRelative: true }).replace(/ /g, "\u00a0");
+  /** Beside "Saved" the time speaks for itself. */
+  const whenOf = ({ mark, at }: PlaceState) =>
+    at ? (mark === "tick" ? ago(at) : t("backups.lastBackup", { when: ago(at) })) : undefined;
+  const asked = view?.asked ?? [];
+  const seen = asked.map((id) => {
+    const note = recallSafety(id);
+    return { note, view: view?.kaata ? safetyView(note, offline, now) : null };
+  });
+  const cloud = cloudPlace(seen, view?.kaata?.vaults ?? null, signedIn);
+  const signedOut = seen.some(({ view }) => view?.kind === "signedOut");
+  const drives = destinations.map((destination) => ({
+    destination,
+    status: view?.personal?.[destination],
+    place: drivePlace(view?.personal?.[destination], {
+      read: !!view?.personal,
+      signedOut,
+    }),
+  }));
+  const headline = view
+    ? backupHeadline(seen, [cloud, ...drives.map(({ place }) => place)], offline, now)
+    : null;
+
+  // Its button unfolds the place it is about and starts there what its own
+  // button would. While that place is open it has the button itself.
+  function headlineAction() {
+    if (!headline?.words.button) return null;
+    const { tap, button } = headline.words;
+    if (tap.to === "signIn")
+      return { label: button.text, onPress: () => navigate("/sign-in"), needsInternet: false };
+    if (tap.to === "drive") {
+      const { drive, connect: reconnect } = tap;
+      if (mode === drive) return null;
+      return {
+        label: reconnect
+          ? t("backups.reconnect", { destination: destinationLabel(drive) })
+          : button.text,
+        onPress: () => {
+          choose(drive);
+          if (reconnect) void connect(drive);
+        },
+        needsInternet: reconnect,
+      };
+    }
+    if (headline.words.mark === "wait")
+      return mode === "kaata"
+        ? null
+        : {
+            label: t("backups.syncNow"),
+            onPress: () => {
+              choose("kaata");
+              syncNow();
+            },
+            needsInternet: true,
+          };
+    const first = destinations.find(isPersonalCloudBackupSupported);
+    if (!first || mode) return null;
+    return { label: button.text, onPress: () => choose(first), needsInternet: false };
+  }
+  const action = headlineAction();
+
   const statusMessage = currentNotice ? (
-    <Text
-      style={[currentNotice.error ? styles.error : styles.hint, styles.inset, textDir(rtl)]}
-      accessibilityLiveRegion="polite"
-    >
-      {currentNotice.message}
-    </Text>
+    <View style={[styles.notice, rowDir(rtl)]}>
+      {currentNotice.error || currentNotice.destination === "phone" ? (
+        <SafetyMark mark={currentNotice.error ? "ask" : "tick"} size={18} />
+      ) : null}
+      <Text style={[styles.noticeText, textDir(rtl)]} accessibilityLiveRegion="polite">
+        {currentNotice.message}
+      </Text>
+    </View>
   ) : null;
   return (
     <SafeAreaView style={styles.screen} edges={["top", "bottom"]}>
@@ -426,18 +535,12 @@ export default function BackupsScreen() {
       />
       <View style={styles.flex}>
         <ScrollView contentContainerStyle={styles.content}>
-          <SectionHeader label={t("backups.personal")} isRTL={rtl} />
-          <Text style={[styles.hint, styles.inset, textDir(rtl)]}>
-            {t(
-              restoreOnly
-                ? "backups.personalRestoreHint"
-                : Platform.OS === "ios"
-                  ? "backups.personalHint"
-                  : "backups.personalHintAndroid",
-            )}
-          </Text>
           {restoreOnly ? (
             <>
+              <SectionHeader label={t("backups.personal")} isRTL={rtl} />
+              <Text style={[styles.hint, styles.inset, textDir(rtl)]}>
+                {t("backups.personalRestoreHint")}
+              </Text>
               <View style={styles.block}>
                 <Button
                   label={t("backups.restoreFile")}
@@ -454,138 +557,275 @@ export default function BackupsScreen() {
                 <Text style={[styles.hint, textDir(rtl)]}>{t("backups.restoreFileHint")}</Text>
               </View>
               {currentNotice?.destination === undefined ? statusMessage : null}
+              {offline ? (
+                <Text style={[styles.hint, styles.inset, textDir(rtl)]}>
+                  {t("backups.providerOffline")}
+                </Text>
+              ) : null}
+              {destinations.map((destination) => {
+                const available = isPersonalCloudBackupSupported(destination);
+                const hint = available ? undefined : t("backups.providerUnavailable");
+                return (
+                  <View key={destination}>
+                    <NavRow
+                      icon={LOGOS[destination]}
+                      label={destinationLabel(destination)}
+                      hint={hint}
+                      hintLines={0}
+                      accessibilityHint={hint}
+                      onPress={() => void find(destination)}
+                      disabled={locked || !available || offline}
+                      isRTL={rtl}
+                    />
+                    {currentNotice?.destination === destination ? statusMessage : null}
+                  </View>
+                );
+              })}
+              <Text style={[styles.hint, styles.after, textDir(rtl)]}>
+                {t("backups.restoreRestriction")}
+              </Text>
+              {busy === "find" || busy === "restoreCloud" ? (
+                <LoadingIndicator color={colors.textSubtle} style={styles.inset} />
+              ) : null}
             </>
-          ) : null}
-          {offline ? (
-            <Text style={[styles.hint, styles.inset, textDir(rtl)]}>
-              {t("backups.providerOffline")}
-            </Text>
-          ) : null}
-          {!view && !restoreOnly ? (
-            <LoadingIndicator color={colors.textSubtle} style={styles.inset} />
-          ) : null}
-          {readFailed ? (
-            <View style={styles.block}>
-              <Text style={[styles.error, textDir(rtl)]}>{t("backups.readFailed")}</Text>
-              <Button
-                label={t("common.retry")}
-                variant="muted"
-                disabled={locked}
-                onPress={() => {
-                  if (canAct()) void refresh();
-                }}
-              />
-            </View>
-          ) : null}
-          {destinations.map((destination) => {
-            const available = isPersonalCloudBackupSupported(destination);
-            const selected = mode === destination;
-            const status = view?.personal?.[destination];
-            const label = destinationLabel(destination);
-            const hint = !available
-              ? t("backups.providerUnavailable")
-              : restoreOnly
-                ? undefined
-                : view?.personal
-                  ? providerHint(destination, status)
-                  : t("backups.statusUnknown");
-            const reconnect = status?.error === "reconnect";
-            const queued = Boolean(status?.pending && !status.error);
-            const saved = Boolean(status?.savedAt && !status.pending && !status.changed && !status.error);
-            return (
-              <View key={destination}>
-                <NavRow
-                  icon={destination === "googleDrive" ? "logo-google" : "logo-apple"}
-                  label={label}
-                  hint={hint}
-                  hintLines={0}
-                  accessibilityHint={hint}
-                  trailing={
-                    restoreOnly || !available
-                      ? undefined
-                      : t(selected ? "common.close" : "backups.manage")
+          ) : !view ? (
+            <LoadingIndicator color={colors.textSubtle} style={styles.loading} />
+          ) : (
+            <>
+              {headline ? (
+                <BackupHeadline
+                  mark={headline.words.mark}
+                  answer={headline.words.answer.text}
+                  places={headline.words.places.text}
+                  when={
+                    headline.at ? t("backups.lastBackup", { when: ago(headline.at) }) : undefined
                   }
-                  onPress={() => (restoreOnly ? void find(destination) : choose(destination))}
-                  disabled={locked || !available || (restoreOnly && offline)}
                   isRTL={rtl}
-                />
-                {selected ? (
-                  <View style={styles.block}>
-                    {!status || reconnect ? (
-                      <>
-                        {!status ? (
-                          <Text style={[styles.hint, textDir(rtl)]}>
-                            {t("backups.readableBackup")}
-                          </Text>
-                        ) : null}
-                        <Button
-                          label={t(reconnect ? "backups.reconnect" : "backups.connect", {
-                            destination: label,
-                          })}
-                          disabled={locked || offline || !view?.personal}
-                          loading={busy === "connect"}
-                          onPress={() => void connect(destination)}
-                          wrapLabel
-                        />
-                      </>
-                    ) : (
+                >
+                  {action ? (
+                    <Button
+                      label={action.label}
+                      fullWidth
+                      wrapLabel
+                      disabled={locked || (action.needsInternet && offline)}
+                      onPress={action.onPress}
+                    />
+                  ) : null}
+                </BackupHeadline>
+              ) : null}
+              {readFailed ? (
+                <View style={styles.block}>
+                  <Text style={[styles.noticeText, textDir(rtl)]}>{t("backups.readFailed")}</Text>
+                  <Button
+                    label={t("common.retry")}
+                    variant="muted"
+                    disabled={locked}
+                    onPress={() => {
+                      if (canAct()) void refresh();
+                    }}
+                  />
+                </View>
+              ) : null}
+              <SectionHeader label={t("backups.places")} isRTL={rtl} />
+              <PlaceRow
+                icon="cloud-outline"
+                label={t("backups.cloud")}
+                mark={cloud.mark}
+                state={cloud.text}
+                when={whenOf(cloud)}
+                open={mode === "kaata"}
+                onPress={() => choose("kaata")}
+                disabled={locked}
+                isRTL={rtl}
+              />
+              {currentNotice?.destination === "kaata" ? statusMessage : null}
+              {mode === "kaata" ? (
+                <View style={styles.details}>
+                  <Text style={[styles.hint, textDir(rtl)]}>
+                    {t(signedIn ? "backups.cloudHint" : "backups.cloudSignedOut")}
+                  </Text>
+                  {signedIn && view.kaata?.signedIn ? (
+                    <>
+                      {view.kaata.vaults.map((vault) => (
+                        <View key={vault.id} style={[styles.kaata, rowDir(rtl)]}>
+                          <SafetyMark
+                            mark={kaataMark(vault, seen[asked.indexOf(vault.id)])}
+                            size={18}
+                          />
+                          <View style={styles.flex}>
+                            <Text style={[styles.label, textDir(rtl)]}>{vault.name}</Text>
+                            <Text style={[styles.hint, textDir(rtl)]}>
+                              {vault.lastPushAt
+                                ? t("backups.lastUpload", {
+                                    when: formatTimestamp(vault.lastPushAt),
+                                  })
+                                : t("backups.neverUploaded")}
+                            </Text>
+                            {vault.pending ? (
+                              <Text style={[styles.hint, textDir(rtl)]}>
+                                {t("backups.pending")}
+                              </Text>
+                            ) : null}
+                          </View>
+                        </View>
+                      ))}
+                      {!view.kaata.vaults.length ? (
+                        <Text style={[styles.hint, textDir(rtl)]}>{t("backups.noKaatas")}</Text>
+                      ) : null}
+                    </>
+                  ) : null}
+                  {signedIn ? (
+                    <>
+                      {offline ? (
+                        <Text style={[styles.hint, textDir(rtl)]}>{t("backups.offline")}</Text>
+                      ) : null}
                       <Button
-                        label={t(queued ? "backups.uploadQueued" : saved ? "backups.backupSaved" : "backups.backUpNow")}
-                        accessibilityLabel={saved ? `${t("backups.backupSaved")}. ${t("backups.backUpNow")}` : undefined}
-                        variant={saved ? "success" : queued ? "muted" : "primary"}
-                        icon={saved ? "checkmark-circle-outline" : queued ? "time-outline" : undefined}
-                        disabled={locked || offline || status.running || queued}
-                        loading={busy === "backup" || status.running}
-                        onPress={() => {
-                          if (offline || status.running || queued) return;
-                          void run(
-                            "backup",
-                            () => backUpToPersonalCloudNow(destination),
-                            destination,
-                          );
-                        }}
+                        label={t(cloudUpToDate ? "backups.cloudUpToDate" : "backups.syncNow")}
+                        variant={cloudUpToDate ? "success" : "primary"}
+                        icon={cloudUpToDate ? "checkmark-circle-outline" : undefined}
+                        accessibilityLabel={
+                          cloudUpToDate
+                            ? `${t("backups.cloudUpToDate")}. ${t("backups.syncNow")}`
+                            : undefined
+                        }
+                        loading={busy === "sync"}
+                        disabled={locked || offline}
+                        onPress={syncNow}
                         wrapLabel
                       />
-                    )}
+                      <Button
+                        label={t("backups.restoreCloud")}
+                        variant="secondary"
+                        disabled={locked || offline}
+                        onPress={() => navigate("/restore")}
+                        wrapLabel
+                      />
+                    </>
+                  ) : (
                     <Button
-                      label={t("backups.restoreLatest")}
+                      label={t("menu.account.signIn.choose")}
                       variant="secondary"
-                      disabled={locked || offline}
-                      loading={busy === "find" || busy === "restoreCloud"}
-                      onPress={() => void find(destination)}
+                      disabled={locked}
+                      onPress={() => navigate("/sign-in")}
                       wrapLabel
                     />
-                    {status ? (
-                      <Button
-                        label={t("backups.turnOff")}
-                        variant="muted"
-                        disabled={locked}
-                        loading={busy === "disable"}
-                        onPress={() =>
-                          void run(
-                            "disable",
-                            () => disablePersonalCloudBackup(destination),
-                            destination,
-                          )
-                        }
-                        wrapLabel
-                      />
+                  )}
+                </View>
+              ) : null}
+              {drives.map(({ destination, status, place }) => {
+                const available = isPersonalCloudBackupSupported(destination);
+                const selected = mode === destination;
+                const label = destinationLabel(destination);
+                const reconnect = status?.error === "reconnect";
+                const queued = Boolean(status?.pending && !status.error);
+                const saved = Boolean(place.mark === "tick" && !status?.changed && !status?.error);
+                return (
+                  <View key={destination}>
+                    <PlaceRow
+                      icon={LOGOS[destination]}
+                      label={label}
+                      mark={available ? place.mark : "off"}
+                      state={available ? place.text : t("backups.providerUnavailable")}
+                      when={available ? whenOf(place) : undefined}
+                      note={skippedHint(status?.coverage)}
+                      open={selected}
+                      onPress={() => choose(destination)}
+                      disabled={locked || !available}
+                      isRTL={rtl}
+                    />
+                    {currentNotice?.destination === destination ? statusMessage : null}
+                    {selected ? (
+                      <View style={styles.details}>
+                        {view.personal ? (
+                          <Text style={[styles.hint, textDir(rtl)]}>
+                            {driveDetails(destination, status)}
+                          </Text>
+                        ) : null}
+                        {offline && status?.error !== "offline" ? (
+                          <Text style={[styles.hint, textDir(rtl)]}>
+                            {t("backups.providerOffline")}
+                          </Text>
+                        ) : null}
+                        {!status || reconnect ? (
+                          <Button
+                            label={t(reconnect ? "backups.reconnect" : "backups.connect", {
+                              destination: label,
+                            })}
+                            disabled={locked || offline || !view.personal}
+                            loading={busy === "connect"}
+                            onPress={() => void connect(destination)}
+                            wrapLabel
+                          />
+                        ) : (
+                          <Button
+                            label={t(
+                              queued
+                                ? "backups.uploadQueued"
+                                : saved
+                                  ? "backups.backupSaved"
+                                  : "backups.backUpNow",
+                            )}
+                            accessibilityLabel={
+                              saved
+                                ? `${t("backups.backupSaved")}. ${t("backups.backUpNow")}`
+                                : undefined
+                            }
+                            variant={saved ? "success" : queued ? "muted" : "primary"}
+                            icon={
+                              saved
+                                ? "checkmark-circle-outline"
+                                : queued
+                                  ? "time-outline"
+                                  : undefined
+                            }
+                            disabled={locked || offline || status.running || queued}
+                            loading={busy === "backup" || status.running}
+                            onPress={() => {
+                              if (offline || status.running || queued) return;
+                              void run(
+                                "backup",
+                                () => backUpToPersonalCloudNow(destination),
+                                destination,
+                              );
+                            }}
+                            wrapLabel
+                          />
+                        )}
+                        <Button
+                          label={t("backups.restoreLatest")}
+                          variant="secondary"
+                          disabled={locked || offline}
+                          loading={busy === "find" || busy === "restoreCloud"}
+                          onPress={() => void find(destination)}
+                          wrapLabel
+                        />
+                        {status ? (
+                          <Button
+                            label={t("backups.turnOff")}
+                            variant="muted"
+                            disabled={locked}
+                            loading={busy === "disable"}
+                            onPress={() =>
+                              void run(
+                                "disable",
+                                () => disablePersonalCloudBackup(destination),
+                                destination,
+                              )
+                            }
+                            wrapLabel
+                          />
+                        ) : null}
+                      </View>
                     ) : null}
                   </View>
-                ) : null}
-                {currentNotice?.destination === destination ? statusMessage : null}
-              </View>
-            );
-          })}
-          {!restoreOnly ? (
-            <>
+                );
+              })}
+              <SectionGap />
+              <SectionHeader label={t("backups.onDevice")} isRTL={rtl} />
               <NavRow
-                icon={
-                  currentNotice?.destination === "phone" && !currentNotice.error
-                    ? "checkmark-circle-outline"
-                    : "download-outline"
-                }
+                icon="download-outline"
                 label={t("backups.saveFile")}
+                labelLines={2}
                 hint={t("backups.saveFileHint")}
                 hintLines={0}
                 accessibilityHint={t("backups.saveFileHint")}
@@ -600,101 +840,57 @@ export default function BackupsScreen() {
               <NavRow
                 icon="folder-open-outline"
                 label={t("backups.restoreFile")}
+                labelLines={2}
                 hint={t("backups.restoreFileHint")}
+                hintLines={0}
+                trailing={
+                  busy === "restoreFile" ? (
+                    <LoadingIndicator color={colors.textSubtle} />
+                  ) : undefined
+                }
                 onPress={() => void restoreFile()}
                 disabled={locked}
                 isRTL={rtl}
                 isLast
               />
-            </>
-          ) : null}
-          <Text style={[styles.hint, styles.inset, textDir(rtl)]}>
-            {t("backups.restoreRestriction")}
-          </Text>
-          {!restoreOnly ? (
-            <Text style={[styles.hint, styles.inset, textDir(rtl)]}>{t("backups.ownedScope")}</Text>
-          ) : null}
-          {(restoreOnly ? busy === "find" || busy === "restoreCloud" : busy === "restoreFile") ? (
-            <LoadingIndicator color={colors.textSubtle} style={styles.inset} />
-          ) : null}
-          {!restoreOnly && currentNotice?.destination === undefined ? statusMessage : null}
-          {!restoreOnly ? (
-            <>
+              {currentNotice && currentNotice.destination === undefined ? statusMessage : null}
               <SectionGap />
-              <SectionHeader label={t("backups.cloud")} isRTL={rtl} />
-              <Text style={[styles.hint, styles.inset, textDir(rtl)]}>
-                {t(signedIn ? "backups.cloudHint" : "backups.cloudSignedOut")}
-              </Text>
-              {signedIn && view?.kaata?.signedIn ? (
-                <>
-                  {view.kaata.vaults.map((vault) => (
-                    <View key={vault.id} style={styles.statusRow}>
-                      <Text style={[styles.label, textDir(rtl)]}>{vault.name}</Text>
-                      <Text style={[styles.hint, textDir(rtl)]}>
-                        {vault.lastPushAt
-                          ? t("backups.lastUpload", { when: formatTimestamp(vault.lastPushAt) })
-                          : t("backups.neverUploaded")}
-                      </Text>
-                      {vault.pending ? (
-                        <Text style={[styles.hint, textDir(rtl)]}>{t("backups.pending")}</Text>
-                      ) : null}
-                    </View>
-                  ))}
-                  {!view.kaata.vaults.length ? (
-                    <Text style={[styles.hint, styles.inset, textDir(rtl)]}>
-                      {t("backups.noKaatas")}
+              <NavRow
+                icon="information-circle-outline"
+                label={t("backups.about")}
+                trailing={
+                  <Ionicons
+                    name={explained ? "chevron-up" : "chevron-down"}
+                    size={icon.trailing}
+                    color={colors.textMuted}
+                  />
+                }
+                onPress={() => setExplained((shown) => !shown)}
+                isRTL={rtl}
+                isLast
+              />
+              {explained ? (
+                <View style={styles.details}>
+                  {[
+                    t("backups.ownedScope"),
+                    t("backups.restoreRestriction"),
+                    [
+                      t("backups.localHint"),
+                      view.kaata?.localBackupAt
+                        ? t("backups.localSaved", {
+                            when: formatTimestamp(view.kaata.localBackupAt),
+                          })
+                        : t(view.kaata ? "backups.localNone" : "backups.statusUnknown"),
+                    ].join("\n"),
+                  ].map((text) => (
+                    <Text key={text} style={[styles.hint, textDir(rtl)]}>
+                      {text}
                     </Text>
-                  ) : null}
-                </>
+                  ))}
+                </View>
               ) : null}
-              {signedIn ? (
-                <View style={styles.block}>
-                  {offline ? (
-                    <Text style={[styles.hint, textDir(rtl)]}>{t("backups.offline")}</Text>
-                  ) : null}
-                  <Button
-                    label={t(cloudUpToDate ? "backups.cloudUpToDate" : "backups.syncNow")}
-                    variant={cloudUpToDate ? "success" : "primary"}
-                    icon={cloudUpToDate ? "checkmark-circle-outline" : undefined}
-                    accessibilityLabel={cloudUpToDate ? `${t("backups.cloudUpToDate")}. ${t("backups.syncNow")}` : undefined}
-                    loading={busy === "sync"}
-                    disabled={locked || offline}
-                    onPress={() => {
-                      if (signedIn && !offline) void run("sync", syncBackupNow);
-                    }}
-                    wrapLabel
-                  />
-                  <Button
-                    label={t("backups.restoreCloud")}
-                    variant="secondary"
-                    disabled={locked || offline}
-                    onPress={() => navigate("/restore")}
-                    wrapLabel
-                  />
-                </View>
-              ) : (
-                <View style={styles.block}>
-                  <Button
-                    label={t("menu.account.signIn.choose")}
-                    variant="secondary"
-                    disabled={locked}
-                    onPress={() => navigate("/sign-in")}
-                  />
-                </View>
-              )}
-              {currentNotice?.destination === "kaata" ? statusMessage : null}
-              <SectionGap />
-              <SectionHeader label={t("backups.onDevice")} isRTL={rtl} />
-              <Text style={[styles.hint, styles.inset, textDir(rtl)]}>
-                {view?.kaata?.localBackupAt
-                  ? t("backups.localSaved", { when: formatTimestamp(view.kaata.localBackupAt) })
-                  : t(view?.kaata ? "backups.localNone" : "backups.statusUnknown")}
-              </Text>
-              <Text style={[styles.hint, styles.inset, textDir(rtl)]}>
-                {t("backups.localHint")}
-              </Text>
             </>
-          ) : null}
+          )}
         </ScrollView>
       </View>
       <ConfirmDialog
@@ -732,15 +928,24 @@ const styles = StyleSheet.create({
   flex: { flex: 1 },
   content: { paddingBottom: 24 },
   inset: { marginHorizontal: gutter.settings, marginBottom: 12 },
+  after: { marginHorizontal: gutter.settings, marginVertical: 12 },
+  loading: { marginTop: 48 },
   block: { paddingHorizontal: gutter.settings, paddingVertical: 12, gap: 12 },
-  statusRow: {
+  details: {
     paddingHorizontal: gutter.settings,
-    paddingVertical: 12,
-    gap: 4,
+    paddingBottom: space.lg,
+    gap: space.md,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: colors.borderDefault,
+    borderBottomColor: colors.borderSubtle,
   },
+  kaata: { alignItems: "flex-start", gap: 10 },
   label: { ...typography.label, color: colors.textEmphasis },
   hint: { ...typography.body, color: colors.textSubtle },
-  error: { ...typography.body, color: colors.danger },
+  notice: {
+    alignItems: "flex-start",
+    gap: space.sm,
+    marginHorizontal: gutter.settings,
+    marginVertical: space.md,
+  },
+  noticeText: { ...typography.body, flexShrink: 1, color: colors.textEmphasis },
 });

@@ -132,9 +132,18 @@ function phone({ meta = new Map<string, string>(), at = START, platform = "andro
     const hooks = uiHooks();
     let quiet: number | undefined;
     let after: number | undefined;
+    const drawing = { createAnimatedComponent: () => "Tick" };
+    const SafetyMark = compileUI("../../components/SafetyMark", {
+      "react/jsx-runtime": { jsx, jsxs: jsx, Fragment: "Fragment" },
+      "react-native": { Animated: drawing },
+      "@expo/vector-icons": { Ionicons: "Ionicons" },
+      "react-native-svg": { __esModule: true, default: "Svg", Circle: "Circle", Path: "Path" },
+      "../lib/colors": require("../colors"),
+    });
     const { HomeSafetyLine } = compileUI(
       "../../components/HomeSafetyLine",
       {
+        "./SafetyMark": SafetyMark,
         react: {
           ...hooks.react,
           useLayoutEffect: hooks.react.useEffect,
@@ -155,7 +164,6 @@ function phone({ meta = new Map<string, string>(), at = START, platform = "andro
               start: () => (useNativeDriver ? state.fades++ : state.ticks++),
               stop() {},
             }),
-            createAnimatedComponent: () => "Tick",
           },
           Easing: { quad: null, out: () => null },
           AppState: { currentState: "active" },
@@ -166,8 +174,6 @@ function phone({ meta = new Map<string, string>(), at = START, platform = "andro
           StyleSheet: { create: (value: object) => value },
           useWindowDimensions: () => ({ width: state.width, fontScale: state.fontScale }),
         },
-        "@expo/vector-icons": { Ionicons: "Ionicons" },
-        "react-native-svg": { __esModule: true, default: "Svg", Circle: "Circle", Path: "Path" },
         "expo-network": { useNetworkState: () => state.network },
         "expo-router": {
           useFocusEffect: (effect: () => () => void) => hooks.react.useEffect(effect, [effect]),
@@ -201,7 +207,6 @@ function phone({ meta = new Map<string, string>(), at = START, platform = "andro
         "../lib/reduced-motion": { useReducedMotion: () => state.still },
         "../lib/tokens": {
           gutter: { ledger: 16 },
-          icon: { row: 22 },
           radius: { pill: 999 },
           space: { sm: 8, md: 12 },
           TOUCH_MIN: 44,
@@ -738,7 +743,7 @@ async function oneHeight() {
     const of = (key: string) => [...heights.get(key)!][0];
     assert.deepEqual(
       ["320 at 1", "375 at 1", "320 at 1.4", "360 at 1.4", "430 at 1.4"].map(of),
-      platform === "ios" ? [63, 44, 87, 87, 87] : [44, 44, 82, 82, 57],
+      platform === "ios" ? [63, 44, 88, 88, 88] : [44, 44, 83, 83, 57],
     );
     assert.equal(of("320 at 3"), of("320 at 1.4"), "Text stops growing at 1.4");
   }

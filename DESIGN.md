@@ -126,6 +126,14 @@ The link in a WhatsApp message opens one bill, `kaata.af/v3/<token>`. The backen
 - **Waiting and failing:** gray rows stand in for the tallies. A bill that didn't load offers **Try again**. A link that opens nothing says so and leads to kaata.af.
 - **Motion:** the parts rise in once, in 380 ms. As in the web app, digits turn, light runs across the graph paper, and the bar and the white tile slide when the currency changes (`bill-motion.js`). Reduced motion shows everything at once.
 
+## Is it saved? (phone)
+
+Home and the Backups page give the same answer with the same mark and words (`SafetyMark.tsx`, `home-safety-words.ts`).
+
+- **Marks:** green tick for saved, amber clock or exclamation mark for what needs someone, gray cloud for what is on its way or waits for internet, gray ring for a place that is off. Each has its own shape. Red is never used here.
+- **Home:** one line of a fixed height below the balance. Only its words and its mark have color.
+- **Backups:** one tinted sheet answers for all kaatas, and the one that is worst off decides. It says when the last backup arrived and has one button when something needs doing. Below it every place has its state and its time. A tap unfolds what can be done there. A signed-out phone never shows a tick beside a drive, because nothing new is copied to it.
+
 ## Edit and delete (phone)
 
 The same bar stands at the bottom of everything that was opened: a tally, a bill, a note, a product, a form. `components/RecordActions.tsx` draws it, and no screen draws its own.

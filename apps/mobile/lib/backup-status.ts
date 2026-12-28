@@ -1,5 +1,6 @@
 import * as Network from "expo-network";
 import { applyForCurrentSession, captureCurrentSession, type SessionSnapshot } from "./auth";
+import { copyState } from "./backup-places";
 import { unansweredCash } from "./cash-book-store";
 import { getAppMeta } from "./db";
 import { listLocalBackups } from "./db-backup";
@@ -54,18 +55,6 @@ export type KaataSafety =
   | { kind: "waiting"; copies?: PersonalCopy[] }
   | { kind: "signedOut" }
   | { kind: "phone"; copies: PersonalCopy[] };
-
-/** Bad internet comes and goes. Only a copy this old makes it a problem. */
-const OLD_COPY_MS = 24 * 60 * 60_000;
-const PASSING_ERRORS = new Set<PersonalCloudStatus["error"]>([
-  "offline",
-  "providerFailed",
-  "busy",
-  "sessionChanged",
-  "ownershipUnavailable",
-  "empty",
-  "noOwnedVaults",
-]);
 
 async function cloudVaults(
   session: SessionSnapshot,
@@ -153,12 +142,7 @@ function personalCopies(
       && Number.isSafeInteger(confirmed.at) && confirmed.at > 0 ? confirmed.at : undefined;
     if (!at && (confirmed || coverage?.vaults) &&
         !(pending && coverage?.vaults?.includes(vaultId))) continue;
-    const failing =
-      error !== undefined &&
-      (!PASSING_ERRORS.has(error) || (at !== undefined && Date.now() - at > OLD_COPY_MS));
-    const state = error === "reconnect" ? "paused" : failing ? "failing"
-      : !at ? "waiting" : pending || changed ? "pending" : "saved";
-    copies.push({ id, state, at });
+    copies.push({ id, state: copyState({ error, pending, changed }, at), at });
   }
   return copies;
 }

@@ -92,6 +92,10 @@ export const colors = {
   // The amber disc on Home when the accounts need him (HomeSafetyLine). Darker
   // than reviewPending, which is too light on white for a sign of its own.
   needsYou: "#B86E00",
+  // Its words, and the sheet behind them on the Backups page.
+  needsYouText: "#855000",
+  needsYouPaper: "#FFF9EE",
+  needsYouEdge: "#F3DFBC",
 
   // The brief grey cue on a tally a notification opened (TallyHighlight).
   tallyHighlight: "#D4D4D4",

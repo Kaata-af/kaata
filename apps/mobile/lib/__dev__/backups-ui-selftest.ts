@@ -4,6 +4,16 @@ import type { PersonalBackupCoverage } from "../personal-backup-db";
 import type { PersonalCloudProviderId, PersonalCloudStatus } from "../personal-cloud-backup";
 import { compileUI, deferred, jsx, nodes, settleUI, uiHooks } from "./ui-fixture";
 
+const t = (key: string, values?: any) => key + (values ? JSON.stringify(values) : "");
+const formatRelative = (value: number) => "ago:" + value;
+// The page's own words and states, with the names of the texts instead of them.
+const words = compileUI("../home-safety-words", {
+  "./bidi": { ltrIsolate: (value: string) => value },
+  "./format": { formatRelative },
+  "./i18n": { t, getLocale: () => "en" },
+});
+const places = compileUI("../backup-places", { "./home-safety-words": words, "./i18n": { t } });
+
 class PersonalBackupError extends Error {
   constructor(public code: string) {
     super(code);
@@ -57,6 +67,9 @@ function fixture({
     localBackupAt: 500,
   };
   const providers = { ...connected };
+  /** Kaatas that took too long to send. */
+  const stuck = new Set<string>();
+  const asked: string[] = [];
   const supported = { googleDrive: true, icloudDrive: true };
   const notify = () => providerListeners.forEach((listener) => listener());
   const AppState = {
@@ -112,6 +125,34 @@ function fixture({
         StyleSheet: { create: (value: any) => value, hairlineWidth: 0.5 },
       },
       "react-native-safe-area-context": { SafeAreaView: "SafeAreaView" },
+      "@expo/vector-icons": { Ionicons: "Ionicons" },
+      "../components/BackupStatus": { BackupHeadline: "BackupHeadline", PlaceRow: "PlaceRow" },
+      "../components/SafetyMark": { SafetyMark: "SafetyMark" },
+      "../lib/backup-places": places,
+      "../lib/home-safety": {
+        refreshSafety: async (id: string) => void asked.push(id),
+        nextChange: () => null,
+        nextRead: () => null,
+        recallSafety: (id: string) => {
+          const vault = status.vaults.find((vault) => vault.id === id);
+          const copies = Object.entries(providers).map(([drive, value]) => ({
+            id: drive,
+            at: value.savedAt,
+            state: places.copyState(value, value.savedAt),
+          }));
+          if (!session) return { answer: { kind: "phone", copies } };
+          return { vault, answer: { kind: vault?.pending ? "waiting" : "cloud", copies } };
+        },
+        safetyView: ({ vault, answer }: any, gone: boolean) =>
+          answer.kind === "phone"
+            ? { kind: "phone" }
+            : !vault.pending
+              ? { kind: "cloud", phase: "safe", at: vault.lastPushAt }
+              : {
+                  kind: "cloud",
+                  phase: gone ? "offline" : stuck.has(vault.id) ? "slow" : "saving",
+                },
+      },
       "../components/Button": { Button: "Button" },
       "../components/ConfirmDialog": { ConfirmDialog: "ConfirmDialog" },
       "../components/Toast": {
@@ -139,6 +180,7 @@ function fixture({
       "../lib/colors": { colors: {} },
       "../lib/db-tx": {
         getAccountIdSync: () => account,
+        getActiveVaultIdSyncMaybe: () => "vault-a",
         getSessionAccountIdSync: () => session,
         onAccountIdentityChanged: (callback: () => void) => {
           identityListeners.add(callback);
@@ -148,12 +190,11 @@ function fixture({
       "../lib/direction": {
         useIsRTL: () => false,
         textDir: () => ({}),
+        rowDir: () => ({}),
         ltrIsolate: (value: string) => value,
       },
-      "../lib/format": { formatTimestamp: (value: number) => "date:" + value },
-      "../lib/i18n": {
-        t: (key: string, values?: any) => key + (values ? JSON.stringify(values) : ""),
-      },
+      "../lib/format": { formatRelative, formatTimestamp: (value: number) => "date:" + value },
+      "../lib/i18n": { t },
       "../lib/personal-backup": {
         PersonalBackupError,
         savePersonalBackupToPhone: async () => {
@@ -204,7 +245,7 @@ function fixture({
           return true;
         },
       },
-      "../lib/tokens": { gutter: { settings: 20 }, typography: {} },
+      "../lib/tokens": { gutter: { settings: 20 }, icon: {}, space: {}, typography: {} },
     },
     {
       setInterval: (callback: () => void) => {
@@ -228,6 +269,11 @@ function fixture({
       .filter((node) => node.type === "Text")
       .map((node) => node.props.children)
       .join(" ");
+  const headline = () => nodes(hooks.tree).find((node) => node.type === "BackupHeadline")!;
+  const row = (label: string) => {
+    const { mark, state, when, note } = find(label)!.props;
+    return [mark, state, when, note].filter(Boolean).join(" | ");
+  };
   const dialog = () => nodes(hooks.tree).find((node) => node.type === "ConfirmDialog")!;
   const press = (label: string) => {
     find(label)!.props.onPress();
@@ -241,6 +287,10 @@ function fixture({
     find,
     text,
     dialog,
+    headline,
+    row,
+    stuck,
+    asked,
     press,
     notify,
     operations,
@@ -314,21 +364,46 @@ function fixture({
 }
 
 async function main() {
+  const old = { connection: { id: "c" }, savedAt: 2000 };
+  assert.deepEqual(places.drivePlace(old, { read: true, signedOut: false }).mark, "tick");
+  assert.deepEqual(
+    places.drivePlace(old, { read: true, signedOut: true }),
+    { mark: "ask", text: "home.safety.copyStopped", at: 2000 },
+    "a signed-out phone copies nothing new",
+  );
+  assert.equal(places.drivePlace(old, { read: false, signedOut: false }).mark, "cloud");
+
   for (const platform of ["android", "ios"]) {
     const f = fixture({ platform });
     await f.flush();
     assert.equal(f.hooks.tree.type, "SafeAreaView");
     assert.deepEqual(f.hooks.tree.props.edges, ["top", "bottom"]);
+    // The state is there without a tap, the explanations are behind one.
+    assert.equal(f.headline().props.mark, "up");
+    assert.equal(f.headline().props.answer, "home.safety.saving");
+    assert.equal(f.headline().props.when, 'backups.lastBackup{"when":"ago:1000"}');
+    assert.equal(
+      f.row("backups.cloud"),
+      'up | home.safety.saving | backups.lastBackup{"when":"ago:1000"}',
+    );
+    assert.equal(f.text(), "");
+    f.press("backups.about");
+    assert.ok(f.text().includes('backups.localSaved{"when":"date:500"}'));
+    assert.ok(f.text().includes("backups.ownedScope"));
+    assert.ok(f.text().includes("backups.restoreRestriction"));
+    f.press("backups.about");
+    f.press("backups.cloud");
     assert.ok(f.text().includes('backups.lastUpload{"when":"date:1000"}'));
     assert.ok(f.text().includes("backups.pending"));
-    assert.ok(f.text().includes('backups.localSaved{"when":"date:500"}'));
-    assert.equal(f.find("backups.googleDrive")!.props.hint, "backups.automaticOff");
-    assert.equal(f.find("backups.googleDrive")!.props.hintLines, 0);
+    assert.equal(f.row("backups.googleDrive"), "off | backups.state.off");
     assert.equal(Boolean(f.find("backups.icloudDrive")), platform === "ios");
     assert.equal(f.find("backups.saveFile")!.props.disabled, false);
     f.press("backups.syncNow");
     await f.flush();
     assert.equal(f.find("backups.cloudUpToDate")!.props.variant, "success");
+    assert.equal(f.headline().props.mark, "tick");
+    assert.equal(f.headline().props.answer, "home.safety.safe");
+    assert.equal(f.row("backups.cloud"), "tick | backups.state.saved | ago:1000");
     f.find("backups.restoreCloud")!.props.onPress();
     f.find("backups.restoreCloud")!.props.onPress();
     assert.deepEqual(f.routes, ["/restore"]);
@@ -337,9 +412,17 @@ async function main() {
 
   const ninja = fixture({ signedIn: false, platform: "ios" });
   await ninja.flush();
+  assert.equal(ninja.headline().props.mark, "ask");
+  assert.equal(ninja.headline().props.answer, "home.safety.phone");
+  assert.equal(ninja.headline().props.when, undefined);
+  assert.equal(ninja.row("backups.cloud"), "off | backups.state.off");
+  ninja.press("backups.cloud");
   assert.ok(ninja.text().includes("backups.cloudSignedOut"));
+  assert.ok(ninja.find("menu.account.signIn.choose"));
   assert.equal(ninja.find("backups.syncNow"), undefined);
-  ninja.press("backups.googleDrive");
+  ninja.press("backups.cloud");
+  ninja.press("home.safety.backUp");
+  assert.equal(ninja.find("home.safety.backUp"), undefined, "the open place has the button");
   assert.ok(ninja.text().includes("backups.readableBackup"));
   assert.deepEqual(ninja.operations, [], "opening a provider does not turn on backup");
 
@@ -353,21 +436,29 @@ async function main() {
   assert.equal([...ninja.backHandlers][0](), true);
   connectionGate.resolve(false);
   await ninja.flush();
-  assert.equal(ninja.find("backups.googleDrive")!.props.hint, "backups.automaticOff");
+  assert.equal(ninja.row("backups.googleDrive"), "off | backups.state.off");
   ninja.enableValue(true);
   ninja.press("backups.connect");
   await ninja.flush();
-  assert.ok(ninja.find("backups.googleDrive")!.props.hint.includes("backups.automaticOn"));
-  assert.ok(ninja.find("backups.googleDrive")!.props.hint.includes("test@example.org"));
+  assert.equal(ninja.row("backups.googleDrive"), "up | backups.noBackupYet");
+  assert.ok(ninja.text().includes("backups.automaticOn"));
+  assert.ok(ninja.text().includes("test@example.org"));
   ninja.press("backups.backUpNow");
   await ninja.flush();
-  assert.ok(ninja.find("backups.googleDrive")!.props.hint.includes("date:2000"));
+  assert.equal(ninja.row("backups.googleDrive"), "tick | backups.state.saved | ago:2000");
+  assert.equal(ninja.headline().props.mark, "tick");
+  assert.equal(ninja.headline().props.when, 'backups.lastBackup{"when":"ago:2000"}');
+  assert.ok(ninja.text().includes("date:2000"), "the exact time is one tap away");
   assert.equal(ninja.find("backups.backupSaved")!.props.variant, "success");
   ninja.providers.googleDrive!.changed = true;
   ninja.notify();
   await ninja.flush();
   assert.equal(ninja.find("backups.backupSaved"), undefined);
   assert.equal(ninja.find("backups.backUpNow")!.props.disabled, false);
+  assert.equal(
+    ninja.row("backups.googleDrive"),
+    'up | home.safety.copyLater | backups.lastBackup{"when":"ago:2000"}',
+  );
   ninja.press("backups.icloudDrive");
   ninja.press("backups.connect");
   await ninja.flush();
@@ -375,14 +466,18 @@ async function main() {
   ninja.providers.icloudDrive!.pending = true;
   ninja.notify();
   await ninja.flush();
-  assert.ok(ninja.find("backups.icloudDrive")!.props.hint.includes("backups.backupQueued"));
-  assert.ok(ninja.find("backups.icloudDrive")!.props.hint.includes("date:3000"));
-  assert.ok(!ninja.find("backups.icloudDrive")!.props.hint.includes("backups.lastBackup"));
+  assert.ok(ninja.text().includes('backups.backupQueued{"when":"date:3000"}'));
+  assert.ok(!ninja.text().includes("backups.lastBackup"));
+  assert.equal(
+    ninja.row("backups.icloudDrive"),
+    "up | backups.noBackupYet",
+    "a copy that still waits to upload is not a backup",
+  );
   assert.equal(ninja.find("backups.uploadQueued")!.props.disabled, true);
   ninja.press("backups.turnOff");
   await ninja.flush();
-  assert.equal(ninja.find("backups.icloudDrive")!.props.hint, "backups.automaticOff");
-  assert.ok(ninja.find("backups.googleDrive")!.props.hint.includes("date:2000"));
+  assert.equal(ninja.row("backups.icloudDrive"), "off | backups.state.off");
+  assert.ok(ninja.row("backups.googleDrive").includes("ago:2000"));
   ninja.hooks.unmount();
 
   const restore = fixture({ signedIn: false, directRestore: true, platform: "ios" });
@@ -475,7 +570,10 @@ async function main() {
   saveGate.resolve(saved);
   await localSave.flush();
   assert.deepEqual(localSave.toasts, [["backups.backupSaved", "success"]]);
-  assert.equal(localSave.find("backups.saveFile")!.props.icon, "checkmark-circle-outline");
+  assert.ok(
+    nodes(localSave.hooks.tree).some(({ type, props }) => type === "SafetyMark" && props.mark === "tick"),
+    "a green tick stands beside the name of the file",
+  );
   assert.ok(localSave.text().includes('backups.savedFile{"name":"Kaata-backup.zip"}'));
   assert.ok(localSave.text().includes('backups.coverage{"included":1,"skipped":2}'));
   assert.ok(localSave.text().includes("backups.skippedPending"));
@@ -526,6 +624,7 @@ async function main() {
 
   const staleRead = fixture();
   await staleRead.flush();
+  staleRead.press("backups.cloud");
   const retained = staleRead.find("backups.restoreCloud")!.props.onPress;
   const lateStatus = deferred<any>();
   const lateProviders = deferred<any>();
@@ -548,9 +647,10 @@ async function main() {
     googleDrive: { connection: { id: "old", label: "old@example.org" }, savedAt: 9999 },
   });
   await staleRead.flush();
+  staleRead.press("backups.cloud");
   assert.ok(staleRead.text().includes("New account Kaata"));
   assert.ok(!staleRead.text().includes("Old private Kaata"));
-  assert.equal(staleRead.find("backups.googleDrive")!.props.hint, "backups.automaticOff");
+  assert.equal(staleRead.row("backups.googleDrive"), "off | backups.state.off");
   staleRead.hooks.unmount();
 
   const lifecycle = fixture();
@@ -564,6 +664,7 @@ async function main() {
   lifecycle.appState("active");
   await lifecycle.flush();
   assert.ok(lifecycle.reads > reads, "returning to Settings refreshes backup status");
+  lifecycle.press("backups.cloud");
   lifecycle.setOffline(true);
   lifecycle.press("backups.syncNow");
   assert.equal(lifecycle.syncs, 0);
@@ -575,6 +676,59 @@ async function main() {
   assert.ok(lifecycle.text().includes('backups.lastUpload{"when":"date:1000"}'));
   lifecycle.hooks.unmount();
   assert.equal(lifecycle.timers.size, 0);
+
+  // Another kaata that is stuck speaks for all of them, and one tap sends it.
+  const second = fixture();
+  second.status.vaults[0].pending = false;
+  second.status.cloudUpToDate = true;
+  await second.flush();
+  assert.equal(second.headline().props.mark, "tick");
+  assert.deepEqual([...new Set(second.asked)], ["vault-a"]);
+  second.status.vaults.push({ id: "vault-b", name: "Branch", lastPushAt: 700, pending: true });
+  second.status.cloudUpToDate = false;
+  second.stuck.add("vault-b");
+  second.notify();
+  await second.flush();
+  assert.ok(second.asked.includes("vault-b"));
+  assert.equal(second.headline().props.mark, "wait");
+  assert.equal(
+    second.row("backups.cloud"),
+    'wait | home.safety.slow | backups.lastBackup{"when":"ago:1000"}',
+  );
+  second.setOffline(true);
+  assert.equal(second.headline().props.mark, "offline");
+  assert.equal(second.find("backups.syncNow"), undefined, "nothing to press without internet");
+  second.setOffline(false);
+  second.press("backups.syncNow");
+  await second.flush();
+  assert.equal(second.syncs, 1);
+  assert.equal(second.headline().props.mark, "tick");
+  assert.ok(second.text().includes("Branch"), "its place unfolds");
+  second.hooks.unmount();
+
+  // What needs him is amber on its own row, and the headline leads to it.
+  const lost = fixture({
+    connected: {
+      googleDrive: {
+        connection: { id: "cloud-account" },
+        savedAt: 2000,
+        error: "reconnect",
+        coverage: { included: 1, skipped: 1, skippedPending: 1 },
+      },
+    },
+  });
+  lost.status.vaults[0].pending = false;
+  await lost.flush();
+  assert.equal(lost.headline().props.mark, "tick", "Kaata Cloud still has everything");
+  assert.equal(
+    lost.row("backups.googleDrive"),
+    'ask | backups.state.cut | backups.lastBackup{"when":"ago:2000"} | backups.coverage{"included":1,"skipped":1}',
+  );
+  lost.press("backups.reconnect");
+  await lost.flush();
+  assert.deepEqual(lost.operations, [["connect", "googleDrive"]]);
+  assert.ok(lost.find("backups.restoreLatest"), "the drive is unfolded");
+  lost.hooks.unmount();
 
   // The line on Home asks for one drive, once and never through the address.
   const cut: PersonalCloudStatus = { connection: { id: "cloud-account" }, error: "reconnect" };

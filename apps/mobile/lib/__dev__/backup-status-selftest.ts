@@ -48,6 +48,7 @@ async function main() {
         return work();
       },
     },
+    "./backup-places": compileUI("../backup-places", { "./home-safety-words": {}, "./i18n": {} }),
     "./cash-book-store": { unansweredCash },
     "./db": { getAppMeta: async (key: string) => (key === "account_id" ? bound : null) },
     "./db-backup": { listLocalBackups: () => [{ modifiedAt: 123 }] },
