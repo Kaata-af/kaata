@@ -2,7 +2,7 @@
 // nowhere else, because a product can be sold, bought, corrected and changed from both
 // lists, from the menu that holding opens, and from its own page.
 import { useIsFocused, useRouter } from "expo-router";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Keyboard, ScrollView, StyleSheet, View } from "react-native";
 import { billBookCopy } from "../../lib/bill-book-copy";
 import { removeProductQuestion } from "../../lib/book-questions";
@@ -18,7 +18,7 @@ import { outputInventoryReport } from "../../lib/inventory-output";
 import { inventoryPreview } from "../../lib/inventory-preview";
 import type { InventoryReportDocument, InventoryReportKind } from "../../lib/inventory-report";
 import { stockProblem } from "../../lib/inventory-view";
-import { isSessionEnded } from "../../lib/db-tx";
+import { getAccountIdSync, isSessionEnded, onAccountIdentityChanged } from "../../lib/db-tx";
 import { usePro } from "../../lib/pro";
 import { bringProductBack } from "../../lib/product-list";
 import { productRights } from "../../lib/product-rights";
@@ -59,6 +59,8 @@ type PageProps = { header: ReactNode; bottomClearance: number; dockScroll?: Dock
 
 export function InventoryHome(props: PageProps) {
   const gold = usePro();
+  // The session can end a render before the local book binding is cleared.
+  const cached = useSyncExternalStore(onAccountIdentityChanged, getAccountIdSync);
   if (!gold.ready)
     return (
       <View style={p.page}>
@@ -70,7 +72,7 @@ export function InventoryHome(props: PageProps) {
   // installation should go straight to the example shop.
   return gold.account || isSessionEnded() ? (
     <LiveInventory
-      key={gold.account ?? "signed-out"}
+      key={gold.account ?? `signed-out:${cached}`}
       {...props}
       account={gold.account}
       offerGold={!!gold.account && !gold.active && (!gold.unavailable || !!gold.status)}
@@ -218,6 +220,7 @@ function Shop({
     inventory.roleCanUse &&
     inventory.book.canCreate &&
     !inventory.canAccessTransactions;
+  const signIn = isSessionEnded() ? () => router.push("/sign-in") : undefined;
   const rightsOf = (product: Product) =>
     productRights(product, {
       locked: { manage: manageLocked, trade: tradeLocked },
@@ -581,10 +584,12 @@ function Shop({
             size="inline"
             icon="lock-closed-outline"
             title={
-              daybookMissing
-                ? say(locale, "noDaybook", { owner: editText("ownerWord") })
-                : editText("whyView", { owner: editText("ownerWord") })
+              signIn ? editText("signedOut")
+                : daybookMissing
+                  ? say(locale, "noDaybook", { owner: editText("ownerWord") })
+                  : editText("whyView", { owner: editText("ownerWord") })
             }
+            action={signIn && <Button label={editText("signIn")} onPress={signIn} />}
             isRTL={rtl}
           />
         ) : (
@@ -657,6 +662,7 @@ function Shop({
           onEdit={() => begin("edit", active)}
           onListed={(listed) => askListed(active, listed)}
           onReview={() => setTask({ kind: "review" })}
+          onSignIn={signIn}
           close={closeProduct}
         >
           {history ? (

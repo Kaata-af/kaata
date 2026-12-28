@@ -41,6 +41,7 @@ export function ProductSheet({
   onEdit,
   onListed,
   onReview,
+  onSignIn,
   close,
   children,
 }: {
@@ -63,6 +64,7 @@ export function ProductSheet({
   onEdit: () => void;
   onListed: (listed: boolean) => void;
   onReview: () => void;
+  onSignIn?: () => void;
   close: () => void;
   /** What opens over this page. It keeps what was typed while the app is locked. */
   children?: ReactNode;
@@ -117,7 +119,21 @@ export function ProductSheet({
                 <View style={{ gap: space.sm }}>
                   {!!waiting && <NoticeText>{waiting}</NoticeText>}
                   {rights.onlyLooking && inventory && (
-                    <NoticeText>{editText("whyView", { owner: editText("ownerWord") })}</NoticeText>
+                    onSignIn ? (
+                      <>
+                        <NoticeText>{editText("signedOut")}</NoticeText>
+                        <Button
+                          variant="secondary"
+                          label={editText("signIn")}
+                          onPress={() => {
+                            close();
+                            onSignIn();
+                          }}
+                        />
+                      </>
+                    ) : (
+                      <NoticeText>{editText("whyView", { owner: editText("ownerWord") })}</NoticeText>
+                    )
                   )}
                   {problem && (
                     <NoticeText attention>

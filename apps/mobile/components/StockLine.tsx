@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { View } from "react-native";
 import { billNumber } from "../lib/bill-book";
-import { getAppMetaSync } from "../lib/db-tx";
+import { getAppMetaSync, isSessionEnded } from "../lib/db-tx";
 import { actionAbout, editText } from "../lib/edit-text";
 import { getLocale } from "../lib/i18n";
 import { inventoryCopy } from "../lib/inventory-copy";
@@ -139,6 +139,9 @@ export function StockLineDetails({
   else if (stockProblem(m) || stockProblem(product)) {
     // The line, or the page above it, says what happened.
     start = lead(transactionCopy[getLocale()].review, "alert-circle-outline", actions.review);
+  } else if (isSessionEnded()) {
+    reasons.push({ key: "signedOut" });
+    start = recordBarButton({ action: "signIn" }, actions.signIn, off);
   } else if (!manage && !manageLocked)
     reasons.push({ key: "whyView", values: { owner: { word: "ownerWord" } } });
   else if (product.archived)

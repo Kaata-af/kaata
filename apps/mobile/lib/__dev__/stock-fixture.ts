@@ -180,7 +180,7 @@ export function stockApp(
         },
       },
       "lib/db-tx": {
-        getAccountIdSync: () => world.open.account,
+        getAccountIdSync: () => world.open.account || null,
         getActiveVaultIdSyncMaybe: () => world.open.vault,
         getAppMetaSync: (key: string) => world.meta.get(key) ?? null,
         getDb: async () => ({
@@ -195,7 +195,10 @@ export function stockApp(
         setAppMetaInTx: async (_db: unknown, key: string, value: string) =>
           void world.meta.set(key, value),
         isSessionEnded: () => world.ended,
-        onAccountIdentityChanged: (listener: () => void) => world.signedOut.add(listener),
+        onAccountIdentityChanged: (listener: () => void) => {
+          world.signedOut.add(listener);
+          return () => { world.signedOut.delete(listener); };
+        },
         onBookContextChanged: () => () => {},
         getLimitedState: () => ({ books: [] }),
       },
@@ -214,7 +217,11 @@ export function stockApp(
       "lib/inventory": {
         useInventory: () => {
           world.reads++;
-          return inventory;
+          // Like useTransactions, the mounted ledger keeps the original scope.
+          const [account] = ui.react.useState(world.open.account);
+          return account === world.open.account
+            ? inventory
+            : { ...inventory, ready: false, unavailable: true };
         },
       },
       "lib/inventory-output": {
