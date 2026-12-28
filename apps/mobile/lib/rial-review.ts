@@ -15,6 +15,7 @@ import { isRecurringTallyId } from "./entry-correction-ids";
 import { readCurrentTallyNoteRole } from "./tally-note-policy";
 import { isValidEntryDate } from "./entry-date";
 import { fromMinorUnits, toMinorUnits } from "./money";
+import { isReceiptMethod, type ReceiptMethod } from "./receipt-method";
 import { otherUnit, scaleMinor } from "./rial-toman";
 import { isValidCurrencyCode } from "./currency-scope";
 import { requireEnabledCurrencies } from "./currency-settings";
@@ -30,6 +31,7 @@ type Draft = {
   minor: number;
   direction: "debt" | "payment";
   note: string | null;
+  receiptMethod?: ReceiptMethod;
   date: number;
   recorded: number;
   from: string;
@@ -200,6 +202,7 @@ export async function stageRialReview(db: SQLiteTx, s: Snapshot, previous: numbe
       p.relationship_id !== row.relationship_id ||
       !isValidCurrencyCode(p.currency) ||
       !["debt", "payment"].includes(p.type) ||
+      ("receipt_method" in p && (p.type !== "payment" || !isReceiptMethod(p.receipt_method))) ||
       !isValidEntryDate(p.occurred_at_ms) ||
       !isValidEntryDate(p.recorded_at_ms) ||
       (p.note !== null && typeof p.note !== "string") ||
@@ -214,6 +217,7 @@ export async function stageRialReview(db: SQLiteTx, s: Snapshot, previous: numbe
             "currency",
             "occurred_at_ms",
             "recorded_at_ms",
+            "receipt_method",
           ].includes(k),
       ) ||
       (s.settlement_events ?? []).some(
@@ -252,6 +256,7 @@ export async function stageRialReview(db: SQLiteTx, s: Snapshot, previous: numbe
       from: r.from,
       direction: p.type,
       note: p.note,
+      ...(p.receipt_method ? { receiptMethod: p.receipt_method } : {}),
       date: p.occurred_at_ms,
       recorded: p.recorded_at_ms,
       answered: false,
@@ -486,6 +491,8 @@ export async function readRialReview(v: string) {
         typeof d.name !== "string" ||
         !otherUnit(d.from) ||
         !["debt", "payment"].includes(d.direction) ||
+        ("receiptMethod" in d &&
+          (d.direction !== "payment" || !isReceiptMethod(d.receiptMethod))) ||
         (d.note !== null && typeof d.note !== "string") ||
         !Number.isSafeInteger(d.minor) ||
         !Number.isSafeInteger(d.converted)
@@ -555,6 +562,7 @@ export async function postRialReview(v: string, seen: Draft[]) {
           relationshipId: draft.relationship,
           type: draft.direction,
           note: draft.note,
+          receiptMethod: draft.receiptMethod,
           currency,
           amountAfn: fromMinorUnits(draft.converted),
           occurredAtMs: draft.date,

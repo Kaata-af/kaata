@@ -613,6 +613,42 @@ async function exercise() {
     assert.ok(await lib("rial-restore").hasRialWork(db, v));
     return;
   }
+  if (mode === "payments" || mode === "paymentUndo") {
+    const methods = [
+      ["IRR", "cash"],
+      ["IRR", "bank"],
+      ["AFN", "cash"],
+      ["XAU", "other"],
+    ] as const;
+    sql
+      .prepare("UPDATE vault_settings SET value=? WHERE vault_id=? AND key='enabled_currencies'")
+      .run(JSON.stringify(["IRR", "AFN", "XAU"]), v);
+    for (const [currency, receiptMethod] of methods)
+      await lib("db").createEntryDetailed(person, "payment", 1000, null, {
+        session,
+        vaultId: v,
+        currency,
+        receiptMethod,
+      });
+    page = read(mode === "payments" ? "switched" : "undo");
+    await pull();
+    const data = await review.readRialReview(v);
+    assert.equal(data.waiting.length, mode === "payments" ? 2 : 0);
+    await review.postRialReview(v, data.waiting);
+    for (const [currency, method] of methods) {
+      const changed: boolean = mode === "payments" && currency === "IRR";
+      assert.equal(
+        one(
+          "SELECT count(*) n FROM entries WHERE type='payment' AND currency=? AND amount_afn=? AND receipt_method=?",
+          changed ? "IRT" : currency,
+          changed ? 100 : 1000,
+          method,
+        ).n,
+        1,
+      );
+    }
+    return;
+  }
   if (mode === "reissue" || mode === "fraction" || mode === "twice" || mode === "damaged") {
     await form();
     if (mode === "fraction")
@@ -1002,6 +1038,8 @@ function suite() {
             "remoteEdit",
             "writerDelete",
             "remoteDelete",
+            "payments",
+            "paymentUndo",
             "tailEdit",
             "tailDelete",
             "late",
