@@ -362,7 +362,10 @@ assert.equal(handleDismissed, 1, "the handle also offers a tap/screen-reader clo
   const content = uiHooks();
   // The frame and the form in it are two components, each with its own state.
   let running = content;
-  const contexts = ["ScrollTop", "WindowHeight"];
+  const contexts = ["ScrollTop", "WindowRoom"];
+  /** What the phone gives the whole app: less of it in split screen. */
+  const app = { width: 390, height: 844 };
+  let clock = 10_000;
   const find = (type: string) => nodes(panel.tree).find((n) => n.type === type)!.props;
   const keyboard: { heard: Record<string, (event?: any) => void>; height?: number } = { heard: {} };
   const timers = new Map<number, () => void>();
@@ -373,6 +376,7 @@ assert.equal(handleDismissed, 1, "the handle also offers a tap/screen-reader clo
       "react/jsx-runtime": { jsx, jsxs: jsx },
       react: {
         useState: (first: unknown) => running.react.useState(first),
+        useRef: (first: unknown) => running.react.useRef(first),
         useEffect: (run: () => void, deps?: unknown[]) => running.react.useEffect(run, deps),
         createContext: () => ({ Provider: contexts.shift() }),
         useContext: (context: { Provider: string }) => find(context.Provider).value,
@@ -394,7 +398,7 @@ assert.equal(handleDismissed, 1, "the handle also offers a tap/screen-reader clo
         Pressable: "Backdrop",
         KeyboardAvoidingView: "Avoid",
         StyleSheet: { create: (style: unknown) => style },
-        useWindowDimensions: () => ({ width: 390, height: 844 }),
+        useWindowDimensions: () => app,
       },
       "react-native-safe-area-context": {
         SafeAreaProvider: "Safe",
@@ -428,6 +432,7 @@ assert.equal(handleDismissed, 1, "the handle also offers a tap/screen-reader clo
     {
       setTimeout: (run: () => void) => (timers.set(++timer, run), timer),
       clearTimeout: (id: number) => timers.delete(id),
+      Date: { now: () => clock },
     },
   );
   const open = (mode: string, fullScreen = false) => {
@@ -524,17 +529,21 @@ assert.equal(handleDismissed, 1, "the handle also offers a tap/screen-reader clo
 
   // The form's end over the keyboard on Android. The numbers are the ones measured on a
   // Xiaomi: a screen of 873, 14 of them for the bar at the bottom, a keyboard of 257.
-  // One kind of window shrinks for the keyboard by itself, the other stays as it is.
+  // One kind of window shrinks for the keyboard by itself, the other stays as it is. The
+  // last two are the same phone in split screen, where the window is low to begin with.
   platform.OS = "android";
   const settle = () => timers.forEach((run, id) => (timers.delete(id), run()));
   for (const fullScreen of [false, true])
     for (const [tall, short] of [
       [859, 602],
       [873, 873],
+      [420, 163],
+      [420, 420],
     ]) {
+      app.height = tall < 844 ? tall : 844;
       open("dismissible", fullScreen);
       const resize = (height: number) => {
-        find("Root").onLayout({ nativeEvent: { layout: { height } } });
+        find("Root").onLayout({ nativeEvent: { layout: { height, width: app.width } } });
         running = panel;
         panel.render();
         running = content;
@@ -553,6 +562,7 @@ assert.equal(handleDismissed, 1, "the handle also offers a tap/screen-reader clo
         keyboard.heard.keyboardDidShow({ endCoordinates: { height, screenY: 565 } });
       const left = short === tall ? 257 : 0;
       resize(tall);
+      clock += 5000;
       assert.equal(raised(), 0);
       // The third opening was the one that failed: the keyboard came before the window.
       for (const first of ["window", "keyboard", "keyboard", "window", "keyboard"]) {
@@ -593,7 +603,52 @@ assert.equal(handleDismissed, 1, "the handle also offers a tap/screen-reader clo
       assert.equal(style.marginBottom ?? 0, left);
       late.unmount();
       keyboard.height = undefined;
+
+      // Somebody opens a second app beside this one while the sheet is there. Its window
+      // is lower now, and that is no room for a keyboard.
+      if (tall < 844) continue;
+      for (const first of ["app", "window"]) {
+        const half = uiHooks();
+        const lift = () => {
+          running = half;
+          const style = flattenStyle(half.render(() => room.type(room.props)).props.style);
+          running = content;
+          return style.marginBottom ?? 0;
+        };
+        const split = (height: number) => {
+          app.height = height;
+          running = panel;
+          panel.render();
+          running = content;
+        };
+        resize(tall);
+        clock += 5000;
+        if (first === "app") split(420);
+        resize(410);
+        if (first === "window") split(420);
+        clock += 5000;
+        lift();
+        show();
+        if (left === 0) resize(410 - 257);
+        settle();
+        assert.equal(lift(), left, `split screen, the ${first} first, window ${short}`);
+        keyboard.heard.keyboardDidHide();
+        resize(410);
+        // And back to the whole screen.
+        clock += 5000;
+        if (first === "app") split(844);
+        resize(tall);
+        if (first === "window") split(844);
+        clock += 5000;
+        show();
+        resize(short);
+        settle();
+        assert.equal(lift(), left, `the whole screen again, window ${short}`);
+        keyboard.heard.keyboardDidHide();
+        half.unmount();
+      }
     }
+  app.height = 844;
   panel.unmount();
 
   const keyboardOffset = () =>

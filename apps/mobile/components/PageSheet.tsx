@@ -2,13 +2,13 @@ import {
   createContext,
   useContext,
   useEffect,
+  useRef,
   useState,
   type ComponentProps,
   type PropsWithChildren,
   type Ref,
 } from "react";
 import {
-  Dimensions,
   Keyboard,
   FlatList,
   KeyboardAvoidingView,
@@ -50,8 +50,10 @@ import { EntrySaveScope, type EntrySaveAction } from "./EntrySaveBar";
 
 export type SheetMode = "dismissible" | "guarded" | "locked";
 const ScrollTop = createContext<SharedValue<boolean> | null>(null);
-/** How tall the sheet's own native window is at the moment. */
-const WindowHeight = createContext<number | null>(null);
+/** How tall the sheet's own native window is now, and how tall it was without a keyboard. */
+const WindowRoom = createContext<{ height: number; tallest: number } | null>(null);
+/** By then the sheet's window has followed the app's into its new size. */
+const RESIZED_MS = 500;
 const HEADER = TOUCH_MIN + SETTINGS_HEADER_HEIGHT;
 const hideKeyboard = () => Keyboard.dismiss();
 const failGesture = GestureStateManager.fail;
@@ -84,7 +86,7 @@ function DraggablePanel({
   const reduced = useSheetMotionPreference();
   const top = useSharedValue(true);
   const offset = useSharedValue(0);
-  const [height, setHeight] = useState(0);
+  const room = useWindowRoom();
   const locked = mode === "locked";
   const dismiss = () => {
     if (locked) return;
@@ -129,7 +131,7 @@ function DraggablePanel({
   return (
     <GestureHandlerRootView
       style={[styles.window, fullScreen ? styles.opaque : styles.scrim]}
-      onLayout={(event) => setHeight(event.nativeEvent.layout.height)}
+      onLayout={(event) => room.measure(event.nativeEvent.layout)}
     >
       {!fullScreen && (
         <Pressable
@@ -149,13 +151,36 @@ function DraggablePanel({
           ]}
         >
           {!fullScreen && <SheetHandle panHandlers={{}} onDismiss={dismiss} />}
-          <WindowHeight.Provider value={height}>
+          <WindowRoom.Provider value={room.now}>
             <ScrollTop.Provider value={top}>{children}</ScrollTop.Provider>
-          </WindowHeight.Provider>
+          </WindowRoom.Provider>
         </Animated.View>
       </GestureDetector>
     </GestureHandlerRootView>
   );
+}
+
+/** Between two sizes of the app itself, only a keyboard makes a sheet's window lower. The
+ *  screen says nothing about that: in split screen the window is half of it anyway. */
+function useWindowRoom() {
+  const app = useWindowDimensions().height;
+  const [now, setNow] = useState({ height: 0, tallest: 0, width: 0 });
+  const seen = useRef({ app, at: -Infinity });
+  // The two sizes arrive in either order, so both start over.
+  useEffect(() => {
+    if (seen.current.app === app) return;
+    seen.current = { app, at: Date.now() };
+    setNow((old) => ({ ...old, tallest: old.height }));
+  }, [app]);
+  const measure = ({ height, width }: { height: number; width: number }) => {
+    const resized = Date.now() - seen.current.at < RESIZED_MS;
+    setNow((old) => ({
+      height,
+      width,
+      tallest: resized || width !== old.width ? height : Math.max(height, old.tallest),
+    }));
+  };
+  return { now, measure };
 }
 
 function useScrollTracking() {
@@ -203,7 +228,7 @@ const RESIZE_MS = 50;
  *  which arrives first, the keyboard or the resized window. Heights need no position:
  *  either the sheet's window has already given up the keyboard's height, or the form does. */
 function AndroidKeyboardRoom({ style, children }: KeyboardViewProps) {
-  const height = useContext(WindowHeight);
+  const room = useContext(WindowRoom);
   const [keyboard, setKeyboard] = useState(() => Keyboard.metrics()?.height ?? 0);
   useEffect(() => {
     let wait: ReturnType<typeof setTimeout> | undefined;
@@ -221,7 +246,7 @@ function AndroidKeyboardRoom({ style, children }: KeyboardViewProps) {
       hidden.remove();
     };
   }, []);
-  const madeRoom = height !== null && Dimensions.get("screen").height - height >= keyboard;
+  const madeRoom = !!room && (!room.height || room.tallest - room.height >= keyboard);
   return <View style={[style, !madeRoom && { marginBottom: keyboard }]}>{children}</View>;
 }
 
