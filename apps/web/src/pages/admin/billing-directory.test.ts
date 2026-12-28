@@ -215,7 +215,7 @@ test("pasted numbers match phone and customer fields regardless of digit groupin
 
 test("billing account links round-trip and ignore account parameters from other sections", () => {
   assert.equal(billingAccount(billingURL(A)), A);
-  assert.equal(billingAccount(`#/billing?account=${B}`), B);
-  assert.equal(billingAccount("#billing"), null);
-  assert.equal(billingAccount(`#users?account=${A}`), null);
+  assert.equal(billingAccount(`/billing/${B}?from=today`), B);
+  assert.equal(billingAccount("/billing"), null);
+  assert.equal(billingAccount(`/users/${A}`), null);
 });

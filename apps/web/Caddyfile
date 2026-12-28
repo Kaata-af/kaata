@@ -219,6 +219,9 @@
 		@html path / /index.html /personal /personal/ /inventory /inventory/ /hawala /hawala/ /download /download/ /privacy /privacy/ /terms /terms/ /af /af/* /fa /fa/* /ps /ps/* /en /en/* /_public/*
 		header @html Cache-Control "no-cache"
 
+		# Every admin page (admin.kaata.af/billing/...) is this same document.
+		@admin host admin.kaata.af
+		header @admin Cache-Control "no-cache"
 	}
 
 	# Backend unreachable / 5xx → fall back to the SPA shell (its React

@@ -4,6 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { memo, useContext, useEffect, useRef, useState } from "react";
 import { ArrowRight } from "lucide-react";
 import { AdminNavigation } from "./admin-navigation";
+import { readAdminURL } from "./admin-url";
 import { comparisonSelection } from "./DayComparison";
 import {
   dayComparisonQuery,
@@ -40,14 +41,14 @@ const reports = [
 ] as const;
 type Report = (typeof reports)[number][0];
 
-export function overviewReport(hash: string): Report {
-  const [section, params] = hash.replace(/^#\/?/, "").split("?");
-  const report = section === "overview" && new URLSearchParams(params).get("report");
+export function overviewReport(url: string): Report {
+  const { section, query } = readAdminURL(url);
+  const report = section === "overview" && query.get("report");
   return reports.find(([id]) => id === report)?.[0] ?? "activity";
 }
 
 export function Overview() {
-  const report = overviewReport(useContext(AdminNavigation)?.hash ?? "");
+  const report = overviewReport(useContext(AdminNavigation)?.url ?? "");
   return (
     <div className="ka-stack">
       <Head title="Activity" />
@@ -55,7 +56,7 @@ export function Overview() {
         {reports.map(([id, label]) => (
           <a
             key={id}
-            href={id === "activity" ? "#overview" : `#overview?report=${id}`}
+            href={id === "activity" ? "/overview" : `/overview?report=${id}`}
             aria-current={id === report ? "page" : undefined}
           >
             {label}
@@ -77,7 +78,7 @@ export function OverviewReport({ report }: { report: Report }) {
       return (
         <div className="ka-stack">
           <FeatureUsageSection />
-          <a href="#product-usage" className="ka-btn w-fit">
+          <a href="/product-usage" className="ka-btn w-fit">
             Find customers by product usage <ArrowRight aria-hidden />
           </a>
         </div>
@@ -394,7 +395,7 @@ function AdoptionCard({ growth, stats }: { growth: Growth | null; stats: Stats }
             </div>
           </div>
           <a
-            href="#users?view=onboarding"
+            href="/users?view=onboarding"
             className="inline-flex min-h-11 max-w-full items-center gap-2 text-xs font-medium text-brand-ink hover:underline"
           >
             Review unfinished onboarding <span aria-hidden="true">→</span>

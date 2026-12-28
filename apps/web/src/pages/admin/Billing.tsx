@@ -84,7 +84,8 @@ function BillingView({ accounts, failed, onRetry }: {
   failed: boolean;
   onRetry: () => void;
 }) {
-  const id = billingAccount(useContext(AdminNavigation)?.hash ?? "");
+  const navigation = useContext(AdminNavigation);
+  const id = billingAccount(navigation?.url ?? "");
   const token = useAdminToken();
   const index = useQuery({
     queryKey: ["admin", "billing-index", token],
@@ -132,7 +133,7 @@ function BillingView({ accounts, failed, onRetry }: {
     if (!row)
       return (
         <>
-          <a href="#billing" className="ka-admin-back">
+          <a href="/billing" className="ka-admin-back">
             <ArrowLeft size={15} />
             Gold &amp; billing
           </a>
@@ -296,7 +297,7 @@ function BillingView({ accounts, failed, onRetry }: {
           choose={(account) => {
             setShortcut({ account, action: picker });
             setPicker(null);
-            window.location.hash = billingURL(account);
+            navigation?.open(billingURL(account));
           }}
         />
       )}

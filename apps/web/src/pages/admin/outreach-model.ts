@@ -1075,7 +1075,7 @@ export function presetSort(preset: OutreachPreset): OutreachSort {
       return { ...DEFAULT_OUTREACH_SORT };
   }
 }
-// Applying a preset — a tab, a summary card, a #outreach?view= link or the
+// Applying a preset — a tab, a summary card, a /outreach?view= link or the
 // fresh-tab default — sets its filters AND its sort; page size stays.
 export function withPreset(
   preferences: OutreachPreferences,

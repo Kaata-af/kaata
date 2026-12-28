@@ -20,7 +20,7 @@ import {
   QueryClientProvider,
   useQueryClient,
 } from "@tanstack/react-query";
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BrandLogo } from "../../components/BrandLogo";
 import { WhatsAppNotice } from "../../components/WhatsApp";
 import { Button } from "../../components/ui/button";
@@ -52,6 +52,7 @@ import {
 import "./admin-shell.css";
 import { AdminSearch } from "./AdminSearch";
 import { AdminNavigation } from "./admin-navigation";
+import { adminURL, readAdminURL } from "./admin-url";
 import { Loading } from "./kit/parts";
 import { useAdminLive } from "./useAdminLive";
 
@@ -154,14 +155,12 @@ const SECTIONS = [
     component: MessageTemplates,
   },
 ] as const;
-// Pages that became part of another one. Old bookmarks still open them.
-const MOVED: Record<string, string> = { campaigns: "links", acquisition: "links" };
 const GROUPS = [...new Set(SECTIONS.map((s) => s.group))];
 type SectionId = (typeof SECTIONS)[number]["id"];
 
-function sectionFromHash(hash: string): SectionId {
-  const h = hash.replace(/^#\/?/, "").split("?")[0];
-  return (SECTIONS.find((s) => s.id === (MOVED[h] ?? h))?.id ?? "today") as SectionId;
+function sectionOf(url: string): SectionId {
+  const { section } = readAdminURL(url);
+  return SECTIONS.find((s) => s.id === section)?.id ?? "today";
 }
 
 export function AdminApp() {
@@ -332,7 +331,7 @@ function Navigation({
             {SECTIONS.filter((s) => s.group === group).map(({ id, icon: Icon, label }) => (
               <a
                 key={id}
-                href={"#" + id}
+                href={"/" + id}
                 aria-current={id === section ? "page" : undefined}
                 onClick={close}
               >
@@ -352,9 +351,10 @@ function Navigation({
 }
 
 function Shell(props: { token: string; onSignOut: () => void; onUnauthorized: () => void }) {
-  const [hash, setHash] = useState(() => window.location.hash);
+  const [url, setURL] = useState(() => adminURL(window.location));
+  const shown = useRef(url);
   const [searchOpen, setSearchOpen] = useState(false);
-  const section = sectionFromHash(hash);
+  const section = sectionOf(url);
   const guard = useRef<null | (() => boolean)>(null);
   const client = useQueryClient();
   const drawer = useRef<HTMLDialogElement>(null);
@@ -405,19 +405,46 @@ function Shell(props: { token: string; onSignOut: () => void; onUnauthorized: ()
     };
   }, [client]);
 
-  // Hash routing — the admin host renders only this app (no react-router
-  // routes), but #retention etc. survive a refresh and are linkable.
+  const open = useCallback((next: string, replace = false) => {
+    if (next === shown.current || (!replace && guard.current && !guard.current())) return;
+    window.history[replace ? "replaceState" : "pushState"](null, "", next);
+    shown.current = next;
+    setURL(next);
+  }, []);
+  // The admin host renders only this app (no react-router routes). Pages use
+  // plain links, so a new tab, a reload and a copied address all work, and an
+  // ordinary click stays inside this document.
   useEffect(() => {
-    const onHash = (event: HashChangeEvent) => {
-      if (guard.current && !guard.current()) {
-        window.history.replaceState(window.history.state, "", event.oldURL);
+    const moved = () => {
+      const next = adminURL(window.location);
+      if (next !== shown.current && guard.current && !guard.current()) {
+        window.history.pushState(null, "", shown.current);
         return;
       }
-      setHash(window.location.hash);
+      // A link from before opens its page, and the address shows the new one.
+      if (window.location.hash) window.history.replaceState(null, "", next);
+      shown.current = next;
+      setURL(next);
     };
-    window.addEventListener("hashchange", onHash);
-    return () => window.removeEventListener("hashchange", onHash);
-  }, []);
+    const follow = (event: MouseEvent) => {
+      if (event.defaultPrevented || event.button) return;
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      const link = (event.target as Element).closest?.<HTMLAnchorElement>("a[href]");
+      if (!link || link.target || link.hasAttribute("download")) return;
+      if (link.origin !== window.location.origin || !link.protocol.startsWith("http")) return;
+      event.preventDefault();
+      open(adminURL(link));
+    };
+    moved();
+    window.addEventListener("popstate", moved);
+    window.addEventListener("hashchange", moved);
+    document.addEventListener("click", follow);
+    return () => {
+      window.removeEventListener("popstate", moved);
+      window.removeEventListener("hashchange", moved);
+      document.removeEventListener("click", follow);
+    };
+  }, [open]);
 
   function signOut() {
     if (!guard.current || guard.current()) props.onSignOut();
@@ -436,71 +463,69 @@ function Shell(props: { token: string; onSignOut: () => void; onUnauthorized: ()
     desktop.addEventListener("change", close);
     return () => desktop.removeEventListener("change", close);
   }, []);
+  const navigation = useMemo(() => ({ url, guard, open }), [url, open]);
   return (
-    <div className="ka-admin" dir="ltr" lang="en">
-      <a
-        href="#admin-main"
-        onClick={(event) => {
-          event.preventDefault();
-          document.getElementById("admin-main")?.focus();
-        }}
-        className="sr-only z-50 rounded-lg border border-neutral-200 bg-white p-3 focus:not-sr-only focus:fixed focus:left-4 focus:top-4"
-      >
-        Skip to content
-      </a>
-      <aside>
-        <Navigation section={section} onSignOut={signOut} onSearch={() => setSearchOpen(true)} />
-      </aside>
-      <header className="ka-admin-mobile">
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-label="Open navigation"
-          aria-haspopup="dialog"
-          onClick={() => drawer.current?.showModal()}
+    <AdminNavigation.Provider value={navigation}>
+      <div className="ka-admin" dir="ltr" lang="en">
+        <a
+          href="#admin-main"
+          onClick={(event) => {
+            event.preventDefault();
+            document.getElementById("admin-main")?.focus();
+          }}
+          className="sr-only z-50 rounded-lg border border-neutral-200 bg-white p-3 focus:not-sr-only focus:fixed focus:left-4 focus:top-4"
         >
-          <Menu />
-        </Button>
-        <Wordmark />
-        <Button
-          variant="ghost"
-          size="icon"
-          className="ml-auto"
-          aria-label="Search admin"
-          aria-haspopup="dialog"
-          onClick={() => setSearchOpen(true)}
+          Skip to content
+        </a>
+        <aside>
+          <Navigation section={section} onSignOut={signOut} onSearch={() => setSearchOpen(true)} />
+        </aside>
+        <header className="ka-admin-mobile">
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label="Open navigation"
+            aria-haspopup="dialog"
+            onClick={() => drawer.current?.showModal()}
+          >
+            <Menu />
+          </Button>
+          <Wordmark />
+          <Button
+            variant="ghost"
+            size="icon"
+            className="ml-auto"
+            aria-label="Search admin"
+            aria-haspopup="dialog"
+            onClick={() => setSearchOpen(true)}
+          >
+            <Search />
+          </Button>
+        </header>
+        <dialog
+          ref={drawer}
+          className="ka-admin-drawer"
+          aria-label="Admin navigation"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) drawer.current?.close();
+          }}
         >
-          <Search />
-        </Button>
-      </header>
-      <dialog
-        ref={drawer}
-        className="ka-admin-drawer"
-        aria-label="Admin navigation"
-        onClick={(e) => {
-          if (e.target === e.currentTarget) drawer.current?.close();
-        }}
-      >
-        <Navigation section={section} onSignOut={signOut} close={() => drawer.current?.close()} />
-      </dialog>
-      <main id="admin-main" ref={main} tabIndex={-1}>
-        <Suspense
-          key={section}
-          fallback={<Loading />}
-        >
-          <AdminNavigation.Provider value={{ hash, guard }}>
+          <Navigation section={section} onSignOut={signOut} close={() => drawer.current?.close()} />
+        </dialog>
+        <main id="admin-main" ref={main} tabIndex={-1}>
+          <Suspense key={section} fallback={<Loading />}>
             <Active />
-          </AdminNavigation.Provider>
-        </Suspense>
-        {section !== "billing" && active.group !== "Settings" && (
-          <footer className="mt-10 border-t border-neutral-200 pt-4">
-            <Freshness />
-          </footer>
-        )}
-      </main>
-      {searchOpen && <AdminSearch pages={SECTIONS} onClose={() => setSearchOpen(false)} />}
-      <WhatsAppNotice />
-    </div>
+          </Suspense>
+          {section !== "billing" && active.group !== "Settings" && (
+            <footer className="mt-10 border-t border-neutral-200 pt-4">
+              <Freshness />
+            </footer>
+          )}
+        </main>
+        {searchOpen && <AdminSearch pages={SECTIONS} onClose={() => setSearchOpen(false)} />}
+        <WhatsAppNotice />
+      </div>
+    </AdminNavigation.Provider>
   );
 }
 

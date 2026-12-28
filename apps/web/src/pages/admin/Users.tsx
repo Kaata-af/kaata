@@ -9,7 +9,7 @@ import { ErrorCard, SkeletonCard, fmtDateTime, fmtInt } from "./ui";
 import { AccountDetail, InstallDetail } from "./UsersDetails";
 import { AdminAccountAds } from "./AdminAccountAds";
 import { Button } from "../../components/ui/button";
-import { AdminNavigation } from "./admin-navigation";
+import { AdminNavigation, useAdminPage } from "./admin-navigation";
 import { ArrowLeft, ChartNoAxesColumn, ChevronDown, ChevronRight } from "lucide-react";
 import { DeviceEstimateCard } from "./DeviceEstimateCard";
 import { platformFacets, platformLabel, platformsLabel } from "./platforms";
@@ -124,12 +124,7 @@ const SELECTS: {
   },
 ];
 
-function presetFromHash(): UserPreset | undefined {
-  if (window.location.hash.split("?")[0].replace(/^#\/?/, "") !== "users") return undefined;
-  const value = new URLSearchParams(window.location.hash.split("?")[1] ?? "").get("view");
-  return PRESETS.find((p) => p.id === value)?.id;
-}
-function initialPreferences(): UserPreferences {
+function initialPreferences(preset: UserPreset | undefined): UserPreferences {
   let saved: unknown;
   try {
     saved = JSON.parse(sessionStorage.getItem(STORAGE_KEY) ?? "null");
@@ -137,7 +132,6 @@ function initialPreferences(): UserPreferences {
     /* Storage may be unavailable. */
   }
   const preferences = parsePreferences(saved);
-  const preset = presetFromHash();
   return preset ? { ...preferences, filters: presetFilters(preset) } : preferences;
 }
 function fmtDay(day: string): string {
@@ -172,11 +166,9 @@ function humanValue(value: string): string {
 }
 
 export function Users() {
-  const nav = useContext(AdminNavigation);
-  const params = new URLSearchParams(nav?.hash.split("?")[1]);
-  const accountID = params.get("account");
-  const installID = params.get("install");
-  const from = params.get("from");
+  const { item: accountID, query } = useAdminPage();
+  const installID = query.get("install");
+  const from = query.get("from");
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(0);
   useEffect(() => {
@@ -236,7 +228,7 @@ function DirectoryDetails({ accountID, installID }: { accountID?: string; instal
 function InstallOverview({ id }: { id: string }) {
   return (
     <div className="ka-stack">
-      <a className="ka-admin-back justify-self-start" href="#users">
+      <a className="ka-admin-back justify-self-start" href="/users">
         <ArrowLeft size={15} aria-hidden="true" />
         People
       </a>
@@ -260,7 +252,10 @@ function UserDirectory({
 }) {
   const users = useUsers();
   const deferredSearch = useDeferredValue(search);
-  const [preferences, setPreferences] = useState(initialPreferences);
+  const open = useContext(AdminNavigation)?.open;
+  const view = useAdminPage().query.get("view");
+  const preset = PRESETS.find((p) => p.id === view)?.id;
+  const [preferences, setPreferences] = useState(() => initialPreferences(preset));
   const { filters, sortKey, sortDesc, pageSize } = preferences;
   const [showSummary, setShowSummary] = useState(false);
   const [showFilters, setShowFilters] = useState(false);
@@ -315,23 +310,13 @@ function UserDirectory({
     if (page >= pageCount) setPage(pageCount - 1);
   }, [page, pageCount, setPage]);
   useEffect(() => {
-    const onHash = () => {
-      const preset = presetFromHash();
-      if (!preset) return;
-      setPreferences((p) => ({ ...p, filters: presetFilters(preset) }));
-      setSearch("");
-      setPage(0);
-      // Consume preset links once so later section navigation restores edits.
-      window.history.replaceState(
-        null,
-        "",
-        `${window.location.pathname}${window.location.search}#users`,
-      );
-    };
-    onHash();
-    window.addEventListener("hashchange", onHash);
-    return () => window.removeEventListener("hashchange", onHash);
-  }, [setPage, setSearch]);
+    if (!preset) return;
+    setPreferences((p) => ({ ...p, filters: presetFilters(preset) }));
+    setSearch("");
+    setPage(0);
+    // Consume preset links once so later section navigation restores edits.
+    open?.("/users", true);
+  }, [preset, open, setPage, setSearch]);
 
   function updateFilters(patch: Partial<UserFilters>) {
     setPreferences((p) => {
@@ -999,7 +984,7 @@ function UserResults(props: {
           const status = row.excluded ? "Excluded" : row.kind === "account" ? "Signed in" : "Signed out";
           const href = row.account
             ? customerURL(row.account.account_id)
-            : "#users?install=" + encodeURIComponent(row.id.slice(2));
+            : "/users?install=" + encodeURIComponent(row.id.slice(2));
           return (
             <tr key={row.id}>
               <td>

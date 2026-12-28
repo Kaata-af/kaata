@@ -56,7 +56,7 @@ test("dashboard shows distinct period totals, a daily trend and ranked banner re
     ],
   };
   const { html, text } = render(report);
-  assert.match(html, /href="#sponsor-analytics"/);
+  assert.match(html, /href="\/sponsor-analytics"/);
   assert.match(text, /Today 7 days 30 days 90 days/);
   assert.match(
     text,

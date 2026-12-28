@@ -273,10 +273,20 @@ from `apps/web`. They cover cross-hour deduplication, hour/midnight boundaries,
 coverage gaps, multi-day ordering, presets, selection validation, timezone
 independence, common cutoffs, baselines, visibility, preferences and CSV output.
 
+## Page addresses
+
+Every page has its own path: `/billing`, `/billing/<account>`,
+`/users/<account>`, `/users?view=onboarding`, `/overview?report=features`.
+`admin-url.ts` reads and writes them. Links are plain `<a href="/…">` elements;
+the shell in `AdminApp.tsx` follows an ordinary click without loading the page
+again. The web server answers every path on the admin host with the same
+document, so a reload opens the same page. Addresses from before, such as
+`/#billing?account=<id>`, still open their page and change to the new form.
+
 ## People directory
 
-The **People** page keeps the existing `#users` address. The **Activity**
-page keeps `#overview` and its report parameters. **Search** in the sidebar or
+The **People** page keeps the `users` address. The **Activity**
+page keeps `overview` and its report parameters. **Search** in the sidebar or
 mobile header opens with Ctrl+K or ⌘K and finds pages, signed-in accounts and
 identifiable signed-out installs. Names, numbers, and search text stay in
 memory. Account results open a profile with contact history, product use and
@@ -707,7 +717,7 @@ by last tally, newest first; a tie goes to the number more books list
 (`mention_count`, distinct books, most first, in either direction), then to
 the phone, and numbers with no tally at all come last. Every other view, and
 the default one, sorts by last seen. Applying a preset — its tab, its summary
-card, a `#outreach?view=` link, or the Prospects view a fresh tab opens on —
+card, a `/outreach?view=` link, or the Prospects view a fresh tab opens on —
 sets its filters and its sort; a sort picked afterwards holds until a preset
 is applied again, and the highlighted tab still follows the filters alone. The
 view's description under the search states its order ("Newest tally first.")

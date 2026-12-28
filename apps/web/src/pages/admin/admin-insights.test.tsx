@@ -89,7 +89,7 @@ test("malformed, duplicate or below-threshold networks cannot appear as a valid 
     assert.throws(() => networkReport({ ...report, ...patch } as NetworkReport), /incomplete/);
 });
 
-function render(node: ReactNode, hash: string, empty = false) {
+function render(node: ReactNode, url: string, empty = false) {
   const client = new QueryClient({
     defaultOptions: { queries: { gcTime: Infinity, retry: false } },
   });
@@ -104,7 +104,7 @@ function render(node: ReactNode, hash: string, empty = false) {
   const html = renderToStaticMarkup(
     <QueryClientProvider client={client}>
       <AdminTokenContext.Provider value="test">
-        <AdminNavigation.Provider value={{ hash, guard: { current: null } }}>
+        <AdminNavigation.Provider value={{ url, guard: { current: null }, open() {} }}>
           {node}
         </AdminNavigation.Provider>
       </AdminTokenContext.Provider>
@@ -115,31 +115,31 @@ function render(node: ReactNode, hash: string, empty = false) {
 }
 
 test("dashboard links to both insights with correct customer-free totals", () => {
-  const html = render(<DashboardHighlights />, "#overview");
+  const html = render(<DashboardHighlights />, "/overview");
   assert.match(html, /1,200 AFN/);
   assert.match(html, /6 payments/);
   assert.match(html, /2 kaatas · 1 account/);
   assert.match(html, /Largest has 500 members/);
   assert.doesNotMatch(html, /Shared book|Sara/);
-  assert.match(render(<DashboardHighlights />, "#overview", true), /No large networks/);
+  assert.match(render(<DashboardHighlights />, "/overview", true), /No large networks/);
 });
 
 test("network tabs and revenue show qualifying data and distinguish empty results", () => {
-  const books = render(<BigNetworks />, "#big-networks");
+  const books = render(<BigNetworks />, "/big-networks");
   assert.match(books, /Fast growth/);
   assert.match(books, /25 or more members/);
   assert.match(books, /10 or more new members/);
-  const accounts = render(<BigNetworks />, "#big-networks?view=accounts");
+  const accounts = render(<BigNetworks />, "/big-networks?view=accounts");
   assert.match(accounts, /499 collaborators/);
   assert.doesNotMatch(accounts, /Fast growth/);
-  assert.match(render(<BigNetworks />, "#big-networks", true), /No kaatas meet these thresholds/);
-  const income = render(<Revenue />, "#revenue");
+  assert.match(render(<BigNetworks />, "/big-networks", true), /No kaatas meet these thresholds/);
+  const income = render(<Revenue />, "/revenue");
   assert.match(income, /1,200 AFN/);
   assert.match(income, /200 AFN average/);
   assert.match(income, /20%/);
   assert.match(income, /Cash/);
   assert.match(income, /View chart data/);
-  assert.match(render(<Revenue />, "#revenue", true), /No payments in these 30 days/);
+  assert.match(render(<Revenue />, "/revenue", true), /No payments in these 30 days/);
 });
 
 test("both admin reads respect authorization, the selected period, and failure states", async () => {

@@ -75,7 +75,7 @@ export function AdminProPayments({
   const account = { accountID, accountName, accountContact };
   return (
     <div className="ka-billing kb-account">
-      <a className="ka-admin-back" href="#billing">
+      <a className="ka-admin-back" href="/billing">
         <ArrowLeft size={15} />
         Gold &amp; billing
       </a>

@@ -46,7 +46,16 @@
 // minimally rather than lifted so Users.tsx stays untouched.
 
 import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Fragment, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  Fragment,
+  useContext,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { ChevronDown, Search } from "lucide-react";
 import { SelectField } from "../../components/ui/select-field";
 import { useToast } from "../../components/Toast";
@@ -78,6 +87,7 @@ import {
   type OutreachStatus,
   type OutreachTouch,
 } from "./api";
+import { AdminNavigation, useAdminPage } from "./admin-navigation";
 import { fmtDateTimeParts, reportingDay } from "./dates";
 import {
   AFGHAN_CARRIERS,
@@ -399,16 +409,11 @@ function closesFollowUp(contact: OutreachContact): boolean {
   return contact.outreach.status !== "new" || contact.outreach.contact_count > 0;
 }
 
-function presetFromHash(): OutreachPreset | undefined {
-  if (window.location.hash.split("?")[0].replace(/^#\/?/, "") !== "outreach") return undefined;
-  const value = new URLSearchParams(window.location.hash.split("?")[1] ?? "").get("view");
-  return OUTREACH_PRESETS.find((p) => p.id === value)?.id;
-}
-// A first visit (nothing saved this session, no preset in the hash) opens on
+// A first visit (nothing saved this session, no preset in the address) opens on
 // Prospects, so "Open next" has the resumable queue under it without a click;
-// a saved view is restored as before. A preset, from the hash or the fresh
+// a saved view is restored as before. A preset, from the address or the fresh
 // default, brings its own sort too (withPreset, 2026-09-30).
-function initialPreferences(): OutreachPreferences {
+function initialPreferences(asked: OutreachPreset | undefined): OutreachPreferences {
   let saved: unknown = null;
   try {
     saved = JSON.parse(sessionStorage.getItem(STORAGE_KEY) ?? "null");
@@ -416,7 +421,7 @@ function initialPreferences(): OutreachPreferences {
     /* Storage may be unavailable. */
   }
   const preferences = parseOutreachPreferences(saved);
-  const preset = presetFromHash() ?? (saved === null ? "prospects" : undefined);
+  const preset = asked ?? (saved === null ? "prospects" : undefined);
   return preset ? withPreset(preferences, preset) : preferences;
 }
 function fmtDay(day: string): string {
@@ -614,7 +619,10 @@ export function Outreach() {
   const outreach = useOutreach();
   const toast = useToast();
   const { mark, setting, outcome, exclude } = useOutreachMutations();
-  const [preferences, setPreferences] = useState(initialPreferences);
+  const openPage = useContext(AdminNavigation)?.open;
+  const view = useAdminPage().query.get("view");
+  const asked = OUTREACH_PRESETS.find((p) => p.id === view)?.id;
+  const [preferences, setPreferences] = useState(() => initialPreferences(asked));
   const { filters, sortKey, sortDesc, pageSize } = preferences;
   const [search, setSearch] = useState("");
   const [showFilters, setShowFilters] = useState(false);
@@ -709,24 +717,14 @@ export function Outreach() {
     setPage((current) => Math.min(current, pageCount - 1));
   }, [pageCount]);
   useEffect(() => {
-    const onHash = () => {
-      const preset = presetFromHash();
-      if (!preset) return;
-      setPreferences((p) => withPreset(p, preset));
-      setSearch("");
-      setPage(0);
-      setExpanded({});
-      // Consume preset links once so later section navigation restores edits.
-      window.history.replaceState(
-        null,
-        "",
-        `${window.location.pathname}${window.location.search}#outreach`,
-      );
-    };
-    onHash();
-    window.addEventListener("hashchange", onHash);
-    return () => window.removeEventListener("hashchange", onHash);
-  }, []);
+    if (!asked) return;
+    setPreferences((p) => withPreset(p, asked));
+    setSearch("");
+    setPage(0);
+    setExpanded({});
+    // Consume preset links once so later section navigation restores edits.
+    openPage?.("/outreach", true);
+  }, [asked, openPage]);
 
   function updateFilters(patch: Partial<OutreachFilters>) {
     setPreferences((p) => ({ ...p, filters: { ...p.filters, ...patch } }));

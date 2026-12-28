@@ -32,8 +32,8 @@ test("recent browser check-ins link to the matching users and first sign-ins sho
     <WebAccounts stats={{ web_accounts_total: 31, web_active_7d: 14 }} usage={report} />,
   );
   assert.match(html, /Recently on web<\/dt><dd[^>]*>3<\/dd>/);
-  assert.match(html, /href="#users\?view=web-today"[^>]*>View today’s web users/);
-  assert.match(html, /href="#users\?view=web-recent"[^>]*>View recent web users/);
+  assert.match(html, /href="\/users\?view=web-today"[^>]*>View today’s web users/);
+  assert.match(html, /href="\/users\?view=web-recent"[^>]*>View recent web users/);
   assert.match(html, /Visible browser check-in in the last 5 minutes/);
   assert.match(html, /First web sign-ins · 7 days<\/dt><dd[^>]*>10<\/dd>/);
   assert.match(html, /Previous 7 days · 6/);

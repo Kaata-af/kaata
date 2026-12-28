@@ -47,15 +47,15 @@ test("Activity opens on Daily and loads business insights only on Summary", () =
   assert.match(html, /App activity &amp; device history/);
   assert.match(html, /aria-pressed="true"[^>]*>Daily<\/button>/);
   assert.doesNotMatch(html, /Latest app setups|Weekly activity|Loading feature usage/);
-  assert.doesNotMatch(html, /href="#revenue"|href="#big-networks"/);
+  assert.doesNotMatch(html, /href="\/revenue"|href="\/big-networks"/);
   assert.deepEqual(keys, [["admin", "activity", "test", 30, "day"]]);
   const summary = render("summary").html;
-  assert.match(summary, /href="#revenue"/);
-  assert.match(summary, /href="#big-networks"/);
-  assert.equal(overviewReport(""), "activity");
-  assert.equal(overviewReport("#overview?report=unknown"), "activity");
-  assert.equal(overviewReport("#users?report=features"), "activity");
-  assert.equal(overviewReport("#/overview?report=devices"), "devices");
+  assert.match(summary, /href="\/revenue"/);
+  assert.match(summary, /href="\/big-networks"/);
+  assert.equal(overviewReport("/"), "activity");
+  assert.equal(overviewReport("/overview?report=unknown"), "activity");
+  assert.equal(overviewReport("/users?report=features"), "activity");
+  assert.equal(overviewReport("/overview?report=devices"), "devices");
   for (const [id, reports] of [
     ["summary", ["big-networks", "revenue", "stats"]],
     ["growth", ["growth", "stats"]],
@@ -63,7 +63,7 @@ test("Activity opens on Daily and loads business insights only on Summary", () =
     ["web", ["stats", "web-usage"]],
     ["features", ["feature-usage"]],
   ] as const) {
-    const href = `#overview?report=${id}`;
+    const href = `/overview?report=${id}`;
     assert.ok(html.includes(`href="${href}"`));
     assert.equal(overviewReport(href), id);
     assert.deepEqual(

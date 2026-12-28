@@ -1,10 +1,11 @@
 import { ChevronDown, ExternalLink, Network, Search } from "lucide-react";
-import { useContext, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { SelectField } from "../../components/ui/select-field";
-import { AdminNavigation } from "./admin-navigation";
+import { useAdminPage } from "./admin-navigation";
 import { quantity, useBigNetworks } from "./admin-insights";
+import { customerURL } from "./customers";
 import { fmtDateTime, fmtDateTimeParts } from "./dates";
 import { Head, Segments } from "./kit/parts";
 import { ReportHelp } from "./report-ui";
@@ -22,8 +23,7 @@ import "./big-networks.css";
 export default function BigNetworks() {
   const report = useBigNetworks();
   const data = report.data;
-  const hash = useContext(AdminNavigation)?.hash;
-  const view = new URLSearchParams(hash?.split("?")[1]).get("view");
+  const view = useAdminPage().query.get("view");
   const accounts =
     view === "accounts" || (!view && !data?.kaatas.length && !!data?.accounts.length);
   return (
@@ -49,10 +49,10 @@ export default function BigNetworks() {
       {data && (
         <>
           <nav className="report-tabs an-tabs" aria-label="Network type">
-            <a href="#big-networks?view=kaatas" aria-current={!accounts ? "page" : undefined}>
+            <a href="/big-networks?view=kaatas" aria-current={!accounts ? "page" : undefined}>
               Kaatas <span>{fmtInt(data.kaatas.length)}</span>
             </a>
-            <a href="#big-networks?view=accounts" aria-current={accounts ? "page" : undefined}>
+            <a href="/big-networks?view=accounts" aria-current={accounts ? "page" : undefined}>
               Accounts <span>{fmtInt(data.accounts.length)}</span>
             </a>
           </nav>
@@ -355,7 +355,7 @@ function NetworkItem({
                     : "No recent join recorded"}
                 </p>
               </div>
-              <a href={"#users?account=" + ownerID + "&from=" + (book ? "kaatas" : "accounts")}>
+              <a href={customerURL(ownerID) + "?from=" + (book ? "kaatas" : "accounts")}>
                 {book ? "View owner" : "View account"} <ExternalLink size={14} aria-hidden />
               </a>
             </div>

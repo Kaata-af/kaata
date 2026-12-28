@@ -446,6 +446,13 @@ test("a script from an earlier build is missing, never the page itself", () => {
   assert.match(route, /Cache-Control "no-store"\s+respond "Not found" 404/);
 });
 
+test("an admin address opens the dashboard and is never kept as an old page", () => {
+  const config = readFileSync(new URL("../Caddyfile", import.meta.url), "utf8");
+  const route = config.slice(config.indexOf("# Everything else:"));
+  assert.match(route, /try_files \{path\} \/index\.html/);
+  assert.match(route, /@admin host admin\.kaata\.af\s+header @admin Cache-Control "no-cache"/);
+});
+
 function checkPreviewPng(meta) {
   const path = new URL(meta.get("og:image")).pathname;
   const png = readFileSync(new URL("../public" + path, import.meta.url));

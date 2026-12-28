@@ -78,7 +78,7 @@ export function SponsorAnalytics() {
   return (
     <div className="min-w-0 space-y-5">
       <Head title="Banner results">
-        <a className="ka-btn" href="#sponsorships">
+        <a className="ka-btn" href="/sponsorships">
           Manage banners
         </a>
       </Head>

@@ -87,12 +87,12 @@ export function Today() {
   const links = [
     {
       task: data.tasks.find((task) => task.kind === "proposals"),
-      href: "#sponsor-proposals",
+      href: "/sponsor-proposals",
       label: "promotion proposals waiting",
     },
     {
       task: data.tasks.find((task) => task.kind === "outreach"),
-      href: "#outreach",
+      href: "/outreach",
       label: "people to write to in Outreach",
     },
   ].filter(({ task }) => task?.count);

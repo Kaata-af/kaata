@@ -31,7 +31,7 @@ const AdminFallback = <div className="p-6 text-sm text-neutral-400">Loading dash
 // The operator dashboard lives ONLY on its own subdomain (admin.kaata.af):
 // cleaner, conventional, and it isolates the admin's localStorage (the API key)
 // from the public marketing origin. The same SPA bundle serves both hosts; we
-// route the admin host's root straight to the dashboard. The old kaata.af/admin
+// route the whole admin host straight to the dashboard. The old kaata.af/admin
 // path has been retired now that the subdomain is live — on the public host
 // /admin is just a 404 like any other unknown path, so the dashboard surface
 // (and its recharts chunk) is never reachable from the marketing origin.
@@ -60,8 +60,8 @@ export function App() {
       {IS_ADMIN_HOST ? (
         <Suspense fallback={AdminFallback}>
           <Routes>
-            {/* admin.kaata.af — the whole subdomain is the dashboard. */}
-            <Route path="/" element={<Admin />} />
+            {/* admin.kaata.af — the whole subdomain is the dashboard. It reads
+                the address itself (AdminApp.tsx), so every path is this route. */}
             <Route path="*" element={<Admin />} />
           </Routes>
         </Suspense>

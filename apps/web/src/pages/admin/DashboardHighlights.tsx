@@ -11,7 +11,7 @@ export function DashboardHighlights() {
   const activity = networks.data && networkSummary(networks.data);
   return (
     <section aria-label="Business overview" className="ai-highlights">
-      <a href="#revenue">
+      <a href="/revenue">
         <span className="ai-caption">
           Gold revenue · 30 days
           <ArrowUpRight size={15} aria-hidden />
@@ -36,7 +36,7 @@ export function DashboardHighlights() {
           <Pending failed={sales.isError} />
         )}
       </a>
-      <a href="#big-networks">
+      <a href="/big-networks">
         <span className="ai-caption">
           <span>
             <Network size={15} aria-hidden />

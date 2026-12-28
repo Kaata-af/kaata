@@ -236,4 +236,4 @@ export function useCustomerChange() {
   });
 }
 
-export const customerURL = (id: string) => "#users?account=" + encodeURIComponent(id);
+export const customerURL = (id: string) => "/users/" + encodeURIComponent(id);

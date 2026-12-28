@@ -1,6 +1,7 @@
 import { ArrowRight, MonitorSmartphone, Search, UsersRound, type LucideIcon } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { shownAccountNumber } from "../../lib/web-account";
+import { AdminNavigation } from "./admin-navigation";
 import { customerURL } from "./customers";
 import { useAdminDirectory } from "./directory";
 import { Dialog } from "./kit/parts";
@@ -37,6 +38,7 @@ export function AdminSearch({
   onClose: () => void;
 }) {
   const directory = useAdminDirectory();
+  const navigation = useContext(AdminNavigation);
   const [text, setText] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
   const input = useRef<HTMLInputElement>(null);
@@ -61,7 +63,7 @@ export function AdminSearch({
       exact: [normalizeSearch(person.email), person.account_number || "", phoneDigits(person.ledger_phone)],
     })),
     ...(directory.data?.anonymous || []).map((install) => ({
-      href: "#users?install=" + encodeURIComponent(install.install_id),
+      href: "/users?install=" + encodeURIComponent(install.install_id),
       label: install.self_name || install.shop_name || install.self_phone,
       detail: [install.shop_name, install.self_phone, "Signed out"].filter(Boolean),
       icon: MonitorSmartphone,
@@ -70,7 +72,7 @@ export function AdminSearch({
     })),
   ], [directory.data]);
   const destinations: SearchResult[] = pages.map((page) => ({
-    href: "#" + page.id,
+    href: "/" + page.id,
     label: page.label,
     detail: page.group ? [page.group] : [],
     icon: page.icon,
@@ -90,8 +92,8 @@ export function AdminSearch({
   const selected = Math.min(activeIndex, results.length - 1);
 
   function open(result: SearchResult) {
-    window.location.hash = result.href;
     onClose();
+    navigation?.open(result.href);
   }
 
   useEffect(() => input.current?.focus(), []);
@@ -179,7 +181,7 @@ export function AdminSearch({
             {directory.isError ? (
               <>Couldn’t load people. <button type="button" className="ka-link" onClick={() => void directory.refetch()}>Retry</button></>
             ) : directory.isPending ? "Looking up people…" : directory.data === null ? (
-              <>People search is unavailable. <a href="#users" className="ka-link" onClick={onClose}>Open People</a></>
+              <>People search is unavailable. <a href="/users" className="ka-link" onClick={onClose}>Open People</a></>
             ) : pageResults.length ? "No matching people." : "No matching people or pages."}
           </div>
         )}

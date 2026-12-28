@@ -36,7 +36,7 @@ export default function Revenue() {
   return (
     <div className="ai-report">
       <Head title="Revenue">
-        <a href="#billing" className="ka-btn">
+        <a href="/billing" className="ka-btn">
           <CreditCard aria-hidden /> Gold &amp; billing
         </a>
       </Head>
@@ -122,7 +122,7 @@ export default function Revenue() {
                   <CreditCard size={24} aria-hidden />
                   <h3>No payments in these {days} days</h3>
                   <p>
-                    Choose a longer period or <a href="#billing">open Gold &amp; billing</a>.
+                    Choose a longer period or <a href="/billing">open Gold &amp; billing</a>.
                   </p>
                 </div>
               )}

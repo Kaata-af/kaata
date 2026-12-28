@@ -77,10 +77,10 @@ export function WebAccounts({
         trackingStarted ? (
           <div className="flex flex-wrap items-center gap-2">
             <Button asChild variant="outline" className="min-h-11">
-              <a href="#users?view=web-today">View today’s web users</a>
+              <a href="/users?view=web-today">View today’s web users</a>
             </Button>
             <Button asChild variant="ghost" className="min-h-11">
-              <a href="#users?view=web-recent">View recent web users</a>
+              <a href="/users?view=web-recent">View recent web users</a>
             </Button>
           </div>
         ) : null

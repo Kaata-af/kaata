@@ -374,7 +374,7 @@ export function RecentInstalls({ stats }: { stats: Stats }) {
         identifier that matches an earlier setup. Device and account history are shown separately.
         Setup time is the earlier of the device's reported time and its first server contact.
         Browser sessions, operator devices and test devices are left out.{" "}
-        <a className="font-medium text-brand-ink hover:underline" href="#users">
+        <a className="font-medium text-brand-ink hover:underline" href="/users">
           See setup records in Users →
         </a>
       </p>

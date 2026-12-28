@@ -31,7 +31,7 @@ export function AccountOverview({ id, from, children }: {
 
   return (
     <article className="ka-stack ku-account">
-      <a className="ka-admin-back justify-self-start" href={network ? "#big-networks?view=" + from : "#users"}>
+      <a className="ka-admin-back justify-self-start" href={network ? "/big-networks?view=" + from : "/users"}>
         <ArrowLeft size={15} aria-hidden="true" /> {network ? "Big networks" : "People"}
       </a>
       {query.isPending && !tools && <SkeletonCard lines={7} />}

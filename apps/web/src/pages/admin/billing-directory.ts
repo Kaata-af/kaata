@@ -1,4 +1,5 @@
 import { ADMIN_PRO_UUID, adminProTimestamp } from "./admin-pro-request";
+import { readAdminURL } from "./admin-url";
 import { fetchAdmin } from "./api";
 import { fmtDateTimeParts, reportingDay } from "./dates";
 import type { DirectoryAccount } from "./directory";
@@ -139,12 +140,11 @@ export function filterRows(rows: BillingRow[], search: string, filter: BillingFi
   return matches;
 }
 
-export function billingAccount(hash: string) {
-  const [section, query] = hash.replace(/^#\/?/, "").split("?");
-  if (section !== "billing") return null;
-  return new URLSearchParams(query).get("account");
+export function billingAccount(url: string) {
+  const { section, item } = readAdminURL(url);
+  return (section === "billing" && item) || null;
 }
 
 export function billingURL(id: string) {
-  return "#billing?account=" + encodeURIComponent(id);
+  return "/billing/" + encodeURIComponent(id);
 }

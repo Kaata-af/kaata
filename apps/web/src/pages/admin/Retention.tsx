@@ -16,7 +16,7 @@ export function Retention() {
   return (
     <div className="ka-stack">
       <Head title="Retention">
-        <a href="#users?view=onboarding" className="ka-btn">
+        <a href="/users?view=onboarding" className="ka-btn">
           Unfinished onboarding <ArrowRight aria-hidden />
         </a>
       </Head>

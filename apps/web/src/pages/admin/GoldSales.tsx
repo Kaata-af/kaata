@@ -77,7 +77,7 @@ export function GoldSales() {
 
   return (
     <div className="max-w-2xl">
-      <a className="ka-admin-back" href="#billing">
+      <a className="ka-admin-back" href="/billing">
         <ArrowLeft size={15} /> Gold &amp; billing
       </a>
       <PageHeader
