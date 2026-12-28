@@ -1,0 +1,1 @@
+Update from an older version of Kaata, not a fresh install. Open it and check that all customers and balances are there. If you made hawalas between two of your customers on the website, check that both customers show them.

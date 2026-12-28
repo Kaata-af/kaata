@@ -3,7 +3,7 @@
     "name": "Kaata",
     "slug": "kaata",
     "scheme": "kaata",
-    "version": "3.3.1",
+    "version": "3.3.2",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
@@ -40,7 +40,7 @@
           }
         ]
       },
-      "buildNumber": "81"
+      "buildNumber": "82"
     },
     "android": {
       "package": "af.kaata.app",
@@ -73,7 +73,7 @@
         "android.permission.READ_EXTERNAL_STORAGE",
         "android.permission.READ_MEDIA_IMAGES"
       ],
-      "versionCode": 120
+      "versionCode": 121
     },
     "web": {
       "favicon": "./assets/favicon.png"

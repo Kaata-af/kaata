@@ -304,6 +304,12 @@ async function migrateDatabase(db: SQLite.SQLiteDatabase, opts: { installId?: st
     await runMigrations(db, opts, applied);
     return warning;
   } catch (error) {
+    // Most steps don't name themselves. What was recorded last says where it stopped.
+    if (error instanceof Error)
+      await db
+        .getFirstAsync<{ name: string }>("SELECT max(name) AS name FROM schema_migrations")
+        .then((last) => Object.assign(error, { lastMigration: last?.name?.slice(0, 3) }))
+        .catch(() => {});
     if (warning || !/no such (table|column|index|trigger):|has no column named /i.test(String(error))) throw error;
     if (!(await rebuildEmptyBootstrap(db))) throw error;
     await runMigrations(db, opts, new Set());
@@ -4451,12 +4457,16 @@ async function runMigration066(db: SQLite.SQLiteDatabase): Promise<void> {
           AND json_extract(l.payload_json,'$.entry_id')=e.id`,
         vault_id,
       );
-      await recoverHawalaTallies(
-        db,
-        vault_id,
-        records.map((r) => ({ event_id: r.event_id, payload: JSON.parse(r.payload_json) })),
-        true,
-      );
+      for (const { event_id, payload_json } of records) {
+        const record = { event_id, payload: JSON.parse(payload_json) };
+        try {
+          await recoverHawalaTallies(db, vault_id, [record], true);
+        } catch (error) {
+          // One entry that can't be repaired here must never keep the whole book
+          // closed. It stays as it is, and the next sync repairs it from the server.
+          console.warn("[init] a hawala entry was left as it is:", error);
+        }
+      }
       await db.runAsync(
         "INSERT OR REPLACE INTO app_meta(key,value) VALUES(?,'pending')",
         recoveryKey(vault_id),

@@ -12,6 +12,7 @@ type Baseline = {
     entry_id: string;
     relationship_id: string;
     transfer_id?: string;
+    transfer_side?: string;
     type: "debt" | "payment";
     currency: string;
     amount_afn: number;
@@ -72,9 +73,15 @@ export async function recoverHawalaTallies(
       p.relationship_id,
     );
     if (!previous || (previous.hawala_id && !fromLog)) continue;
+    // A phone from before transfers could still edit or delete one side of a hawala
+    // between two customers. Migration 059 then didn't find its link any more.
+    const lost =
+      !previous.transfer_id &&
+      !!p.transfer_id &&
+      (p.transfer_side === "from" || p.transfer_side === "to");
     if (
       (previous.hawala_id && previous.hawala_id !== p.hawala_id) ||
-      (previous.transfer_id ?? null) !== (p.transfer_id ?? null)
+      (!lost && (previous.transfer_id ?? null) !== (p.transfer_id ?? null))
     )
       throw new Error("Hawala link mismatch");
     if (previous.transfer_id) {
@@ -87,11 +94,12 @@ export async function recoverHawalaTallies(
       );
     } else {
       await db.runAsync(
-        `UPDATE entries SET hawala_id=?, amount_afn=?, type=?, currency=?, note=?,
+        `UPDATE entries SET hawala_id=?, ${lost ? "transfer_id=?, transfer_side=?, " : ""}amount_afn=?, type=?, currency=?, note=?,
         created_at=?, receipt_method=NULL, original_currency=NULL, current_event_id=?,
         field_hlcs=CASE WHEN json_valid(field_hlcs) THEN json_remove(field_hlcs,'$.bill_balance') ELSE field_hlcs END,
         deleted_at=NULL,is_deleted=0 WHERE vault_id=? AND id=?`,
         p.hawala_id,
+        ...(lost ? [p.transfer_id!, p.transfer_side!] : []),
         p.amount_afn,
         p.type,
         p.currency,

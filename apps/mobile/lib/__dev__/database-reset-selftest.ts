@@ -318,6 +318,19 @@ async function failedMigration() {
   assert.equal(report.reports[0].message, "Migration 074 failed");
   assert.ok(!JSON.stringify(report).includes("fixture refused upgrade"));
   await close();
+
+  // Most steps carry no name of their own. The report still says where it stopped.
+  const unnamed = new Database(await atStep(65));
+  unnamed.exec(`CREATE TRIGGER refuse BEFORE INSERT ON schema_migrations
+    BEGIN SELECT RAISE(ABORT,'fixture refused unnamed'); END;`);
+  unnamed.close();
+  const unnamedId = await install.ensureInstallId();
+  const stopped = await db.initDb({ installId: unnamedId }).catch((err: unknown) => err);
+  assert.match(stopped.message, /fixture refused unnamed/);
+  await lib("crash-report").reportDatabaseStartFailure(unnamedId, stopped);
+  assert.equal(report.reports[0].message, "Stopped after migration 065");
+  assert.ok(!JSON.stringify(report).includes("fixture refused unnamed"));
+  await close();
 }
 
 async function main() {

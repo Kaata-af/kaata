@@ -1,0 +1,5 @@
+• Fixes Kaata not opening after an update from a very old version, for some books with hawalas.
+• The form closes as soon as an entry is saved, also on older phones.
+• Write one entry after another without waiting.
+• Voice notes can be recorded while the app lock is on.
+• Kaata tells you before you sign out if something hasn't been sent yet.

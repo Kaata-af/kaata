@@ -383,8 +383,68 @@ async function run() {
         .run(randomUUID(), vault, p.entry_id, type);
     }
   }
+  // A phone from before transfers (2.3.6) got both sides of a hawala between two
+  // customers and edited one of them. Migration 059 found no link for that one, and
+  // on 28 December 2026 the update then stopped at every start.
+  const twoSides = ["from", "to"].map((side) => ({
+    ...legacy,
+    entry_id: randomUUID(),
+    relationship_id: randomUUID(),
+    hawala_id: "7c1f6f8a-1111-4111-8111-111111111111",
+    transfer_id: "7c1f6f8a-1111-4111-8111-111111111111",
+    transfer_side: side,
+    type: side === "from" ? "debt" : "payment",
+  }));
+  // Something else can be wrong with an entry. That one is left alone.
+  const broken = { ...legacy, entry_id: randomUUID(), hawala_id: randomUUID(), note: null };
+  for (const p of [...twoSides, broken]) {
+    const edited = p === twoSides[1];
+    const creation = randomUUID();
+    sql
+      .prepare(
+        "INSERT INTO event_log(event_id,vault_id,target_id,event_type,server_acked_at,applied_at,payload_json) VALUES(?,?,?,'entry_created',1,1,?)",
+      )
+      .run(creation, vault, p.entry_id, JSON.stringify(p));
+    sql
+      .prepare(
+        "INSERT INTO entries(id,vault_id,relationship_id,type,amount_afn,note,currency,is_deleted,current_event_id,transfer_id,transfer_side) VALUES(?,?,?,?,?,?,'AFN',0,?,?,?)",
+      )
+      .run(
+        p.entry_id, vault, p.relationship_id, p.type, edited ? 5 : p.amount_afn, "x",
+        edited ? randomUUID() : creation,
+        edited || p === broken ? null : twoSides[0].transfer_id,
+        edited || p === broken ? null : "from",
+      );
+    if (edited)
+      sql
+        .prepare(
+          "INSERT INTO event_log(event_id,vault_id,target_id,event_type,applied_at,payload_json) VALUES(?,?,?,'entry_amended',1,'{}')",
+        )
+        .run(randomUUID(), vault, p.entry_id);
+  }
   await runMigration065(tx);
   await runMigration066(tx);
+  const side = sql.prepare(
+    "SELECT type,amount_afn,hawala_id,transfer_id,transfer_side,is_deleted FROM entries WHERE id=?",
+  );
+  for (const p of twoSides)
+    assert.deepEqual(side.get(p.entry_id), {
+      type: p.type,
+      amount_afn: 28030,
+      hawala_id: p.hawala_id,
+      transfer_id: p.transfer_id,
+      transfer_side: p.transfer_side,
+      is_deleted: 0,
+    });
+  assert.equal(
+    sql
+      .prepare("SELECT last_reject_reason FROM event_log WHERE target_id=? AND event_type='entry_amended'")
+      .pluck()
+      .get(twoSides[1].entry_id),
+    "transfer_immutable",
+  );
+  assert.equal((side.get(broken.entry_id) as any).amount_afn, 28030);
+  sql.exec("DELETE FROM entries WHERE transfer_id='7c1f6f8a-1111-4111-8111-111111111111'");
   const verifyRecovery = (p: typeof legacy) => {
     assert.deepEqual(
       JSON.parse(sql.prepare("SELECT field_hlcs FROM entries WHERE id=?").pluck().get(p.entry_id) as string),

@@ -49,10 +49,15 @@ const FLUSH_TIMEOUT_MS = 5_000;
 export async function reportDatabaseStartFailure(installId: string | null, error: unknown) {
   if (!installId) return;
   const step = error instanceof Error && /^runMigration(\d{3}) failed/.exec(error.message);
+  const last = String((error as { lastMigration?: unknown } | null)?.lastMigration ?? "");
   await postBootReport(installId, {
     stage: "init_db",
     name: "DatabaseInitializationError",
-    message: step ? `Migration ${step[1]} failed` : "Database initialization failed",
+    message: step
+      ? `Migration ${step[1]} failed`
+      : /^\d{3}$/.test(last)
+        ? `Stopped after migration ${last}`
+        : "Database initialization failed",
   });
 }
 
