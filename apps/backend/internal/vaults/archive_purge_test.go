@@ -94,6 +94,8 @@ func TestPurgeLeavesNoRecordsBehind(t *testing.T) {
 	// These tables postdate migration 142. Only the live purge can encounter them.
 	exec(`INSERT INTO rial_switches(vault_id,seq,request_id,signature,period_units,before_rows,after_hash)
 	 VALUES($1,1,gen_random_uuid(),'signature','{}','{"amount_minor":12345}','hash')`, f.vault)
+	exec(`INSERT INTO rial_phone_sync(vault_id,account_id,device_id,through_seq,pending)
+	 VALUES($1,$2,$3,1,false)`, f.vault, f.account, install)
 	seedReleaseVaultRecords(t, f, f.vault, f.account)
 	seed()
 	for _, table := range purgedTables {
