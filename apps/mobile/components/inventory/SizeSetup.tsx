@@ -36,7 +36,7 @@ import { LTR_INPUT } from "../FormField";
 import { ScreenHeader } from "../SettingsScreen";
 import { Heading, IconButton, LARGE_TEXT, middle, p, ProductPicture, useLocaleText } from "./parts";
 
-/** One line is one sentence: «۱ کارتن = 6 پتنوس». Nobody meets a factor here. */
+/** One line is one sentence: «1 کارتن = 6 پتنوس». Nobody meets a factor here. */
 export function SizeSetup({
   product,
   uri,
@@ -116,7 +116,7 @@ export function SizeSetup({
               <View key={small.id} style={s.step}>
                 <View style={[s.equation, row, large && s.wraps]}>
                   <Text style={[s.one, dir]}>
-                    {countDigits(locale, 1) + " "}
+                    {countDigits(1) + " "}
                     <Text style={s.oneUnit}>{ladder.units[i].name || "…"}</Text>
                   </Text>
                   <Text style={s.equals}>=</Text>

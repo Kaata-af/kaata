@@ -48,7 +48,7 @@ const opened = (name: string) => {
 assert.deepEqual(opened("کارتن"), ["کارتن", "دانه"]);
 assert.deepEqual(opened("دانه"), ["کارتن", "دانه"]);
 assert.deepEqual(opened("بوجی"), ["بوجی", ""], "for a word of the shop's own nobody can guess");
-assert.equal(plain(howManyText("fa", "کارتن", "دانه")), "در ۱ کارتن چند دانه است؟");
+assert.equal(plain(howManyText("fa", "کارتن", "دانه")), "در 1 کارتن چند دانه است؟");
 assert.equal(plain(howManyText("en", "carton", "piece")), "How many pieces are in 1 carton?");
 ladder = growLadder(ladder, "smaller", unit("پتنوس"));
 assert.equal(ladderSizes(ladder, eggs), null, "a step without a number is not finished");
@@ -68,17 +68,17 @@ assert.ok(validateSizes({ ...eggs, sizes }));
 assert.equal(suggestedSizePrice(eggs, sizes, ladder.units[1].id), 30000);
 assert.equal(suggestedSizePrice(eggs, sizes, ladder.units[2].id), 1000, "typed prices are ignored");
 
-// The sentence and the stock, with the reader's digits.
-assert.equal(plain(sizeSentence("fa", sizes)), "۱ کارتن = ۶ پتنوس = ۱۸۰ دانه");
-assert.equal(plain(stockText("fa", { ...eggs, sizes }, 395000)), "۲ کارتن، ۱ پتنوس، ۵ دانه");
-assert.equal(plain(stockText("fa", { ...eggs, sizes }, 0)), "۰ دانه");
+// The sentence and the stock, with English digits in every language.
+assert.equal(plain(sizeSentence("fa", sizes)), "1 کارتن = 6 پتنوس = 180 دانه");
+assert.equal(plain(stockText("fa", { ...eggs, sizes }, 395000)), "2 کارتن، 1 پتنوس، 5 دانه");
+assert.equal(plain(stockText("fa", { ...eggs, sizes }, 0)), "0 دانه");
 assert.match(stockText("fa", { ...eggs, sizes }, 395000), /^\u2067/, "counts run from the right");
 assert.match(sizeSentence("fa", sizes), /^\u2067/, "and so does the sentence");
-assert.equal(plain(countOf("fa", "کیلو", 1250500)), "۱٬۲۵۰٫۵ کیلو");
+assert.equal(plain(countOf("fa", "کیلو", 1250500)), "1,250.5 کیلو");
 assert.equal(plain(countOf("en", "box", 2000)), "2 boxes");
 assert.equal(plain(countOf("en", "box", 1000)), "1 box");
 assert.equal(plain(countOf("en", "bottle", 4000)), "4 bottles");
-assert.match(countOf("fa", "دانه", 5000), /۵\u00a0دانه/, "a line never breaks inside a count");
+assert.match(countOf("fa", "دانه", 5000), /5\u00a0دانه/, "a line never breaks inside a count");
 assert.equal(plain(countOf("en", "بوجی", 2000)), "2 بوجی", "a typed name stays as it is");
 
 // Opening what is saved gives the same ladder back, and the ends come off again.

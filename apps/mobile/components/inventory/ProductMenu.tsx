@@ -1,17 +1,28 @@
+import { useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { editText } from "../../lib/edit-text";
 import type { Product } from "../../lib/inventory-model";
 import { space } from "../../lib/tokens";
 import { BottomSheet } from "../BottomSheet";
-import { p, ProductPicture, StockLeft, useLocaleText, VerbTiles, type Verb } from "./parts";
+import {
+  p,
+  StockLeft,
+  useLocaleText,
+  VerbTiles,
+  type IconName,
+  type PictureOf,
+  type Verb,
+} from "./parts";
 
 /** Holding a product opens this, in both lists. Everything in it is also on the
  *  product's own page, so nobody has to know about holding. */
 export function ProductMenu({
-  product,
-  uri,
+  product: held,
+  pictureOf,
   pinned,
   verbs,
+  locked,
+  manageLocked,
   onVerb,
   onOpen,
   onPin,
@@ -20,52 +31,47 @@ export function ProductMenu({
   onDismiss,
 }: {
   product: Product | null;
-  uri?: string;
+  pictureOf: PictureOf;
   pinned: boolean;
   verbs: readonly Verb[];
+  locked?: (verb: Verb) => boolean;
+  /** Changing the product needs Gold. */
+  manageLocked?: boolean;
   onVerb: (verb: Verb) => void;
   onOpen: () => void;
-  onPin: () => void;
+  onPin?: () => void;
   onEdit?: () => void;
   onRemove?: () => void;
   onDismiss: () => void;
 }) {
   const { c, row, dir } = useLocaleText();
+  // The sheet still shows it while it moves out.
+  const [product, setProduct] = useState(held);
+  if (held && held !== product) setProduct(held);
+  const action = (label: string, icon: IconName, onPress?: () => void) =>
+    onPress ? [{ label, icon, onPress }] : [];
+  const lock = (icon: IconName): IconName => (manageLocked ? "lock-closed-outline" : icon);
   return (
     <BottomSheet
-      visible={!!product}
+      visible={!!held}
       onDismiss={onDismiss}
       actions={[
-        { label: c.openProduct, icon: "eye-outline", onPress: onOpen },
-        {
-          label: pinned ? c.unpin : c.pin,
-          icon: pinned ? "pin" : "pin-outline",
-          onPress: onPin,
-        },
-        ...(onEdit
-          ? [{ label: editText("edit"), icon: "create-outline" as const, onPress: onEdit }]
-          : []),
-        ...(onRemove
-          ? [
-              {
-                label: editText("removeFromList"),
-                icon: "archive-outline" as const,
-                onPress: onRemove,
-              },
-            ]
-          : []),
+        ...action(c.openProduct, "eye-outline", onOpen),
+        ...action(pinned ? c.unpin : c.pin, pinned ? "pin" : "pin-outline", onPin),
+        ...action(editText("edit"), lock("create-outline"), onEdit),
+        ...action(editText("removeFromList"), lock("archive-outline"), onRemove),
       ]}
     >
       {product && (
         <View style={s.top}>
           <View style={[s.product, row]}>
-            <ProductPicture product={product} uri={uri} />
+            {pictureOf(product)}
             <View style={p.grow}>
               <Text style={[p.title, dir]}>{product.name}</Text>
               <StockLeft product={product} />
             </View>
           </View>
-          {verbs.length > 0 && <VerbTiles verbs={verbs} onPress={onVerb} />}
+          {verbs.length > 0 && <VerbTiles verbs={verbs} locked={locked} onPress={onVerb} />}
         </View>
       )}
     </BottomSheet>

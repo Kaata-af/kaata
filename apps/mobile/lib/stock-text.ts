@@ -1,6 +1,6 @@
 import { ltrIsolate, sentenceValue } from "./bidi";
 import type { LocaleCode } from "./i18n";
-import { formatQuantity, type Product } from "./inventory-model";
+import { formatQuantity, type Movement, type Product } from "./inventory-model";
 import {
   baseUnit,
   convertMilli,
@@ -12,19 +12,17 @@ import {
 import { stockCopy, type StockWord } from "./stock-copy";
 import { formatTransactionAmount } from "./transaction-view";
 
-// How the new Inventory says a quantity: «۲ کارتن، ۱ پتنوس، ۵ دانه». It is a
-// sentence, so it has the reader's own digits. Money and number fields never do.
+// How the new Inventory says a quantity: «2 کارتن، 1 پتنوس، 5 دانه». Counts, prices and
+// number fields have English digits in all three languages, so that no two kinds of
+// digits ever stand side by side (Matee, 2026-12-28).
 
 type Goods = Pick<Product, "unit" | "sizes">;
-const own = "۰۱۲۳۴۵۶۷۸۹";
 
-/** Digits for a count in a sentence. */
-export function countDigits(locale: LocaleCode, value: number | string): string {
+/** A count with its thousands apart: 1,250.5 */
+export function countDigits(value: number | string): string {
   const [whole, fraction] = String(value).split(".");
   const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
-  const text = fraction ? `${grouped}.${fraction}` : grouped;
-  if (locale === "en") return text;
-  return text.replace(/[\d.,]/g, (c) => (c === "." ? "٫" : c === "," ? "٬" : own[Number(c)]));
+  return fraction ? `${grouped}.${fraction}` : grouped;
 }
 
 const englishUnits = [...unitSuggestions.en, "bottle", "bag", "pack", "can", "jar", "roll"];
@@ -37,7 +35,7 @@ function unitWord(locale: LocaleCode, name: string, milli: number) {
 }
 
 export function countOf(locale: LocaleCode, name: string, milli: number): string {
-  const count = countDigits(locale, formatQuantity(Math.abs(milli)));
+  const count = countDigits(formatQuantity(Math.abs(milli)));
   // A line never breaks between the number and its unit.
   return sentenceValue(`${count}\u00a0${unitWord(locale, name, Math.abs(milli))}`);
 }
@@ -51,7 +49,7 @@ const phrase = (locale: LocaleCode, text: string) =>
 export function stockParts(locale: LocaleCode, product: Goods, milli: number) {
   return splitQuantity(product, milli).map(({ name, qty_milli }) => ({
     name,
-    count: countDigits(locale, formatQuantity(Math.abs(qty_milli))),
+    count: countDigits(formatQuantity(Math.abs(qty_milli))),
     unit: unitWord(locale, name, Math.abs(qty_milli)),
     text: countOf(locale, name, qty_milli),
   }));
@@ -72,7 +70,7 @@ export const altogetherText = (locale: LocaleCode, product: Product) =>
     count: countOf(locale, baseUnit(product), product.on_hand_milli),
   });
 
-/** «۱ کارتن = ۶ پتنوس = ۱۸۰ دانه», largest first. */
+/** «1 کارتن = 6 پتنوس = 180 دانه», largest first. */
 export function sizeSentence(locale: LocaleCode, sizes: readonly InventorySize[]): string {
   const active = sizes.filter((size) => !size.retired).reverse();
   const [largest] = active;
@@ -84,7 +82,7 @@ export function sizeSentence(locale: LocaleCode, sizes: readonly InventorySize[]
   return phrase(locale, parts.join(" =\u00a0"));
 }
 
-/** «در ۱ کارتن چند دانه است؟» */
+/** «در 1 کارتن چند دانه است؟» */
 export const howManyText = (locale: LocaleCode, big: string, small: string) =>
   say(locale, "howManyIn", {
     big: countOf(locale, big, 1000),
@@ -102,6 +100,14 @@ export function say(locale: LocaleCode, key: StockWord, values: Record<string, s
     Object.fromEntries(Object.entries(values).map(([k, v]) => [k, sentenceValue(v)])),
   );
 }
+
+/** «3» in Dari and Pashto, where the sentence says what is counted; "3 products". */
+export const productsText = (locale: LocaleCode, count: number) =>
+  countDigits(count) + (locale === "en" ? (count === 1 ? " product" : " products") : "");
+
+/** What one change moved, in the size it was written in: «2 کارتن». No sign. */
+export const movementText = (locale: LocaleCode, product: Goods, movement: Movement) =>
+  countOf(locale, movement.size ?? product.unit, movement.source_milli ?? movement.delta_milli);
 
 export const moneyText = (minor: number, currency?: string) =>
   ltrIsolate(formatTransactionAmount(minor) + (currency ? ` ${currency}` : ""));

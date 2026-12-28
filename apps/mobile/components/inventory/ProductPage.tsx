@@ -1,25 +1,29 @@
 import { Ionicons } from "@expo/vector-icons";
-import { Fragment } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { Fragment, type ReactNode } from "react";
+import { Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { colors } from "../../lib/colors";
 import { getCurrencyLabel } from "../../lib/currency";
 import { editText } from "../../lib/edit-text";
+import { t } from "../../lib/i18n";
 import type { Product } from "../../lib/inventory-model";
 import { suggestPriceMinor } from "../../lib/inventory-units";
 import { stockLevel } from "../../lib/inventory-view";
 import { altogetherText, countOf, lowText, moneyText, say, stockParts } from "../../lib/stock-text";
 import { radius, space, TOUCH_MIN, typography } from "../../lib/tokens";
-import { RecordActions } from "../RecordActions";
+import { LoadingIndicator } from "../LoadingIndicator";
+import { SheetScrollView } from "../PageSheet";
+import { RecordActions, type BarButton } from "../RecordActions";
 import { ScreenHeader } from "../SettingsScreen";
 import {
   Heading,
   IconButton,
   LARGE_TEXT,
   p,
-  ProductPicture,
   StockMark,
   useLocaleText,
   VerbTiles,
+  type IconName,
+  type PictureOf,
   type Verb,
 } from "./parts";
 
@@ -29,17 +33,24 @@ export type StockChange = {
   title: string;
   date: string;
   incoming: boolean;
-  /** Already said in the size that was sold: «۲ کارتن». */
+  /** Already said in the size that was sold: «2 کارتن». */
   count: string;
+  /** Taken back since, or still on its way. */
+  status?: string;
 };
 
 /** What is left, what can be done, what it costs, what happened. In that order. */
 export function ProductPage({
   product,
-  uri,
+  pictureOf,
   pinned,
   changes,
   verbs,
+  locked,
+  manageLocked,
+  busy,
+  refresh,
+  notices,
   onBack,
   onPin,
   onVerb,
@@ -48,42 +59,83 @@ export function ProductPage({
   onHistory,
   onEdit,
   onRemove,
+  onBringBack,
 }: {
   product: Product;
-  uri?: string;
+  pictureOf: PictureOf;
   pinned: boolean;
   /** The latest few. The whole history has a page of its own. */
   changes: readonly StockChange[];
   verbs: readonly Verb[];
+  locked?: (verb: Verb) => boolean;
+  /** Changing the product needs Gold. The buttons stay and lead there. */
+  manageLocked?: boolean;
+  busy?: boolean;
+  refresh?: { running: boolean; run: () => void };
+  /** What waits, what failed, and who may change something here. */
+  notices?: ReactNode;
   onBack: () => void;
-  onPin: () => void;
+  onPin?: () => void;
   onVerb: (verb: Verb) => void;
   onSizes?: () => void;
   onChange: (change: StockChange) => void;
   onHistory: () => void;
-  onEdit: () => void;
-  onRemove: () => void;
+  onEdit?: () => void;
+  onRemove?: () => void;
+  /** Instead of removing, for a product that is off the list. */
+  onBringBack?: () => void;
 }) {
-  const { c, rtl, row, dir, locale } = useLocaleText();
+  const { c, rtl, row, dir } = useLocaleText();
   const meta = [product.category, product.sku].filter(Boolean).join(" · ");
+  const button = (label: string, icon: IconName, onPress?: () => void): BarButton | null =>
+    onPress
+      ? {
+          label,
+          icon: manageLocked ? "lock-closed-outline" : icon,
+          accessibilityLabel: `${label} · ${manageLocked ? c.needsGold : product.name}`,
+          onPress,
+          disabled: busy,
+        }
+      : null;
   return (
     <View style={p.page}>
       <ScreenHeader
         title={c.product}
         isRTL={rtl}
         onBack={onBack}
+        backDisabled={busy}
         trailing={
-          <IconButton
-            name={pinned ? "pin" : "pin-outline"}
-            label={pinned ? c.unpin : c.pin}
-            selected={pinned}
-            onPress={onPin}
-          />
+          <View style={row}>
+            {onPin && (
+              <IconButton
+                testID="product-pin"
+                name={pinned ? "pin" : "pin-outline"}
+                label={pinned ? c.unpin : c.pin}
+                selected={pinned}
+                disabled={busy}
+                onPress={onPin}
+              />
+            )}
+            {refresh &&
+              (refresh.running ? (
+                <View style={p.icon}>
+                  <LoadingIndicator size={18} decorative />
+                </View>
+              ) : (
+                <IconButton
+                  testID="product-refresh"
+                  name="refresh-outline"
+                  label={t("diagnostics.refresh")}
+                  disabled={busy}
+                  onPress={refresh.run}
+                />
+              ))}
+          </View>
         }
       />
-      <ScrollView style={p.grow} contentContainerStyle={s.content}>
+      <SheetScrollView style={p.grow} contentContainerStyle={s.content}>
         <View style={[s.head, row]}>
-          <ProductPicture product={product} uri={uri} size={72} />
+          {pictureOf(product, { size: 72 })}
           <View style={p.grow}>
             <Text accessibilityRole="header" style={[s.name, dir]}>
               {product.name}
@@ -91,8 +143,9 @@ export function ProductPage({
             {!!meta && <Text style={[p.hint, dir]}>{meta}</Text>}
           </View>
         </View>
+        {notices}
         <LeftCard product={product} />
-        <VerbTiles verbs={verbs} onPress={onVerb} />
+        {verbs.length > 0 && <VerbTiles verbs={verbs} locked={locked} onPress={onVerb} />}
         <Prices product={product} onSizes={onSizes} />
         {changes.length > 0 && (
           <View>
@@ -100,6 +153,7 @@ export function ProductPage({
             {changes.map((change) => (
               <Pressable
                 key={change.id}
+                testID={"product-change-" + change.id}
                 accessibilityRole="button"
                 onPress={() => onChange(change)}
                 style={({ pressed }) => [s.change, row, pressed && p.pressed]}
@@ -111,7 +165,9 @@ export function ProductPage({
                 />
                 <View style={p.grow}>
                   <Text style={[p.body, dir]}>{change.title}</Text>
-                  <Text style={[p.small, dir]}>{change.date}</Text>
+                  <Text style={[p.small, dir]}>
+                    {[change.date, change.status].filter(Boolean).join(" · ")}
+                  </Text>
                 </View>
                 <Text style={[s.changeCount, { writingDirection: rtl ? "rtl" : "ltr" }]}>
                   {(change.incoming ? "+ " : "− ") + change.count}
@@ -119,6 +175,7 @@ export function ProductPage({
               </Pressable>
             ))}
             <Pressable
+              testID="product-history"
               accessibilityRole="button"
               onPress={onHistory}
               style={({ pressed }) => [s.whole, row, pressed && p.pressed]}
@@ -135,10 +192,13 @@ export function ProductPage({
         <RecordActions
           testID="product-actions"
           place="inside"
-          start={{ label: editText("edit"), icon: "create-outline", onPress: onEdit }}
-          end={{ label: editText("removeFromList"), icon: "archive-outline", onPress: onRemove }}
+          start={button(editText("edit"), "create-outline", onEdit)}
+          end={
+            button(editText("bringBack"), "arrow-undo-outline", onBringBack) ??
+            button(editText("removeFromList"), "archive-outline", onRemove)
+          }
         />
-      </ScrollView>
+      </SheetScrollView>
     </View>
   );
 }

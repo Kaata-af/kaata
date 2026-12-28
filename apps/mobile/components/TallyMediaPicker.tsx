@@ -613,7 +613,7 @@ function ReceiptImage({
   );
 }
 
-export function PhotoPreview({ uri }: { uri: string }) {
+export function PhotoPreview({ uri, size }: { uri: string; size?: number }) {
   const rtl = useIsRTL();
   const reducedMotion = useReducedMotion();
   const blocked = useAppLockPrivacy();
@@ -652,7 +652,10 @@ export function PhotoPreview({ uri }: { uri: string }) {
           setOpen({ id: ++sequence.current, uri });
         }}
       >
-        <Image source={{ uri }} style={s.thumbnail} />
+        <Image
+          source={{ uri }}
+          style={size ? [s.thumbnail, { width: size, height: size }] : s.thumbnail}
+        />
       </Pressable>
       {open?.uri === uri && !blocked && (
         <Modal

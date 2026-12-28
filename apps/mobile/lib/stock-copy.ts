@@ -1,8 +1,8 @@
 import type { LocaleCode } from "./i18n";
 
 // The words of the new Inventory, Dari first: short, plain, and the same verb for
-// the same thing on every screen. Counts in a sentence take the reader's digits,
-// money and number fields stay in English digits (lib/stock-text.ts).
+// the same thing on every screen. Counts, prices and number fields have English
+// digits in all three languages (lib/stock-text.ts).
 //
 // Pashto to check with a native speaker: qalam (قلمه), per (في), cashTaken,
 // turnOn, belowZero, goods (زېرمه, because the page itself is already called توکي). The unit names پتنوس and قطۍ are listed in inventory-units.ts.
@@ -21,6 +21,7 @@ const words = {
   noPrice: ["بدون قیمت", "No price", "بې بیې"],
   close: ["بستن", "Close", "بندول"],
   more: ["بیشتر", "More", "نور"],
+  needsGold: ["با کاتا گولد", "with Kaata Gold", "له کاټه ګولډ سره"],
 
   // What is left
   left: ["مانده", "Left", "پاتې"],
@@ -36,6 +37,16 @@ const words = {
     "بدون {count} جنس که قیمت خرید ندارد",
     "Without {count} that have no purchase cost",
     "پرته له {count} توکو چې د پېرود بیه نه لري",
+  ],
+  valueBelow: [
+    "بدون {count} جنس که زیر صفر است",
+    "Without {count} below zero",
+    "پرته له {count} توکو چې تر صفر ښکته دي",
+  ],
+  valueNone: [
+    "قیمت خرید اجناس را بنویسید تا ارزش موجودی را ببینید.",
+    "Write what your products cost you to see their value.",
+    "د توکو د پېرود بیه ولیکئ چې د زېرمې ارزښت ووینئ.",
   ],
   sort: ["ترتیب اجناس", "Sort products", "د توکو ترتیب"],
   pinned: ["سنجاق شده", "Pinned", "ټینګ شوی"],
@@ -67,6 +78,8 @@ const words = {
     "Start with one of these.",
     "له دې دواړو په یوه پیل وکړئ.",
   ],
+  noneHere: ["هیچ جنسی اینجا نیست", "Nothing here", "دلته هېڅ توکی نشته"],
+  showAll: ["دیدن همه", "Show all", "ټول کتل"],
   notFound: ["«{text}» در فهرست نیست", "“{text}” is not in your list", "«{text}» په لېست کې نشته"],
   price: ["قیمت", "Price", "بیه"],
   removeLine: ["حذف از بل", "Remove from bill", "له بل لرې کول"],
@@ -89,6 +102,7 @@ const words = {
   change: ["تغییر", "Change", "بدلول"],
   history: ["سابقه", "History", "مخینه"],
   wholeHistory: ["همهٔ سابقه", "Whole history", "ټوله مخینه"],
+  dayEnd: ["آخر روز: {count}", "End of day: {count}", "د ورځې پای: {count}"],
 
   // Sizes
   sizes: ["واحدهای فروش", "Sizes", "د پلور واحدونه"],

@@ -1,0 +1,532 @@
+// The Inventory tab: selling and the goods. Which sheet is open is decided here and
+// nowhere else, because a product can be sold, bought, corrected and changed from both
+// lists, from the menu that holding opens, and from its own page.
+import { useIsFocused, useRouter } from "expo-router";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Keyboard, ScrollView, StyleSheet, View } from "react-native";
+import { removeProductQuestion } from "../../lib/book-questions";
+import { sayDeleted } from "../../lib/deletions";
+import { bidiIsolate } from "../../lib/direction";
+import { editText } from "../../lib/edit-text";
+import { goldCheckoutRoute } from "../../lib/gold-checkout-intent";
+import { t } from "../../lib/i18n";
+import { useInventory } from "../../lib/inventory";
+import { inventoryCopy, inventoryPreviewCopy } from "../../lib/inventory-copy";
+import type { Product } from "../../lib/inventory-model";
+import { outputInventoryReport } from "../../lib/inventory-output";
+import { inventoryPreview } from "../../lib/inventory-preview";
+import type { InventoryReportDocument, InventoryReportKind } from "../../lib/inventory-report";
+import { stockProblem } from "../../lib/inventory-view";
+import { usePro } from "../../lib/pro";
+import { bringProductBack } from "../../lib/product-list";
+import { productRights } from "../../lib/product-rights";
+import { space } from "../../lib/tokens";
+import { useInventoryTab } from "../../lib/use-inventory-tab";
+import { useStockPins } from "../../lib/use-stock-pins";
+import { Button } from "../Button";
+import { ConfirmDialog } from "../ConfirmDialog";
+import { EmptyState } from "../EmptyState";
+import type { DockScroll } from "../HomeTabBar";
+import { ProductEditor, type Inventory } from "../InventoryControls";
+import { Adjust, Review } from "../InventoryPage";
+import { InventoryPOS } from "../InventoryPOS";
+import { InventoryReport } from "../InventoryReport";
+import { InventoryTrade } from "../InventoryTrade";
+import { KeptTab } from "../KeptTab";
+import { LoadingSkeleton } from "../LoadingSkeleton";
+import { RecordQuestion } from "../RecordQuestion";
+import { SearchKeyboardFrame } from "../SearchKeyboardMotion";
+import { queuePendingToast } from "../Toast";
+import { GoodsPane } from "./GoodsPane";
+import { HistorySheet } from "./HistorySheet";
+import { InventoryTabsBar } from "./InventoryTabsBar";
+import { livePictures } from "./LivePicture";
+import { p, useLocaleText, type Verb } from "./parts";
+import { ProductMenu } from "./ProductMenu";
+import { ProductSheet } from "./ProductSheet";
+
+type PageProps = { header: ReactNode; bottomClearance: number; dockScroll?: DockScroll };
+
+export function InventoryHome(props: PageProps) {
+  const gold = usePro();
+  if (!gold.ready)
+    return (
+      <View style={p.page}>
+        {props.header}
+        <LoadingSkeleton variant="books" style={p.grow} />
+      </View>
+    );
+  // Signed-in Free owners can still open real inventory their team has saved.
+  return gold.account ? (
+    <LiveInventory
+      key={gold.account}
+      {...props}
+      account={gold.account}
+      offerGold={!gold.active && (!gold.unavailable || !!gold.status)}
+    />
+  ) : (
+    <Book {...props} account={null} />
+  );
+}
+
+type BookProps = PageProps & { account: string | null; offerGold?: boolean };
+
+function LiveInventory(props: BookProps) {
+  const inventory = useInventory();
+  const preview =
+    props.offerGold && inventory.ready && !inventory.products.length && inventory.roleCanUse;
+  return <Book {...props} inventory={preview ? undefined : inventory} vault={inventory.vaultId} />;
+}
+
+function Book({
+  header,
+  bottomClearance,
+  dockScroll,
+  inventory,
+  offerGold,
+  account,
+  vault,
+}: BookProps & { inventory?: Inventory; vault?: string | null }) {
+  const { rtl, locale } = useLocaleText();
+  const copy = inventoryCopy[locale];
+  const problem =
+    inventory &&
+    !inventory.ready &&
+    (!inventory.checking || inventory.offline) &&
+    (inventory.offline || inventory.failed || inventory.unavailable);
+  const offline = inventory?.offline;
+  const denied = inventory?.unavailable && !inventory.failed;
+  const scope = JSON.stringify([account, vault ?? null]);
+  return (
+    <View style={p.page}>
+      {header}
+      {problem ? (
+        <ScrollView
+          style={p.grow}
+          contentContainerStyle={[s.state, { paddingBottom: bottomClearance + space.lg }]}
+          showsVerticalScrollIndicator={false}
+        >
+          <EmptyState
+            size="inline"
+            icon={offline ? "cloud-offline-outline" : denied ? "lock-closed-outline" : undefined}
+            title={offline ? copy.offline : denied ? copy.unavailable : copy.failed}
+            subtitle={offline ? copy.offlineHint : denied ? copy.accessHint : undefined}
+            isRTL={rtl}
+            action={
+              <Button
+                label={t("common.retry")}
+                loading={inventory.refreshing}
+                onPress={inventory.refresh}
+              />
+            }
+          />
+        </ScrollView>
+      ) : !inventory || (inventory.ready && inventory.vaultId) ? (
+        <SearchKeyboardFrame style={p.grow} avoidAndroidKeyboard>
+          <Shop
+            key={scope}
+            scope={scope}
+            account={account}
+            inventory={inventory}
+            offerGold={offerGold}
+            bottomClearance={bottomClearance}
+            dockScroll={dockScroll}
+          />
+        </SearchKeyboardFrame>
+      ) : (
+        <LoadingSkeleton variant="books" style={p.grow} />
+      )}
+    </View>
+  );
+}
+
+/** One thing at a time stands over the lists or over a product's page. */
+type Task =
+  | { kind: "add" | "review" }
+  | { kind: "sellOne" | "buy" | "correct" | "edit" | "remove"; id: string };
+
+/** Two native windows must not change places in one frame. */
+const SHEET_GONE_MS = 280;
+
+function Shop({
+  scope,
+  account,
+  inventory,
+  offerGold,
+  bottomClearance,
+  dockScroll,
+}: {
+  scope: string;
+  account: string | null;
+  inventory?: Inventory;
+  offerGold?: boolean;
+  bottomClearance: number;
+  dockScroll?: DockScroll;
+}) {
+  const router = useRouter();
+  const { locale } = useLocaleText();
+  const copy = inventoryCopy[locale];
+  const preview = inventoryPreviewCopy[locale];
+  const { products, movements } = useMemo(
+    () => inventory ?? inventoryPreview(locale),
+    [inventory, locale],
+  );
+  const [tab, setTab] = useInventoryTab(scope);
+  const { pins, toggle: togglePin } = useStockPins(account, inventory);
+
+  const [open, setOpen] = useState<string | null>(null);
+  const [history, setHistory] = useState<{ start?: string } | null>(null);
+  const [held, setHeld] = useState<string | null>(null);
+  const [task, setTask] = useState<Task | null>(null);
+  const [report, setReport] = useState<InventoryReportKind | null>(null);
+  const [upgrade, setUpgrade] = useState(false);
+
+  // Gold is over or was never there: the buttons keep their place and lead to it.
+  const manageLocked = !inventory || !!(offerGold && inventory.roleCanManage);
+  const tradeLocked =
+    !inventory ||
+    !!(
+      offerGold &&
+      inventory.roleCanUse &&
+      inventory.canAccessTransactions &&
+      inventory.book.canCreate
+    );
+  const rightsOf = (product: Product) =>
+    productRights(product, {
+      locked: { manage: manageLocked, trade: tradeLocked },
+      canManage: inventory?.canManage ?? false,
+      canCreate: inventory?.canCreate ?? false,
+      canAccessTransactions: !inventory || inventory.canAccessTransactions,
+    });
+  const locked = (verb: Verb) => (verb === "correct" ? manageLocked : tradeLocked);
+  const find = (id: string | null) =>
+    id ? products.find((product) => product.id === id) : undefined;
+  const active = find(open);
+  const holding = find(held);
+  const about = task && "id" in task ? find(task.id) : undefined;
+  const pictureOf = useMemo(() => livePictures(inventory), [inventory]);
+  const largePicture = useMemo(() => livePictures(inventory, true), [inventory]);
+
+  // What is open must not outlive the product, the role or Gold.
+  const allowed = !task
+    ? true
+    : task.kind === "add"
+      ? !!inventory?.canManage
+      : task.kind === "review"
+        ? !!inventory
+        : !!about &&
+          (task.kind === "buy" || task.kind === "sellOne"
+            ? rightsOf(about).canTrade
+            : rightsOf(about).canManage && (task.kind !== "correct" || !about.archived));
+  const canUpgrade = manageLocked || tradeLocked;
+  const seesHistory = !inventory || inventory.canAccessTransactions;
+  const reportAllowed =
+    !!report && (seesHistory || (report !== "in" && report !== "out")) && (!open || !!active);
+  useEffect(() => {
+    if (!allowed) setTask(null);
+    if (!canUpgrade) setUpgrade(false);
+    if (!reportAllowed) setReport(null);
+    if (open && !active) {
+      setOpen(null);
+      setHistory(null);
+    }
+  }, [allowed, canUpgrade, reportAllowed, open, active]);
+
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const later = (go: () => void) => {
+    clearTimeout(timer.current);
+    timer.current = setTimeout(go, SHEET_GONE_MS);
+  };
+  const closeProduct = () => {
+    setHistory(null);
+    setOpen(null);
+    setTask(null);
+    setReport(null);
+  };
+  const show = (product: Product) => {
+    Keyboard.dismiss();
+    setOpen(product.id);
+  };
+  const begin = (kind: "buy" | "correct" | "edit" | "sellOne", product: Product) => {
+    Keyboard.dismiss();
+    const rights = rightsOf(product);
+    const mine = kind === "buy" || kind === "sellOne" ? rights.canTrade : rights.canManage;
+    if (mine) setTask({ kind, id: product.id });
+    else setUpgrade(true);
+  };
+  const verb = (product: Product, name: Verb) => begin(name === "sell" ? "sellOne" : name, product);
+
+  // Taking a product off the list and putting it back.
+  const listing = useRef(false);
+  const [listingBusy, setListingBusy] = useState(false);
+  async function setListed(product: Product, listed: boolean) {
+    const vault = inventory?.vaultId;
+    if (!inventory || !vault || listing.current || !rightsOf(product).canManage) return;
+    listing.current = true;
+    setListingBusy(true);
+    const restored = t("peopleRemoved.restoredToast", { name: bidiIsolate(product.name) });
+    try {
+      await inventory.saveProduct({ ...product, archived: !listed }, product);
+      if (listed) queuePendingToast(restored, "success");
+      else {
+        closeProduct();
+        sayDeleted({
+          text: editText("removed", { name: product.name }),
+          undo: { run: bringProductBack(vault, product.id) },
+          restored,
+        });
+      }
+    } catch (error) {
+      queuePendingToast(
+        (error as { code?: string } | null)?.code === "changed"
+          ? editText("changedSince")
+          : copy.saveFailed,
+        "error",
+      );
+    } finally {
+      listing.current = false;
+      setListingBusy(false);
+    }
+  }
+  const askListed = (product: Product, listed: boolean) => {
+    if (!rightsOf(product).canManage) setUpgrade(true);
+    else if (listed) void setListed(product, true);
+    else setTask({ kind: "remove", id: product.id });
+  };
+
+  // A native print or share sheet must not outlive this book, screen or grant.
+  const focused = useIsFocused();
+  const output = useRef({ inventory, report, open, live: true });
+  useEffect(() => {
+    output.current = { inventory, report, open, live: focused && reportAllowed };
+    return () => {
+      output.current.live = false;
+    };
+  }, [inventory, report, open, focused, reportAllowed]);
+  const exportReport = (document: InventoryReportDocument, action: "print" | "pdf") => {
+    if (!inventory) return setUpgrade(true);
+    return outputInventoryReport(document, action, () => {
+      const now = output.current;
+      if (
+        !now.live ||
+        now.report !== document.kind ||
+        now.open !== open ||
+        !inventory.isCurrent() ||
+        !now.inventory?.isCurrent() ||
+        now.inventory.vaultId !== inventory.vaultId ||
+        ((document.kind === "in" || document.kind === "out") &&
+          !now.inventory.canAccessTransactions)
+      )
+        throw new Error("Inventory report no longer available");
+    });
+  };
+  const openReport = (kind: InventoryReportKind) => {
+    Keyboard.dismiss();
+    setReport(kind);
+  };
+
+  const problems = useMemo(() => inventory?.records.filter(stockProblem) ?? [], [inventory]);
+  const closeTask = () => setTask(null);
+  const reportProducts = useMemo(() => (active ? [active] : products), [products, active]);
+  const prompt = canUpgrade && (
+    <ConfirmDialog
+      visible={upgrade}
+      title={inventory ? copy.goldInventory : preview.title}
+      description={
+        inventory ? copy.goldInventoryHint : report || active ? copy.sampleAction : preview.message
+      }
+      confirmLabel={preview.upgrade}
+      cancelLabel={preview.cancel}
+      stacked
+      onCancel={() => setUpgrade(false)}
+      onConfirm={() => {
+        setUpgrade(false);
+        closeProduct();
+        router.push(goldCheckoutRoute());
+      }}
+    />
+  );
+  // Whatever is topmost holds what opens next, so two windows never compete.
+  const over = (
+    <>
+      {inventory && allowed && task?.kind === "add" && (
+        <ProductEditor inventory={inventory} close={closeTask} />
+      )}
+      {inventory && allowed && task?.kind === "edit" && about && (
+        <ProductEditor inventory={inventory} original={about} close={closeTask} />
+      )}
+      {inventory && allowed && (task?.kind === "buy" || task?.kind === "sellOne") && about && (
+        <InventoryTrade
+          kind={task.kind === "buy" ? "purchase" : "sale"}
+          product={about}
+          inventory={inventory}
+          close={closeTask}
+        />
+      )}
+      {inventory && allowed && task?.kind === "correct" && about && (
+        <Adjust inventory={inventory} product={about} close={closeTask} />
+      )}
+      {inventory && task?.kind === "review" && (
+        <Review inventory={inventory} rows={problems} close={closeTask} />
+      )}
+      <RecordQuestion
+        question={allowed && task?.kind === "remove" && about ? removeProductQuestion(about) : null}
+        onKeep={closeTask}
+        onConfirm={() => {
+          closeTask();
+          if (about) void setListed(about, false);
+        }}
+      />
+      {report && reportAllowed ? (
+        <InventoryReport
+          key={report}
+          kind={report}
+          singleProduct={!!active}
+          products={reportProducts}
+          movements={movements}
+          close={() => setReport(null)}
+          onExport={exportReport}
+        >
+          {prompt}
+        </InventoryReport>
+      ) : (
+        prompt
+      )}
+    </>
+  );
+  const moved = useMemo(
+    () =>
+      movements.filter(
+        (m) =>
+          m.product_id === active?.id &&
+          (seesHistory || (m.kind !== "sale" && m.kind !== "purchase")),
+      ),
+    [movements, active?.id, seesHistory],
+  );
+  const showAdd = !inventory || inventory.canManage || manageLocked;
+
+  return (
+    <>
+      <InventoryTabsBar
+        value={tab}
+        onChange={(next) => {
+          Keyboard.dismiss();
+          setTab(next);
+        }}
+      />
+      <KeptTab active={tab === "goods"}>
+        <GoodsPane
+          inventory={inventory}
+          products={products}
+          movements={movements}
+          pins={pins}
+          problems={problems.length}
+          pictureOf={pictureOf}
+          bottomClearance={bottomClearance}
+          dockScroll={dockScroll}
+          add={
+            showAdd
+              ? {
+                  locked: manageLocked,
+                  run: () => {
+                    Keyboard.dismiss();
+                    if (inventory?.canManage) setTask({ kind: "add" });
+                    else setUpgrade(true);
+                  },
+                }
+              : undefined
+          }
+          onOpen={show}
+          onMenu={(product) => {
+            Keyboard.dismiss();
+            setHeld(product.id);
+          }}
+          onValue={() => openReport("value")}
+          onReview={() => setTask({ kind: "review" })}
+          onTransactions={() => router.push("/transactions")}
+        />
+      </KeptTab>
+      <KeptTab active={tab === "sell"}>
+        <InventoryPOS
+          inventory={inventory}
+          offerGold={offerGold}
+          bottomClearance={bottomClearance}
+          dockScroll={dockScroll}
+        />
+      </KeptTab>
+      <ProductMenu
+        product={holding ?? null}
+        pictureOf={pictureOf}
+        pinned={!!holding && pins.has(holding.id)}
+        verbs={holding ? rightsOf(holding).verbs : []}
+        locked={locked}
+        manageLocked={manageLocked}
+        onVerb={(name) => {
+          setHeld(null);
+          if (holding) later(() => verb(holding, name));
+        }}
+        onOpen={() => holding && show(holding)}
+        onPin={togglePin && holding && !holding.archived ? () => togglePin(holding.id) : undefined}
+        onEdit={holding && rightsOf(holding).manage ? () => begin("edit", holding) : undefined}
+        onRemove={
+          holding && rightsOf(holding).manage && !holding.archived
+            ? () => askListed(holding, false)
+            : undefined
+        }
+        onDismiss={() => setHeld(null)}
+      />
+      {active ? (
+        <ProductSheet
+          key={active.id}
+          product={active}
+          inventory={inventory}
+          history={moved}
+          rights={rightsOf(active)}
+          locked={locked}
+          manageLocked={manageLocked}
+          busy={listingBusy}
+          pinned={!active.archived && pins.has(active.id)}
+          pictureOf={largePicture}
+          onPin={togglePin && !active.archived ? () => togglePin(active.id) : undefined}
+          onVerb={(name) => verb(active, name)}
+          onSizes={() => begin("edit", active)}
+          onHistory={(start) => setHistory({ start })}
+          onEdit={() => begin("edit", active)}
+          onListed={(listed) => askListed(active, listed)}
+          onReview={() => setTask({ kind: "review" })}
+          close={closeProduct}
+        >
+          {history ? (
+            <HistorySheet
+              product={active}
+              inventory={inventory}
+              history={moved}
+              start={history.start}
+              manageLocked={manageLocked}
+              onCorrect={() => begin("correct", active)}
+              onReview={() => setTask({ kind: "review" })}
+              onUpgrade={() => setUpgrade(true)}
+              onReport={openReport}
+              onLeave={(go) => {
+                closeProduct();
+                go();
+              }}
+              close={() => setHistory(null)}
+            >
+              {over}
+            </HistorySheet>
+          ) : (
+            over
+          )}
+        </ProductSheet>
+      ) : (
+        over
+      )}
+    </>
+  );
+}
+
+const s = StyleSheet.create({
+  state: { flexGrow: 1, justifyContent: "center", paddingTop: space.lg },
+});

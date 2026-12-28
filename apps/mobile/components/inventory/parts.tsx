@@ -18,6 +18,7 @@ import { getCurrencyLabel } from "../../lib/currency";
 import { rowDir, textDir, useIsRTL } from "../../lib/direction";
 import { getLocale } from "../../lib/i18n";
 import type { Product } from "../../lib/inventory-model";
+import type { ProductVerb as Verb } from "../../lib/product-rights";
 import { stockLevel } from "../../lib/inventory-view";
 import { usePrimary } from "../../lib/primary-theme";
 import { stockCopy } from "../../lib/stock-copy";
@@ -27,8 +28,8 @@ import { CalculatorTextInput } from "../CalculatorTextInput";
 import { LTR_INPUT } from "../FormField";
 
 export type IconName = ComponentProps<typeof Ionicons>["name"];
-/** A picture already on this phone. Loading it stays with ProductPhoto. */
-export type PictureOf = (product: Product) => string | undefined;
+/** Draws a product's picture. The live screens load it, see LivePicture. */
+export type PictureOf = (product: Product, look?: { size?: number; pinned?: boolean }) => ReactNode;
 /** From here on, words and amounts no longer fit beside each other. */
 export const LARGE_TEXT = 1.3;
 const STEP_VALUE = 44;
@@ -51,21 +52,40 @@ export const useLocaleText = () => {
  *  The pin sits on the corner, where a long name can't push it away. */
 export function ProductPicture({
   pinned,
+  sending,
+  children,
   ...picture
 }: {
   product: Pick<Product, "name">;
   uri?: string;
   size?: number;
   pinned?: boolean;
+  /** The photo is still only on this phone, or it could not be sent. */
+  sending?: "waiting" | "failed";
+  /** Something else than a photo in its place: the example's drawings. */
+  children?: ReactNode;
 }) {
   const { rtl } = useLocaleText();
-  if (!pinned) return <Picture {...picture} />;
+  const face = children ?? <Picture {...picture} />;
+  if (!pinned && !sending) return face;
   return (
     <View>
-      <Picture {...picture} />
-      <View style={[p.pin, rtl ? { right: -6 } : { left: -6 }]}>
-        <Ionicons name="pin" size={12} color={colors.textEmphasis} accessible={false} />
-      </View>
+      {face}
+      {pinned && (
+        <View style={[p.pin, { top: -6 }, rtl ? { right: -6 } : { left: -6 }]}>
+          <Ionicons name="pin" size={12} color={colors.textEmphasis} accessible={false} />
+        </View>
+      )}
+      {sending && (
+        <View style={[p.pin, { bottom: -6 }, rtl ? { left: -6 } : { right: -6 }]}>
+          <Ionicons
+            name={sending === "failed" ? "alert" : "time-outline"}
+            size={13}
+            color={sending === "failed" ? colors.needsYouText : colors.textEmphasis}
+            accessible={false}
+          />
+        </View>
+      )}
     </View>
   );
 }
@@ -121,7 +141,7 @@ export function StockMark({ product }: { product: Product }) {
   );
 }
 
-/** «۲ کارتن، ۱ پتنوس، ۵ دانه», with its mark when somebody has to act. */
+/** «2 کارتن، 1 پتنوس، 5 دانه», with its mark when somebody has to act. */
 export function StockLeft({ product, quiet }: { product: Product; quiet?: boolean }) {
   const { locale, row, dir } = useLocaleText();
   const level = stockLevel(product);
@@ -262,7 +282,7 @@ export function SearchBar({
   );
 }
 
-export type Verb = "sell" | "buy" | "correct";
+export type { ProductVerb as Verb } from "../../lib/product-rights";
 const verbIcon: Record<Verb, IconName> = {
   sell: "receipt-outline",
   buy: "cube-outline",
@@ -273,9 +293,12 @@ const verbIcon: Record<Verb, IconName> = {
  *  money direction, so none of them is red or green. */
 export function VerbTiles({
   verbs,
+  locked,
   onPress,
 }: {
   verbs: readonly Verb[];
+  /** These need Gold. They keep their words and their place. */
+  locked?: (verb: Verb) => boolean;
   onPress: (verb: Verb) => void;
 }) {
   const { c, row } = useLocaleText();
@@ -292,6 +315,7 @@ export function VerbTiles({
             key={verb}
             testID={`product-${verb}`}
             accessibilityRole="button"
+            accessibilityLabel={locked?.(verb) ? `${c[verb]} · ${c.needsGold}` : undefined}
             onPress={() => onPress(verb)}
             style={({ pressed }) => [
               p.verb,
@@ -300,7 +324,11 @@ export function VerbTiles({
               pressed && p.pressed,
             ]}
           >
-            <Ionicons name={verbIcon[verb]} size={22} color={ink} />
+            <Ionicons
+              name={locked?.(verb) ? "lock-closed-outline" : verbIcon[verb]}
+              size={22}
+              color={ink}
+            />
             <Text style={[p.verbText, { color: ink }]}>{c[verb]}</Text>
           </Pressable>
         );
@@ -314,23 +342,32 @@ export function IconButton({
   label,
   onPress,
   selected,
+  on,
   color = colors.textEmphasis,
+  disabled,
+  testID,
 }: {
   name: IconName;
   label: string;
   onPress: () => void;
   selected?: boolean;
+  /** Selected, and shown with a surface because the sign itself doesn't change. */
+  on?: boolean;
   color?: string;
+  disabled?: boolean;
+  testID?: string;
 }) {
   return (
     <Pressable
+      testID={testID}
       accessibilityRole="button"
       accessibilityLabel={label}
-      accessibilityState={selected === undefined ? undefined : { selected }}
+      accessibilityState={{ selected: on ?? selected, disabled }}
+      disabled={disabled}
       onPress={onPress}
-      style={({ pressed }) => [p.icon, pressed && p.pressed]}
+      style={({ pressed }) => [p.icon, on && p.iconOn, pressed && p.pressed]}
     >
-      <Ionicons name={name} size={22} color={color} />
+      <Ionicons name={name} size={22} color={disabled ? colors.textMuted : color} />
     </Pressable>
   );
 }
@@ -372,6 +409,7 @@ export const p = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
+  iconOn: { backgroundColor: colors.bgSubtle, borderRadius: radius.md },
   picture: {
     alignItems: "center",
     justifyContent: "center",
@@ -380,7 +418,6 @@ export const p = StyleSheet.create({
   },
   pin: {
     position: "absolute",
-    top: -6,
     width: 22,
     height: 22,
     borderRadius: 11,

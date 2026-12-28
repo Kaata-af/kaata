@@ -1,6 +1,14 @@
 import { Ionicons } from "@expo/vector-icons";
 import type { ReactNode } from "react";
-import { FlatList, Pressable, StyleSheet, Text, View } from "react-native";
+import {
+  FlatList,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+  type FlatListProps,
+} from "react-native";
 import { colors } from "../../lib/colors";
 import { getCurrencyLabel } from "../../lib/currency";
 import { parseQuantity, type Product } from "../../lib/inventory-model";
@@ -11,7 +19,6 @@ import { radius, space, TOUCH_MIN, typography } from "../../lib/tokens";
 import {
   p,
   PriceTag,
-  ProductPicture,
   SearchBar,
   StockLeft,
   Stepper,
@@ -43,7 +50,20 @@ type SellListProps = {
   onAddProduct?: () => void;
   onAmountOnly: () => void;
   pictureOf: PictureOf;
+  /** Above everything: what waits, what failed. */
+  notices?: ReactNode;
   bottomClearance?: number;
+  scrolling?: Partial<
+    Pick<
+      FlatListProps<Product>,
+      | "refreshing"
+      | "onRefresh"
+      | "onScroll"
+      | "scrollEventThrottle"
+      | "onScrollBeginDrag"
+      | "onScrollEndDrag"
+    >
+  >;
 };
 
 const BILL_BAR = 56;
@@ -59,6 +79,8 @@ export function SellList({
   bottomClearance = 0,
   onAddProduct,
   onAmountOnly,
+  notices,
+  scrolling,
   ...rows
 }: SellListProps) {
   const { c, locale, dir } = useLocaleText();
@@ -79,19 +101,31 @@ export function SellList({
       {amountOnly}
     </View>
   );
+  const billBar = bill && (
+    <BillBar bill={bill} onPress={onBill} bottom={bottomClearance + space.sm} />
+  );
   if (nothing && !query)
     return (
-      <View style={[p.grow, s.empty, { paddingBottom: bottomClearance + space.lg }]}>
-        <Ionicons name="receipt-outline" size={40} color={colors.textMuted} style={s.emptyIcon} />
-        <Text style={[s.emptyTitle, dir, s.center]}>{c.sellEmpty}</Text>
-        <Text style={[p.hint, dir, s.center]}>{c.sellEmptyHint}</Text>
-        {both}
-        {bill && <BillBar bill={bill} onPress={onBill} bottom={bottomClearance + space.sm} />}
+      <View style={p.grow}>
+        <ScrollView
+          style={p.grow}
+          contentContainerStyle={[
+            s.empty,
+            { paddingBottom: bottomClearance + space.lg + (bill ? BILL_BAR + space.lg : 0) },
+          ]}
+        >
+          <Ionicons name="receipt-outline" size={40} color={colors.textMuted} style={s.emptyIcon} />
+          <Text style={[s.emptyTitle, dir, s.center]}>{c.sellEmpty}</Text>
+          <Text style={[p.hint, dir, s.center]}>{c.sellEmptyHint}</Text>
+          {both}
+        </ScrollView>
+        {billBar}
       </View>
     );
   return (
     <View style={p.grow}>
       <FlatList
+        {...scrolling}
         style={p.grow}
         data={products}
         keyExtractor={(product) => product.id}
@@ -102,6 +136,7 @@ export function SellList({
         }}
         ListHeaderComponent={
           <View style={s.top}>
+            {notices}
             <SearchBar value={query} onChange={onQuery} scanner={scanner} />
           </View>
         }
@@ -114,7 +149,7 @@ export function SellList({
         ListFooterComponent={nothing ? undefined : <View style={s.last}>{amountOnly}</View>}
         renderItem={({ item }) => <SellRow {...rows} product={item} />}
       />
-      {bill && <BillBar bill={bill} onPress={onBill} bottom={bottomClearance + space.sm} />}
+      {billBar}
     </View>
   );
 }
@@ -151,6 +186,7 @@ function SellRow({
   return (
     <View style={[s.product, isOpen && s.productOpen]}>
       <Pressable
+        testID={"sell-row-" + product.id}
         accessibilityRole="button"
         accessibilityLabel={sized ? product.name : `${c.add} · ${product.name}`}
         accessibilityState={sized ? { expanded: isOpen } : undefined}
@@ -159,7 +195,7 @@ function SellRow({
         onLongPress={() => onMenu(product)}
         style={({ pressed }) => [s.row, row, pressed && p.pressed]}
       >
-        <ProductPicture product={product} uri={pictureOf(product)} pinned={pinned} />
+        {pictureOf(product, { pinned })}
         <View style={[p.grow, s.words]}>
           <Text numberOfLines={2} style={[p.title, dir]}>
             {product.name}
@@ -251,7 +287,7 @@ function BillBar({
           <Text style={[s.billTitle, dir]}>{c.bill}</Text>
           <Text style={[s.billItems, dir]}>
             {say(locale, bill.items === 1 ? "oneItem" : "items", {
-              n: countDigits(locale, bill.items),
+              n: countDigits(bill.items),
             })}
           </Text>
         </View>
@@ -304,7 +340,12 @@ export function Choice({
 }
 
 const s = StyleSheet.create({
-  top: { paddingHorizontal: space.lg, paddingTop: space.md, paddingBottom: space.xs },
+  top: {
+    paddingHorizontal: space.lg,
+    paddingTop: space.md,
+    paddingBottom: space.xs,
+    gap: space.sm,
+  },
   product: {
     marginHorizontal: space.lg,
     borderBottomWidth: 1,
@@ -364,7 +405,7 @@ const s = StyleSheet.create({
     maxWidth: "68%",
     fontVariant: ["tabular-nums"],
   },
-  empty: { justifyContent: "center", paddingHorizontal: space.lg },
+  empty: { flexGrow: 1, justifyContent: "center", padding: space.lg },
   emptyIcon: { alignSelf: "center", marginBottom: space.md },
   emptyTitle: { ...typography.heading, color: colors.textEmphasis },
   center: { textAlign: "center" },

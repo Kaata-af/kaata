@@ -1,30 +1,35 @@
 import { Ionicons } from "@expo/vector-icons";
-import type { ReactNode } from "react";
-import { FlatList, Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import type { ReactNode, Ref } from "react";
+import {
+  FlatList,
+  Pressable,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+  type FlatListProps,
+} from "react-native";
 import { colors } from "../../lib/colors";
 import { getCurrencyLabel } from "../../lib/currency";
 import type { Product } from "../../lib/inventory-model";
 import { usePrimary } from "../../lib/primary-theme";
-import { countDigits, moneyText, say } from "../../lib/stock-text";
+import { countDigits, moneyText, productsText, say } from "../../lib/stock-text";
+import type { StockValue } from "../../lib/stock-value";
 import { radius, space, TOUCH_MIN, typography } from "../../lib/tokens";
 import {
   IconButton,
   LARGE_TEXT,
   p,
   PriceTag,
-  ProductPicture,
   SearchBar,
   StockLeft,
   useLocaleText,
   type PictureOf,
 } from "./parts";
 
-export type GoodsFilter = "all" | "low" | "out";
-export type StockValue = {
-  totals: { currency: string; minor: number }[];
-  /** Products left out because nobody wrote what they cost. */
-  withoutCost: number;
-};
+export type GoodsFilter = "all" | "low" | "out" | "removed";
+/** What is open about a product: waiting to be sent, or somebody has to look. */
+export type GoodsNote = { text: string; attention?: boolean };
 
 /** Every product with what is left of it. A tap opens it, holding it opens its menu. */
 export function GoodsList({
@@ -38,11 +43,17 @@ export function GoodsList({
   scanner,
   value,
   onValue,
+  sorted,
   onSort,
   onOpen,
   onMenu,
+  noteOf,
   pictureOf,
+  notices,
+  empty,
   bottomClearance = 0,
+  list,
+  ...scrolling
 }: {
   products: readonly Product[];
   pins: ReadonlySet<string>;
@@ -54,36 +65,80 @@ export function GoodsList({
   scanner?: ReactNode;
   value?: StockValue;
   onValue: () => void;
+  /** Another order than by name is on. */
+  sorted?: boolean;
   onSort: () => void;
   onOpen: (product: Product) => void;
   onMenu: (product: Product) => void;
+  noteOf?: (product: Product) => GoodsNote | undefined;
   pictureOf: PictureOf;
+  /** Above everything: what waits, what failed. */
+  notices?: ReactNode;
+  empty?: ReactNode;
   bottomClearance?: number;
-}) {
-  const { c, row } = useLocaleText();
+  list?: Ref<FlatList<Product>>;
+} & Pick<
+  FlatListProps<Product>,
+  | "refreshing"
+  | "onRefresh"
+  | "onScroll"
+  | "scrollEventThrottle"
+  | "onScrollBeginDrag"
+  | "onScrollEndDrag"
+>) {
+  const { c, row, dir } = useLocaleText();
+  const removed = filter === "removed";
   return (
     <FlatList
+      {...scrolling}
+      ref={list}
       style={p.grow}
       data={products}
       keyExtractor={(product) => product.id}
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode="on-drag"
       contentContainerStyle={{ paddingBottom: bottomClearance + space.lg }}
+      scrollIndicatorInsets={{ bottom: bottomClearance }}
       ListHeaderComponent={
         <View style={s.top}>
+          {notices}
           <SearchBar value={query} onChange={onQuery} scanner={scanner} />
           <View style={[s.bar, row]}>
             <Filters value={filter} counts={counts} onChange={onFilter} />
-            <IconButton name="swap-vertical" label={c.sort} onPress={onSort} />
+            <IconButton
+              testID="inventory-sort"
+              name="swap-vertical"
+              label={c.sort}
+              on={!!sorted}
+              onPress={onSort}
+            />
           </View>
-          {value && <ValueLine value={value} onPress={onValue} />}
+          {value && !removed && <ValueLine value={value} onPress={onValue} />}
         </View>
+      }
+      ListEmptyComponent={<>{empty}</>}
+      ListFooterComponent={
+        counts.removed > 0 && !removed ? (
+          <Pressable
+            testID="inventory-removed"
+            accessibilityRole="button"
+            onPress={() => onFilter("removed")}
+            style={({ pressed }) => [s.removed, row, pressed && p.pressed]}
+          >
+            <Ionicons name="archive-outline" size={18} color={colors.textSubtle} />
+            <Text style={[p.hint, dir]}>
+              {c.removed + "  "}
+              <Text style={s.filterText}>{countDigits(counts.removed)}</Text>
+            </Text>
+          </Pressable>
+        ) : undefined
       }
       renderItem={({ item }) => (
         <GoodsRow
           product={item}
-          pinned={pins.has(item.id)}
-          uri={pictureOf(item)}
+          pinned={!removed && pins.has(item.id)}
+          note={noteOf?.(item)}
+          pictureOf={pictureOf}
           onPress={() => onOpen(item)}
           onLongPress={() => onMenu(item)}
         />
@@ -101,16 +156,20 @@ function Filters({
   counts: Record<GoodsFilter, number>;
   onChange: (filter: GoodsFilter) => void;
 }) {
-  const { c, row, locale } = useLocaleText();
+  const { c, row } = useLocaleText();
   const primary = usePrimary();
+  const shown: GoodsFilter[] = ["all", "low", "out"];
+  // Only while it is on: the way there is at the end of the list.
+  if (value === "removed") shown.push("removed");
   return (
     <View style={[s.filters, row]}>
-      {(["all", "low", "out"] as const).map((key) => {
+      {shown.map((key) => {
         const selected = key === value;
-        const needsYou = key !== "all" && counts[key] > 0;
+        const needsYou = (key === "low" || key === "out") && counts[key] > 0;
         return (
           <Pressable
             key={key}
+            testID={"inventory-filter-" + key}
             accessibilityRole="button"
             accessibilityState={{ selected }}
             onPress={() => onChange(key)}
@@ -124,7 +183,7 @@ function Filters({
           >
             <Text style={[s.filterText, selected && s.inverted]}>{c[key]}</Text>
             <Text style={[s.filterText, s.count, needsYou && s.needsYou, selected && s.inverted]}>
-              {countDigits(locale, counts[key])}
+              {countDigits(counts[key])}
             </Text>
           </Pressable>
         );
@@ -147,21 +206,15 @@ function ValueLine({ value, onPress }: { value: StockValue; onPress: () => void 
       <View style={p.grow}>
         <View style={fontScale > LARGE_TEXT ? undefined : [s.valueLine, row]}>
           <Text style={[p.body, dir]}>{c.value}</Text>
-          <Text style={[s.valueAmount, dir]}>
-            {value.totals
-              .map(({ minor, currency }) => moneyText(minor, getCurrencyLabel(currency)))
-              .join(rtl ? "، " : ", ")}
-          </Text>
+          {value.totals.length > 0 && (
+            <Text style={[s.valueAmount, dir]}>
+              {value.totals
+                .map(({ minor, currency }) => moneyText(minor, getCurrencyLabel(currency)))
+                .join(rtl ? "، " : ", ")}
+            </Text>
+          )}
         </View>
-        {value.withoutCost > 0 && (
-          <Text style={[p.small, dir]}>
-            {say(locale, "valueWithout", {
-              count:
-                countDigits(locale, value.withoutCost) +
-                (locale === "en" ? (value.withoutCost === 1 ? " product" : " products") : ""),
-            })}
-          </Text>
-        )}
+        <ValueMissing value={value} />
       </View>
       <Ionicons
         name={rtl ? "chevron-back" : "chevron-forward"}
@@ -172,16 +225,40 @@ function ValueLine({ value, onPress }: { value: StockValue; onPress: () => void 
   );
 }
 
+/** What the sum doesn't hold, in words. */
+export function ValueMissing({ value }: { value: StockValue }) {
+  const { c, dir, locale } = useLocaleText();
+  const { totals, withoutCost, belowZero } = value;
+  if (!totals.length && withoutCost.length)
+    return <Text style={[p.small, dir]}>{c.valueNone}</Text>;
+  return (
+    <>
+      {withoutCost.length > 0 && (
+        <Text style={[p.small, dir]}>
+          {say(locale, "valueWithout", { count: productsText(locale, withoutCost.length) })}
+        </Text>
+      )}
+      {belowZero.length > 0 && (
+        <Text style={[p.small, dir]}>
+          {say(locale, "valueBelow", { count: productsText(locale, belowZero.length) })}
+        </Text>
+      )}
+    </>
+  );
+}
+
 function GoodsRow({
   product,
   pinned,
-  uri,
+  note,
+  pictureOf,
   onPress,
   onLongPress,
 }: {
   product: Product;
   pinned: boolean;
-  uri?: string;
+  note?: GoodsNote;
+  pictureOf: PictureOf;
   onPress: () => void;
   onLongPress: () => void;
 }) {
@@ -191,18 +268,20 @@ function GoodsRow({
   const price = { minor: product.price_minor, currency: product.currency, unit: product.unit };
   return (
     <Pressable
+      testID={"product-row-" + product.id}
       accessibilityRole="button"
       accessibilityHint={pinned ? c.pinned : undefined}
       onPress={onPress}
       onLongPress={onLongPress}
       style={({ pressed }) => [s.row, row, pressed && s.rowPressed]}
     >
-      <ProductPicture product={product} uri={uri} pinned={pinned} />
+      {pictureOf(product, { pinned })}
       <View style={[p.grow, s.words]}>
         <Text numberOfLines={2} style={[p.title, dir]}>
           {product.name}
         </Text>
         <StockLeft product={product} />
+        {note && <Text style={[note.attention ? p.attention : p.small, dir]}>{note.text}</Text>}
         {large && <PriceTag {...price} inline />}
       </View>
       {!large && <PriceTag {...price} />}
@@ -231,6 +310,12 @@ const s = StyleSheet.create({
   count: { color: colors.textSubtle },
   needsYou: { color: colors.needsYouText, fontFamily: typography.labelBold.fontFamily },
   inverted: { color: colors.textInverted },
+  removed: {
+    minHeight: 48,
+    alignItems: "center",
+    gap: space.sm,
+    marginHorizontal: space.lg,
+  },
   value: {
     minHeight: TOUCH_MIN,
     alignItems: "center",

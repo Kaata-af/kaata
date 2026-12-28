@@ -26,7 +26,7 @@ import { mediaFailure, PhotoPreview, useMediaFilePicker } from "./TallyMediaPick
 
 type Snapshot = { key: string; item?: MediaItem; uri?: string; failed?: boolean };
 
-function useProductImage(inventory: Inventory, id?: string) {
+export function useProductImage(inventory: Inventory, id?: string) {
   const vault = inventory.vaultId;
   const key = getSessionAccountIdSync() + ":" + vault + ":" + id;
   const [snapshot, setSnapshot] = useState<Snapshot>();

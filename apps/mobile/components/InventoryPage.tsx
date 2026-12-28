@@ -1461,7 +1461,7 @@ function PriceLabels({ product }: { product: Extract<InventoryRecord, { kind: "p
   );
 }
 
-function Adjust({
+export function Adjust({
   product,
   inventory,
   close,
@@ -1635,7 +1635,7 @@ function Adjust({
   );
 }
 
-function Review({
+export function Review({
   inventory,
   rows,
   close,
