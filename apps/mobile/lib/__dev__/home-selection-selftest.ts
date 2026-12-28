@@ -529,8 +529,8 @@ const mocks: Record<string, any> = {
   },
   "../lib/credit-policy-events": { onCreditPoliciesChanged: () => noop },
   "../lib/ledger-events": {
-    useLedgerRefresh: (_vault: string, work: () => Promise<void>) => {
-      reload = work;
+    useLedgerRefresh: (_vault: string, work: () => Promise<void>, enabled = true) => {
+      reload = enabled ? work : async () => {};
     },
   },
   "../lib/sync": {
@@ -1413,7 +1413,12 @@ async function homeBackSearch() {
   };
   await focusHome(false);
   assert.equal(backHandlers.size, 0, "Home releases Back while another screen is focused");
+  const before = listRequests.length;
+  await reload();
+  await reload();
+  assert.equal(listRequests.length, before, "hidden Home defers both local and remote changes");
   await focusHome(true);
+  assert.equal(listRequests.length, before + 1, "one fresh snapshot on focus");
   assert.equal(backHandlers.size, 1);
   const back = () => [...backHandlers][0]();
   const setQuery = (query: string) => {
