@@ -82,6 +82,7 @@ func TestLimitedClerkCannotReadRawLedgerOrWriteAsAnotherDevice(t *testing.T) {
 		t.Fatal(err)
 	}
 	exec(`INSERT INTO installs(install_id,account_id) VALUES($1,$2)`, device, clerk)
+	exec(`INSERT INTO auth_credentials(install_id,provider,provider_sub,account_id) VALUES($1,'google','limited-clerk',$2)`, device, clerk)
 	exec(`INSERT INTO device_keys(install_id,ed25519_pubkey) VALUES($1,$2)`, device, []byte(public))
 	exec(`INSERT INTO vault_members(vault_id,account_id,role,accepted_at) VALUES($1,$2,'clerk',NOW())`, f.vaultID, clerk)
 	pull := PullInput{VaultID: f.vaultID, AccountID: clerk}
@@ -114,7 +115,7 @@ func TestLimitedClerkCannotReadRawLedgerOrWriteAsAnotherDevice(t *testing.T) {
 		"credit": h.CreditLimits, "alerts": h.CreditAlerts, "thresholds": h.CreditLimitNotifications,
 		"refusals": h.CreditRefusals, "push": h.CreditAlertNotifications,
 	} {
-		req := httptest.NewRequest(http.MethodGet, "/?vault_id="+f.vaultID, nil)
+		req := httptest.NewRequest(http.MethodGet, "/?vault_id="+f.vaultID, strings.NewReader("{}"))
 		req.Header.Set("Authorization", "Bearer "+token)
 		rec := httptest.NewRecorder()
 		auth.RequireSession(testJWTSecret)(serve).ServeHTTP(rec, req)
