@@ -189,6 +189,11 @@ export function PaymentFields({
             </label>
           ))}
         </div>
+        {draft.method === "me2u" && (
+          <p role="status" className="mt-1.5 text-[13px] text-brand-sub">
+            Revenue counts the plan price, without the extra for the transfer.
+          </p>
+        )}
       </fieldset>
       {addingID || draft.reference ? (
         <div className="space-y-1.5">

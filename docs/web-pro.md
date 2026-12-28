@@ -93,7 +93,7 @@ See the official [checkout API](https://docs.hesab.com/api-reference/create-paym
 
 ### Recording a payment by hand
 
-Under Gold & billing, **Record payment** and **Mark as paid** offer HesabPay transfer, Atoma Pay, Me2U (mobile credit), cash, bank transfer and other. The server lists what it accepts in `manual_payment_methods`, and the table has the same list in a CHECK (migration 174). A new method needs all three: the list in `internal/webpro/manual_payment.go`, a migration, and the names in `gold-slip.ts` and `revenue-model.ts`. The payment always records the plan's price, also when the customer paid the higher mobile credit price.
+Under Gold & billing, **Record payment** and **Mark as paid** offer HesabPay transfer, Atoma Pay, Me2U (mobile credit), cash, bank transfer and other. The server lists what it accepts in `manual_payment_methods`, and the table has the same list in a CHECK (migration 174). A new method needs all three: the list in `internal/webpro/manual_payment.go`, a migration, and the names in `gold-slip.ts` and `revenue-model.ts`. The payment always records the plan's price, also when the customer paid the higher mobile credit price. The form says so when Me2U is chosen.
 
 ### Cancelling a payment
 
