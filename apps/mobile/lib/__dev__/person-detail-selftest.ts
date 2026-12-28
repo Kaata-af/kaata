@@ -2162,8 +2162,16 @@ async function tallyButtonsTests() {
     }
     if (when === "quick") {
       advance(140);
+      find("ScrollView")!.props.onScrollBeginDrag?.();
       gate.resolve(null);
       await flush();
+      byTestId("customer-tally-content")!.props.onLayout({ nativeEvent: { layout: { y: 200 } } });
+      historyRows("current")!.props.onLayout({ nativeEvent: { layout: { y: 100 } } });
+      byTestId("customer-tally-row-" + written.id)!.props.onLayout({
+        nativeEvent: { layout: { y: 0, height: 60 } },
+      });
+      runFrames();
+      assert.deepEqual(scrolled, [], "the user's drag takes priority over a pending reveal");
       advance(20);
       await flush();
       assert.equal(find("TallyFlowSummary")!.props.amountsPending, false, "no flash after a quick read");

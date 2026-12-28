@@ -781,6 +781,7 @@ export default function PersonDetailScreen() {
   const lastScroll = useRef(0);
   const isScrolling = useCallback(() => Date.now() - lastScroll.current < SCROLL_STOP_MS, []);
   const highlightedRequest = useRef("");
+  const draggedAfterSave = useRef<string | null>(null);
   const [highlight, setHighlight] = useState<{ id: string; key: string } | null>(null);
   const [reviewHighlights, setReviewHighlights] = useState<
     Map<string, { key: string; status: "accepted" | "disputed" }>
@@ -954,6 +955,7 @@ export default function PersonDetailScreen() {
       readingSave ||
       !targetId ||
       highlightedRequest.current === targetKey ||
+      (target?.show === false && draggedAfterSave.current === targetId) ||
       (!target && !showFullHistory) ||
       !entries.some((e) => e.id === targetId)
     )
@@ -4016,6 +4018,13 @@ export default function PersonDetailScreen() {
                 onLayout={(event) => {
                   viewport.current.height = event.nativeEvent.layout.height;
                   revealTally();
+                }}
+                onScrollBeginDrag={() => {
+                  // Respect a drag during the read or before the new row's first layout.
+                  const pending = activeVaultId &&
+                    peekSavedEntry(id, { accountId: customerAccount, vaultId: activeVaultId });
+                  if (pending) draggedAfterSave.current = pending;
+                  else if (target?.show === false) draggedAfterSave.current = target.id;
                 }}
                 onScroll={(event) => {
                   lastScroll.current = Date.now();
