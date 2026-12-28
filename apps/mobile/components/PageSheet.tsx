@@ -2,11 +2,13 @@ import {
   createContext,
   useContext,
   useEffect,
+  useState,
   type ComponentProps,
   type PropsWithChildren,
   type Ref,
 } from "react";
 import {
+  Dimensions,
   Keyboard,
   FlatList,
   KeyboardAvoidingView,
@@ -14,6 +16,7 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
+  View,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
   useWindowDimensions,
@@ -47,6 +50,8 @@ import { EntrySaveScope, type EntrySaveAction } from "./EntrySaveBar";
 
 export type SheetMode = "dismissible" | "guarded" | "locked";
 const ScrollTop = createContext<SharedValue<boolean> | null>(null);
+/** How tall the sheet's own native window is at the moment. */
+const WindowHeight = createContext<number | null>(null);
 const HEADER = TOUCH_MIN + SETTINGS_HEADER_HEIGHT;
 const hideKeyboard = () => Keyboard.dismiss();
 const failGesture = GestureStateManager.fail;
@@ -79,6 +84,7 @@ function DraggablePanel({
   const reduced = useSheetMotionPreference();
   const top = useSharedValue(true);
   const offset = useSharedValue(0);
+  const [height, setHeight] = useState(0);
   const locked = mode === "locked";
   const dismiss = () => {
     if (locked) return;
@@ -121,7 +127,10 @@ function DraggablePanel({
   });
   const position = useAnimatedStyle(() => ({ transform: [{ translateY: offset.value }] }));
   return (
-    <GestureHandlerRootView style={[styles.window, fullScreen ? styles.opaque : styles.scrim]}>
+    <GestureHandlerRootView
+      style={[styles.window, fullScreen ? styles.opaque : styles.scrim]}
+      onLayout={(event) => setHeight(event.nativeEvent.layout.height)}
+    >
       {!fullScreen && (
         <Pressable
           accessible={false}
@@ -140,7 +149,9 @@ function DraggablePanel({
           ]}
         >
           {!fullScreen && <SheetHandle panHandlers={{}} onDismiss={dismiss} />}
-          <ScrollTop.Provider value={top}>{children}</ScrollTop.Provider>
+          <WindowHeight.Provider value={height}>
+            <ScrollTop.Provider value={top}>{children}</ScrollTop.Provider>
+          </WindowHeight.Provider>
         </Animated.View>
       </GestureDetector>
     </GestureHandlerRootView>
@@ -177,17 +188,59 @@ export function SheetFlatList<T>(
   return <FlatList<T> {...props} {...tracking} />;
 }
 
+type KeyboardViewProps = Pick<
+  ComponentProps<typeof KeyboardAvoidingView>,
+  "style" | "behavior" | "children"
+>;
+
+/** The window may be about to make room by itself. Lifting the form before that would
+ *  squeeze it twice for a moment. */
+const RESIZE_MS = 50;
+
+/** Android tells the main window about the keyboard, not the sheet's. React Native's own
+ *  view takes that position minus the form's distance from its parent, so in a sheet that
+ *  starts below the top edge the form ends too low, and whether that shows depends on
+ *  which arrives first, the keyboard or the resized window. Heights need no position:
+ *  either the sheet's window has already given up the keyboard's height, or the form does. */
+function AndroidKeyboardRoom({ style, children }: KeyboardViewProps) {
+  const height = useContext(WindowHeight);
+  const [keyboard, setKeyboard] = useState(() => Keyboard.metrics()?.height ?? 0);
+  useEffect(() => {
+    let wait: ReturnType<typeof setTimeout> | undefined;
+    const shown = Keyboard.addListener("keyboardDidShow", ({ endCoordinates }) => {
+      clearTimeout(wait);
+      wait = setTimeout(() => setKeyboard(endCoordinates.height), RESIZE_MS);
+    });
+    const hidden = Keyboard.addListener("keyboardDidHide", () => {
+      clearTimeout(wait);
+      setKeyboard(0);
+    });
+    return () => {
+      clearTimeout(wait);
+      shown.remove();
+      hidden.remove();
+    };
+  }, []);
+  const madeRoom = height !== null && Dimensions.get("screen").height - height >= keyboard;
+  return <View style={[style, !madeRoom && { marginBottom: keyboard }]}>{children}</View>;
+}
+
 export function SheetKeyboardAvoidingView({
   saveAction,
   ...props
-}: ComponentProps<typeof KeyboardAvoidingView> & { saveAction?: EntrySaveAction }) {
+}: KeyboardViewProps & { saveAction?: EntrySaveAction }) {
   const window = useWindowDimensions();
   const frame = useSafeAreaFrame();
   // RN's keyboard coordinates are window-relative, while layout starts at
   // the top of the presented controller. iPad's narrower sheet is centered.
   const extra = Math.max(0, window.height - frame.height);
-  const offset = Platform.OS === "ios" ? (frame.width < window.width - 1 ? extra / 2 : extra) : 0;
-  const view = <KeyboardAvoidingView {...props} keyboardVerticalOffset={offset} />;
+  const offset = frame.width < window.width - 1 ? extra / 2 : extra;
+  const view =
+    Platform.OS === "ios" ? (
+      <KeyboardAvoidingView {...props} keyboardVerticalOffset={offset} />
+    ) : (
+      <AndroidKeyboardRoom {...props} />
+    );
   return <EntrySaveScope action={saveAction}>{view}</EntrySaveScope>;
 }
 

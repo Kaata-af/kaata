@@ -360,57 +360,82 @@ assert.equal(handleDismissed, 1, "the handle also offers a tap/screen-reader clo
     restores = 0;
   const panel = uiHooks();
   const content = uiHooks();
+  // The frame and the form in it are two components, each with its own state.
+  let running = content;
+  const contexts = ["ScrollTop", "WindowHeight"];
   const find = (type: string) => nodes(panel.tree).find((n) => n.type === type)!.props;
-  const page = compileUI("../../components/PageSheet", {
-    "react/jsx-runtime": { jsx, jsxs: jsx },
-    react: {
-      ...content.react,
-      createContext: () => ({ Provider: "ScrollTop" }),
-      useContext: () => find("ScrollTop").value,
-    },
-    "react-native": {
-      Platform: platform,
-      Keyboard: { dismiss: () => keyboardDismisses++ },
-      FlatList: "List",
-      ScrollView: "Scroll",
-      Pressable: "Backdrop",
-      KeyboardAvoidingView: "Avoid",
-      StyleSheet: { create: (style: unknown) => style },
-      useWindowDimensions: () => ({ width: 390, height: 844 }),
-    },
-    "react-native-safe-area-context": {
-      SafeAreaProvider: "Safe",
-      useSafeAreaInsets: () => ({ top: 24 }),
-      useSafeAreaFrame: () => frame,
-    },
-    "react-native-gesture-handler": {
-      GestureDetector: "Detector",
-      GestureHandlerRootView: "Root",
-      GestureStateManager: { fail: (tag: number) => failed.push(tag) },
-      usePanGesture: (events: unknown) => events,
-    },
-    "react-native-reanimated": {
-      __esModule: true,
-      default: { View: "Panel" },
-      useSharedValue: (value: unknown) => ({ value }),
-      useAnimatedStyle: (read: unknown) => read,
-      withSpring: (target: number) => {
-        restores++;
-        return target;
+  const keyboard: { heard: Record<string, (event?: any) => void>; height?: number } = { heard: {} };
+  const timers = new Map<number, () => void>();
+  let timer = 0;
+  const page = compileUI(
+    "../../components/PageSheet",
+    {
+      "react/jsx-runtime": { jsx, jsxs: jsx },
+      react: {
+        useState: (first: unknown) => running.react.useState(first),
+        useEffect: (run: () => void, deps?: unknown[]) => running.react.useEffect(run, deps),
+        createContext: () => ({ Provider: contexts.shift() }),
+        useContext: (context: { Provider: string }) => find(context.Provider).value,
       },
+      "react-native": {
+        Platform: platform,
+        Dimensions: { get: () => ({ width: 390, height: 873 }) },
+        Keyboard: {
+          dismiss: () => keyboardDismisses++,
+          metrics: () => keyboard.height && { height: keyboard.height },
+          addListener: (name: string, heard: () => void) => {
+            keyboard.heard[name] = heard;
+            return { remove: () => delete keyboard.heard[name] };
+          },
+        },
+        View: "View",
+        FlatList: "List",
+        ScrollView: "Scroll",
+        Pressable: "Backdrop",
+        KeyboardAvoidingView: "Avoid",
+        StyleSheet: { create: (style: unknown) => style },
+        useWindowDimensions: () => ({ width: 390, height: 844 }),
+      },
+      "react-native-safe-area-context": {
+        SafeAreaProvider: "Safe",
+        useSafeAreaInsets: () => ({ top: 24 }),
+        useSafeAreaFrame: () => frame,
+      },
+      "react-native-gesture-handler": {
+        GestureDetector: "Detector",
+        GestureHandlerRootView: "Root",
+        GestureStateManager: { fail: (tag: number) => failed.push(tag) },
+        usePanGesture: (events: unknown) => events,
+      },
+      "react-native-reanimated": {
+        __esModule: true,
+        default: { View: "Panel" },
+        useSharedValue: (value: unknown) => ({ value }),
+        useAnimatedStyle: (read: unknown) => read,
+        withSpring: (target: number) => {
+          restores++;
+          return target;
+        },
+      },
+      "react-native-worklets": { scheduleOnRN: (run: () => void) => run() },
+      "../lib/design-tokens": { SETTINGS_HEADER_HEIGHT: 52 },
+      "../lib/colors": { colors: { bgDefault: "surface" } },
+      "../lib/tokens": { radius: { sheet: 18 }, TOUCH_MIN: 44 },
+      "../lib/use-sheet-drag": module,
+      "./SheetBackdrop": { useSheetMotionPreference: () => reducedMotion },
+      "./SheetHandle": { SheetHandle: "Handle" },
     },
-    "react-native-worklets": { scheduleOnRN: (run: () => void) => run() },
-    "../lib/design-tokens": { SETTINGS_HEADER_HEIGHT: 52 },
-    "../lib/colors": { colors: { bgDefault: "surface" } },
-    "../lib/tokens": { radius: { sheet: 18 }, TOUCH_MIN: 44 },
-    "../lib/use-sheet-drag": module,
-    "./SheetBackdrop": { useSheetMotionPreference: () => reducedMotion },
-    "./SheetHandle": { SheetHandle: "Handle" },
-  });
+    {
+      setTimeout: (run: () => void) => (timers.set(++timer, run), timer),
+      clearTimeout: (id: number) => timers.delete(id),
+    },
+  );
   const open = (mode: string, fullScreen = false) => {
     const owner = page.PageSheetFrame({ mode, fullScreen, close: () => closes++ });
     const frame = owner.type === "Safe" ? owner.props.children : owner;
+    running = panel;
     assert.equal(panel.render(() => frame.type(frame.props)).type, "Root");
+    running = content;
     return find("Detector").gesture;
   };
   const position = () => find("Panel").style.at(-1)().transform[0].translateY;
@@ -496,13 +521,84 @@ assert.equal(handleDismissed, 1, "the handle also offers a tap/screen-reader clo
     assert.equal(position(), 0);
     assert.equal(open("locked", true).enabled, false, "saving disables the pan");
   }
+
+  // The form's end over the keyboard on Android. The numbers are the ones measured on a
+  // Xiaomi: a screen of 873, 14 of them for the bar at the bottom, a keyboard of 257.
+  // One kind of window shrinks for the keyboard by itself, the other stays as it is.
+  platform.OS = "android";
+  const settle = () => timers.forEach((run, id) => (timers.delete(id), run()));
+  for (const fullScreen of [false, true])
+    for (const [tall, short] of [
+      [859, 602],
+      [873, 873],
+    ]) {
+      open("dismissible", fullScreen);
+      const resize = (height: number) => {
+        find("Root").onLayout({ nativeEvent: { layout: { height } } });
+        running = panel;
+        panel.render();
+        running = content;
+      };
+      const form = uiHooks();
+      const asked = page.SheetKeyboardAvoidingView({ style: { flex: 1 }, behavior: "height" });
+      const room = nodes(asked).find((node) => typeof node.type === "function")!;
+      const raised = () => {
+        running = form;
+        const style = flattenStyle(form.render(() => room.type(room.props)).props.style);
+        running = content;
+        assert.equal(style.flex, 1, "the form follows its window instead of a fixed height");
+        return style.marginBottom ?? 0;
+      };
+      const show = (height = 257) =>
+        keyboard.heard.keyboardDidShow({ endCoordinates: { height, screenY: 565 } });
+      const left = short === tall ? 257 : 0;
+      resize(tall);
+      assert.equal(raised(), 0);
+      // The third opening was the one that failed: the keyboard came before the window.
+      for (const first of ["window", "keyboard", "keyboard", "window", "keyboard"]) {
+        if (first === "window") resize(short);
+        show();
+        assert.equal(raised(), 0, "the window gets a moment to make room by itself");
+        if (first === "keyboard") resize(short);
+        settle();
+        assert.equal(raised(), left, `${first} first, window ${short}`);
+        if (first === "window") resize(tall);
+        keyboard.heard.keyboardDidHide();
+        if (first === "keyboard") resize(tall);
+        assert.equal(raised(), 0, "closing the keyboard gives the room back");
+      }
+      // A window that is slower than that moment ends right as well.
+      show();
+      settle();
+      resize(short);
+      assert.equal(raised(), left);
+      // A row of suggestions makes the keyboard taller while it is open.
+      show(300);
+      settle();
+      resize(short === tall ? tall : short - 43);
+      assert.equal(raised(), left && 300);
+      // Leaving before the moment is over changes nothing afterwards.
+      show();
+      form.unmount();
+      settle();
+      assert.equal(form.lateWrites, 0);
+      assert.deepEqual(Object.keys(keyboard.heard), []);
+      // A form that opens while the keyboard is up already.
+      keyboard.height = 257;
+      resize(short);
+      const late = uiHooks();
+      running = late;
+      const style = flattenStyle(late.render(() => room.type(room.props)).props.style);
+      running = content;
+      assert.equal(style.marginBottom ?? 0, left);
+      late.unmount();
+      keyboard.height = undefined;
+    }
   panel.unmount();
 
   const keyboardOffset = () =>
     nodes(page.SheetKeyboardAvoidingView({})).find((node) => node.type === "Avoid")!.props
       .keyboardVerticalOffset;
-  platform.OS = "android";
-  assert.equal(keyboardOffset(), 0);
   platform.OS = "ios";
   assert.equal(page.PageSheetFrame({ mode: "dismissible" }).type, "Safe");
   assert.equal(keyboardOffset(), 84);

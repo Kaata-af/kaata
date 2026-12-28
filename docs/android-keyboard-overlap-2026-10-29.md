@@ -37,3 +37,19 @@ connected; its unresized-window failure path is covered by controlled geometry
 tests and still needs confirmation on the updated app on that phone.
 
 No native dependency, app version, build or store-release change is included.
+
+## Forms in a sheet (2026-12-28)
+
+`SheetKeyboardAvoidingView` (`components/PageSheet.tsx`) no longer uses React
+Native's `KeyboardAvoidingView` on Android. That view subtracts the form's
+distance from its parent, not from the window, so in a sheet that starts below
+the top edge the form ended too low. On the Xiaomi above it showed from the
+second or third opening of the keyboard, when the keyboard event came before
+the sheet's window had shrunk: running the installed class in that order gives
+54.0 dp, the distance measured on the phone. In the other order the pinned
+height is never applied.
+
+The sheet now compares heights only. Either its own window is already shorter
+than the screen by the keyboard's height, or the form gives up that height.
+`selftest:sheet-drag` runs both orders for a window that shrinks and one that
+does not. iOS is unchanged.
