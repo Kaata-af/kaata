@@ -578,10 +578,21 @@ const en = {
   // none. {oldEmail} and {newEmail} arrive LTR-isolated.
   "account.differentAccount.title": "Different account on this phone",
   "account.differentAccount.body":
-    "This phone is linked to {oldEmail}. You're signing in to {newEmail}. What do you want to do?",
+    "This phone is linked to {oldEmail}. You're signing in to {newEmail}. Starting fresh removes everything saved in Kaata from this phone.",
   "account.differentAccount.keep": "Switch, keep my data",
   "account.differentAccount.wipe": "Switch, start fresh",
   "account.differentAccount.cancel": "Cancel",
+  "account.differentAccount.warning": "Start fresh and lose unsent entries?",
+  "account.differentAccount.one": "{count} entry in {where} hasn’t been sent.",
+  "account.differentAccount.many": "{count} entries in {where} haven’t been sent.",
+  "account.differentAccount.two": "{first} and {second}",
+  "account.differentAccount.more": "{first} and {more} more",
+  "account.differentAccount.unnamed": "Unnamed Kaata",
+  "account.differentAccount.unchecked": "We couldn’t check this phone for unsent entries.",
+  "account.differentAccount.loss":
+    "If you start fresh, any unsent entries will be gone for good. Sign in to your previous account again to send them and check any that were refused.",
+  "account.differentAccount.back": "Go back",
+  "account.differentAccount.delete": "Delete and start fresh",
 
   // Preferences screen — section-by-section copy. Phase 7 D-PREFERENCES-PAGE
   // expanded the surface to include placeholders for Appearance + Notifications
@@ -3797,10 +3808,21 @@ const fa: Partial<Record<Key, string>> = {
   // "Different account on this phone?" for every provider (see the en table).
   "account.differentAccount.title": "حساب دیگری در این تلفون",
   "account.differentAccount.body":
-    "این تلفون به {oldEmail} وصل است. شما با {newEmail} وارد می‌شوید. می‌خواهید چه کار کنید؟",
-  "account.differentAccount.keep": "تعویض، نگه داشتن داده‌ها",
+    "این تلفون به {oldEmail} وصل است. شما با {newEmail} وارد می‌شوید. اگر از نو شروع کنید، هرچه در کاتا ثبت کرده‌اید از این تلفون پاک می‌شود.",
+  "account.differentAccount.keep": "تعویض حساب و نگه‌داشتن همه‌چیز",
   "account.differentAccount.wipe": "تعویض، شروع از نو",
   "account.differentAccount.cancel": "لغو",
+  "account.differentAccount.warning": "ثبت‌های فرستاده‌نشده پاک شوند؟",
+  "account.differentAccount.one": "در {where} هنوز {count} ثبت فرستاده نشده است.",
+  "account.differentAccount.many": "در {where} هنوز {count} ثبت فرستاده نشده است.",
+  "account.differentAccount.two": "{first} و {second}",
+  "account.differentAccount.more": "{first} و {more} کاتای دیگر",
+  "account.differentAccount.unnamed": "کاتای بی‌نام",
+  "account.differentAccount.unchecked": "نتوانستیم بررسی کنیم که در این تلفون ثبت فرستاده‌نشده مانده است یا نه.",
+  "account.differentAccount.loss":
+    "اگر از نو شروع کنید، ثبت‌های فرستاده‌نشده برای همیشه پاک می‌شوند. دوباره با حساب قبلی خود وارد شوید تا آن‌ها را بفرستید و ثبت‌هایی را که پذیرفته نشده‌اند بررسی کنید.",
+  "account.differentAccount.back": "برگشت",
+  "account.differentAccount.delete": "پاک کردن و شروع از نو",
 
   // Preferences screen — section copy
   "preferences.title": "تنظیمات",
@@ -6844,10 +6866,21 @@ const ps: Record<Key, string> = {
   "auth.redirect.subtitle": "خپل کاټه حساب وکاروئ. پخوانۍ کاټې به مو په خپله بېرته راوګرځي.",
   "account.differentAccount.title": "په دې ټیلیفون کې بل کارن حساب شته",
   "account.differentAccount.body":
-    "دا ټیلیفون له {oldEmail} سره تړلی دی. تاسې {newEmail} ته ننوځئ. څه کول غواړئ؟",
-  "account.differentAccount.keep": "حساب بدل کړئ، زما معلومات وساتئ",
+    "دا ټیلیفون له {oldEmail} سره تړلی دی. تاسې {newEmail} ته ننوځئ. که له سره پیل وکړئ، هر څه چې په کاتا کې مو ثبت کړي له دې ټیلیفون څخه پاکېږي.",
+  "account.differentAccount.keep": "حساب بدل کړئ، هر څه وساتئ",
   "account.differentAccount.wipe": "حساب بدل کړئ، له سره پیل وکړئ",
   "account.differentAccount.cancel": "لغوه کړئ",
+  "account.differentAccount.warning": "نالېږل شوي ثبتونه پاک شي؟",
+  "account.differentAccount.one": "په {where} کې لا هم {count} ثبت نه دی لېږل شوی.",
+  "account.differentAccount.many": "په {where} کې لا هم {count} ثبتونه نه دي لېږل شوي.",
+  "account.differentAccount.two": "{first} او {second}",
+  "account.differentAccount.more": "{first} او {more} نورې کاتاګانې",
+  "account.differentAccount.unnamed": "بې نومه کاتا",
+  "account.differentAccount.unchecked": "موږ ونه شوای کتلای چې په دې ټیلیفون کې نالېږل شوي ثبتونه پاتې دي که نه.",
+  "account.differentAccount.loss":
+    "که له سره پیل وکړئ، نالېږل شوي ثبتونه به د تل لپاره پاک شي. خپل پخواني حساب ته بیا ننوځئ چې ثبتونه ولېږئ او هغه ثبتونه وګورئ چې نه دي منل شوي.",
+  "account.differentAccount.back": "بېرته لاړ شئ",
+  "account.differentAccount.delete": "پاک یې کړئ او له سره پیل وکړئ",
   "preferences.title": "غوراوي",
   "preferences.currency.section": "اسعار",
   "preferences.currency.defaultHint":

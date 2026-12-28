@@ -530,6 +530,8 @@ function resetDialog(): Node {
 type DialogProps = {
   visible: boolean;
   title: string;
+  scrollable?: boolean;
+  description?: string;
   confirmLabel?: string;
   cancelLabel?: string;
   tertiaryLabel?: string;
@@ -1406,6 +1408,14 @@ test("ConfirmDialog: non-destructive actions are unchanged; a destructive third 
     clock += 350;
     press(guarded, "wipe");
     assert.deepEqual(calls, ["keep", "wipe"]);
+
+    // The same modal now asks about unsent entries. A double tap is not consent.
+    const second = { ...guarded, scrollable: true, description: "Unsent", tertiaryLabel: "delete" };
+    press(second, "delete");
+    assert.deepEqual(calls, ["keep", "wipe"], "The second question has its own guard");
+    clock += dialogModule.DESTRUCTIVE_ARM_MS;
+    press(second, "delete");
+    assert.deepEqual(calls, ["keep", "wipe", "wipe"]);
   });
   calls.length = 0;
   withDialogClock(() => {

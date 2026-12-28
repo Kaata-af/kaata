@@ -55,6 +55,61 @@ async function bookWork(): Promise<BookWork[] | null> {
   }
   return work;
 }
+
+export type PhoneOnlyWork = { count: number; names: string[] };
+
+/** Before switching accounts, the old account is already signed out. The wipe
+ * drops every kaata, including local-only ones and work the server refused.
+ * Read only. A missing table here means we cannot promise the phone is clear. */
+export async function phoneOnlyWork(): Promise<PhoneOnlyWork> {
+  const { getDb } = await import("./db-tx");
+  const { isUserLedgerEventType } = await import("./events");
+  const db = await getDb();
+  const books = await bookWork();
+  if (!books) throw new Error("phone_work_unknown");
+
+  type Place = { vault_id: string | null };
+  const places = new Set<string | null>();
+  let count = 0;
+  function add(row: Place) {
+    places.add(row.vault_id);
+    count++;
+  }
+  books.forEach(add);
+  const events = await db.getAllAsync<Place & { target_id: string; event_type: string }>(
+    `SELECT DISTINCT e.vault_id,e.target_id,e.event_type FROM event_log e
+     LEFT JOIN vaults v ON v.id=e.vault_id
+     WHERE e.server_acked_at IS NULL OR (v.id IS NOT NULL AND v.registered_with_server_at IS NULL)`,
+  );
+  const targets = new Set<string>();
+  for (const event of events) {
+    if (!isUserLedgerEventType(event.event_type)) continue;
+    const key = JSON.stringify([event.vault_id, event.target_id]);
+    if (targets.has(key)) continue;
+    targets.add(key);
+    add(event);
+  }
+  const tabs = await db.getAllAsync<Place>(
+    `SELECT l.vault_id FROM (
+       SELECT id,tab_id FROM tab_outbox UNION SELECT id,tab_id FROM tab_failed_ops
+     ) t LEFT JOIN tab_links l ON l.tab_id=t.tab_id`,
+  );
+  tabs.forEach(add);
+  const limits = await db.getAllAsync<Place>(
+    `SELECT vault_id,relationship_id FROM customer_credit_limits WHERE sync_pending<>0
+     UNION SELECT vault_id,relationship_id FROM credit_alert_policies WHERE sync_pending<>0
+     UNION SELECT vault_id,relationship_id FROM customer_credit_limit_notifications WHERE sync_pending<>0`,
+  );
+  limits.forEach(add);
+  const vaults = await db.getAllAsync<{ id: string; name: string }>(
+    "SELECT id,name FROM vaults ORDER BY id",
+  );
+  const names = vaults.filter((v) => places.has(v.id)).map((v) => v.name);
+  // An orphaned shared operation still counts, even without a name to show.
+  while (names.length < places.size) names.push("");
+  return { count, names };
+}
+
 const bookFingerprint = async () =>
   fingerprint((await bookWork())?.map((row) => [row.book, row.vault_id, row.id, row.work]) ?? null);
 

@@ -60,7 +60,8 @@ import { usePrimary } from "../../lib/primary-theme";
 import { getAppMeta, getLocalSelf, isUnregisteredSetupVaultEmpty, setAppMeta } from "../../lib/db";
 import { getActiveVaultIdSyncMaybe, setActiveVaultId } from "../../lib/db-tx";
 import { applyVaultCurrency } from "../../lib/currency";
-import { ltrIsolate, rowDir, textDir, useIsRTL } from "../../lib/direction";
+import type { PhoneOnlyWork } from "../../lib/account-deletion-backup";
+import { bidiIsolate, ltrIsolate, rowDir, textDir, useIsRTL } from "../../lib/direction";
 import { fonts, sansLineHeight } from "../../lib/fonts";
 import { t } from "../../lib/i18n";
 import { radius, TOUCH_MIN } from "../../lib/tokens";
@@ -167,6 +168,42 @@ function reportSignInFailure(provider: "google" | "apple" | "email", err: unknow
   }).catch(() => {});
 }
 
+type SwitchQuestion = DifferentAccountPromptArgs & {
+  resolve: (choice: DifferentAccountChoice) => void;
+  // Undefined is the first question. Null means we couldn't check the phone.
+  warning?: PhoneOnlyWork | null;
+};
+
+function switchDescription(question: SwitchQuestion) {
+  const { warning } = question;
+  if (warning === undefined) {
+    return t("account.differentAccount.body", {
+      oldEmail: question.cachedEmail ? ltrIsolate(question.cachedEmail) : "—",
+      newEmail: question.newEmail ? ltrIsolate(question.newEmail) : "—",
+    });
+  }
+  let summary = t("account.differentAccount.unchecked");
+  if (warning) {
+    const { count, names } = warning;
+    const name = (index: number) =>
+      bidiIsolate(names[index] || t("account.differentAccount.unnamed"));
+    const where =
+      names.length > 2
+        ? t("account.differentAccount.more", {
+            first: name(0),
+            more: ltrIsolate(String(names.length - 1)),
+          })
+        : names.length === 2
+          ? t("account.differentAccount.two", { first: name(0), second: name(1) })
+          : name(0);
+    summary = t(count === 1 ? "account.differentAccount.one" : "account.differentAccount.many", {
+      count: ltrIsolate(String(count)),
+      where,
+    });
+  }
+  return summary + "\n\n" + t("account.differentAccount.loss");
+}
+
 export default function OnboardingAuthScreen() {
   return <AuthScreen />;
 }
@@ -265,20 +302,46 @@ export function AuthScreen({
   const emailOpenedRef = useRef(false);
   const focusedRef = useRef(isFocused);
   focusedRef.current = isFocused;
-  const decisionRef = useRef<((choice: DifferentAccountChoice) => void) | null>(null);
-  const [decision, setDecision] = useState<DifferentAccountPromptArgs | null>(null);
+  const decisionRef = useRef<SwitchQuestion | null>(null);
+  const [decision, setDecision] = useState<SwitchQuestion | null>(null);
+  const showLossWarning = decision?.warning !== undefined;
+  const checking = useRef(false);
   const [resetConfirm, setResetConfirm] = useState(false);
-  useEffect(() => () => decisionRef.current?.("cancel"), []);
-  const decide = (choice: DifferentAccountChoice) => {
-    decisionRef.current?.(choice);
+  useEffect(() => () => {
+    decisionRef.current?.resolve("cancel");
     decisionRef.current = null;
-    setDecision(null);
+  }, []);
+  // Ignore a late database read or a tap belonging to the previous question.
+  const showQuestion = (next: SwitchQuestion | null) => {
+    checking.current = false;
+    decisionRef.current = next;
+    setDecision(next);
+  };
+  const decide = (choice: DifferentAccountChoice) => {
+    if (!decision || decisionRef.current !== decision) return;
+    showQuestion(null);
+    decision.resolve(choice);
   };
   const promptDifferentAccount = (args: DifferentAccountPromptArgs) =>
     new Promise<DifferentAccountChoice>((resolve) => {
-      decisionRef.current = resolve;
-      setDecision(args);
+      decisionRef.current?.resolve("cancel");
+      showQuestion({ ...args, resolve });
     });
+  const startFresh = async () => {
+    if (!decision || decisionRef.current !== decision || checking.current) return;
+    if (decision.warning !== undefined) return decide("wipe");
+    checking.current = true;
+    let warning: PhoneOnlyWork | null;
+    try {
+      const { phoneOnlyWork } = await import("../../lib/account-deletion-backup");
+      warning = await phoneOnlyWork();
+    } catch {
+      warning = null;
+    }
+    if (decisionRef.current !== decision) return;
+    if (warning?.count === 0) return decide("wipe");
+    showQuestion({ ...decision, warning });
+  };
 
   // An emailed code the user went to fetch: Android often kills the app while
   // they read their mail, so for the code's 15 minutes the email flow reopens
@@ -946,23 +1009,20 @@ export function AuthScreen({
       </KeyboardAvoidingView>
       <ConfirmDialog
         visible={decision !== null}
-        title={t("account.differentAccount.title")}
-        description={
-          decision
-            ? t("account.differentAccount.body", {
-                // Addresses are Latin: isolated, so a Dari sentence cannot
-                // reorder them.
-                oldEmail: decision.cachedEmail ? ltrIsolate(decision.cachedEmail) : "—",
-                newEmail: decision.newEmail ? ltrIsolate(decision.newEmail) : "—",
-              })
-            : ""
-        }
-        confirmLabel={t("account.differentAccount.keep")}
-        tertiaryLabel={t("account.differentAccount.wipe")}
+        // Changing the scrollable description restarts the destructive press guard.
+        scrollable
+        title={t(showLossWarning ? "account.differentAccount.warning" : "account.differentAccount.title")}
+        description={decision ? switchDescription(decision) : ""}
+        confirmLabel={t(showLossWarning ? "account.differentAccount.back" : "account.differentAccount.keep")}
+        tertiaryLabel={t(showLossWarning ? "account.differentAccount.delete" : "account.differentAccount.wipe")}
         tertiaryDestructive
         cancelLabel={t("account.differentAccount.cancel")}
-        onConfirm={() => decide("keep")}
-        onTertiary={() => decide("wipe")}
+        onConfirm={() => {
+          if (!decision || decisionRef.current !== decision) return;
+          if (decision.warning === undefined) decide("keep");
+          else showQuestion({ ...decision, warning: undefined });
+        }}
+        onTertiary={startFresh}
         onCancel={() => decide("cancel")}
       />
       <ConfirmDialog

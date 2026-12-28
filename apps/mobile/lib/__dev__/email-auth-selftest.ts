@@ -1,5 +1,5 @@
 import { onboardingJSX, onboardingMock } from "./onboarding-fixture";
-import { deferred, flattenStyle, mockLoadingComponent, uiHooks } from "./ui-fixture";
+import { deferred, flattenStyle, mockLoadingComponent, uiHooks, unansweredCash } from "./ui-fixture";
 // Run with: npm run selftest:email-auth
 // Synthetic fixtures only: never opens kaata.db, SecureStore, a device or the
 // network.
@@ -2640,7 +2640,7 @@ test("copy: every new string in English and its own Dari; provider-neutral where
   const src = readFileSync(require.resolve("../i18n"), "utf8");
   assert.ok(!src.includes("auth.username."), "the review login's strings are gone");
   const pattern =
-    /^\s+"((?:auth\.(?:email|password|error|wait)|account\.signin|accountPassword|accountUsername|security)\.[^"]+)":/gm;
+    /^\s+"((?:auth\.(?:email|password|error|wait)|account\.(?:signin|differentAccount)|accountPassword|accountUsername|security)\.[^"]+)":/gm;
   const keys = new Set([...src.matchAll(pattern)].map((m) => m[1]));
   for (const extra of [
     "onboardingMode.email.title",
@@ -6172,6 +6172,21 @@ let screenProviderCalls: string[] = [];
 let screenReports: unknown[] = [];
 // What Google or Apple's sign-in answers instead of asking about the account.
 let screenFailure: unknown = null;
+// This check runs after sign-out. Only the database, no session or account, is available.
+const switchPhone = new Database(":memory:");
+let delaySwitchRead: Promise<void> | undefined;
+const localWork = load<typeof import("../account-deletion-backup")>("../account-deletion-backup", {
+  "./events": require("../events"),
+  "./cash-book-store": { unansweredCash },
+  "./db-tx": {
+    getDb: async () => ({
+      getAllAsync: async (sql: string) => {
+        await delaySwitchRead;
+        return switchPhone.prepare(sql).all();
+      },
+    }),
+  },
+});
 const screen = load<{
   AuthScreen: (props: {
     redirected?: boolean;
@@ -6238,6 +6253,7 @@ const screen = load<{
   "../../components/GoogleGIcon": { GoogleGIcon: "Google" },
   "../../components/NinjaIcon": { NinjaIcon: "Ninja" },
   "../../components/ConfirmDialog": { ConfirmDialog: "Dialog" },
+  "../../lib/account-deletion-backup": localWork,
   "../../lib/sign-in-destination": require("../sign-in-destination"),
   "../../lib/recovery": { recoverAllVaults: async () => ({ recovered: [], failed: [] }) },
   "../../lib/account-rules": keyRules,
@@ -6285,6 +6301,7 @@ const screen = load<{
   "../../lib/currency": { applyVaultCurrency: async () => {} },
   "../../lib/direction": {
     ltrIsolate: (value: string) => `<${value}>`,
+    bidiIsolate: (value: string) => `[${value}]`,
     rowDir: () => ({}),
     textDir: () => ({}),
     trackingSafe: () => ({}),
@@ -6651,6 +6668,124 @@ componentTest("screen: the different-account question names both accounts, isola
     "function",
     "email asks the same",
   );
+});
+
+componentTest("screen: starting fresh protects unsent work even after sign-out", async () => {
+  switchPhone.exec(`
+    CREATE TABLE vaults(id, name, registered_with_server_at);
+    INSERT INTO vaults VALUES ('a','Shop',1), ('b','دوکان',1), ('c','Store',NULL);
+    CREATE TABLE event_log(vault_id,target_id,event_type,server_acked_at,rejected_at);
+    CREATE TABLE book_transactions(vault_id,account_id,id,pending,problem);
+    CREATE TABLE book_inventory(vault_id,account_id,id,kind,pending,problem);
+    CREATE TABLE book_cashbook(vault_id,account_id,id,kind,pending,problem);
+    CREATE TABLE hawala_outbox(vault_id,account_id,id,input,status);
+    CREATE TABLE tab_links(tab_id,vault_id);
+    CREATE TABLE tab_entries(tab_id,id,status,local_pending,local_action_pending);
+    CREATE TABLE tab_outbox(id,tab_id);
+    CREATE TABLE tab_failed_ops(id,tab_id);
+    CREATE TABLE customer_credit_limits(vault_id,relationship_id,sync_pending);
+    CREATE TABLE credit_alert_policies(vault_id,relationship_id,sync_pending);
+    CREATE TABLE customer_credit_limit_notifications(vault_id,relationship_id,sync_pending);
+  `);
+  const ask = async () => {
+    const flow = flowIn(await mountEmailScreen())!;
+    const answer: Promise<string> = flow.props.promptDifferentAccount({
+      cachedEmail: null, newEmail: null,
+    });
+    const dialog = () => renderScreen().find((n) => n.type === "Dialog" && n.props.visible)?.props;
+    const first = dialog()!;
+    assert.equal(first.confirmLabel, "account.differentAccount.keep");
+    assert.equal(first.tertiaryDestructive, true);
+    return { answer, dialog, first };
+  };
+  const warn = async () => {
+    const request = await ask();
+    await request.first.onTertiary();
+    await settle();
+    const warning = request.dialog();
+    assert.ok(warning, "The switch must still be waiting for a second answer");
+    assert.equal(warning.confirmLabel, "account.differentAccount.back");
+    assert.equal(warning.tertiaryDestructive, true);
+    assert.ok(warning.scrollable && request.first.scrollable, "New text rearms the guard");
+    return { ...request, warning };
+  };
+  // Neither a technical event nor a confirmed sale needs a second question.
+  switchPhone.exec(`
+    INSERT INTO event_log VALUES ('a','device','account_bound',NULL,NULL), ('a','old','entry_created',1,NULL);
+    INSERT INTO book_transactions VALUES ('a','signed-out','old',NULL,NULL);
+  `);
+  const clean = await ask();
+  await clean.first.onTertiary();
+  assert.equal(await clean.answer, "wipe");
+  switchPhone.exec("INSERT INTO book_transactions VALUES ('a','signed-out','cash-sale','{}',NULL)");
+  const sale = await warn();
+  assert.match(sale.warning.description, /<1>/);
+  assert.match(sale.warning.description, /\[Shop\]/);
+  sale.warning.onConfirm();
+  const again = sale.dialog()!;
+  assert.equal(again.title, sale.first.title);
+  sale.warning.onTertiary(); // a stale tap after going back cannot erase the sale
+  again.onConfirm();
+  assert.equal(await sale.answer, "keep");
+  const cancelled = await warn();
+  cancelled.warning.onCancel();
+  assert.equal(await cancelled.answer, "cancel");
+  assert.deepEqual(switchPhone.prepare("SELECT pending FROM book_transactions WHERE id='cash-sale'").get(),
+    { pending: "{}" });
+  switchPhone.exec(`
+    DELETE FROM book_transactions;
+    INSERT INTO event_log VALUES ('b','one','entry_created',NULL,1);
+  `);
+  const refused = await warn();
+  assert.match(refused.warning.description, /<1>/);
+  assert.match(refused.warning.description, /\[دوکان\]/);
+  refused.warning.onCancel();
+  assert.equal(await refused.answer, "cancel");
+  switchPhone.exec(`
+    INSERT INTO book_transactions VALUES ('a','signed-out','cash-sale','{}','blocked');
+    INSERT INTO event_log VALUES ('b','one','entry_amended',NULL,NULL);
+  `);
+  const pair = await warn();
+  assert.match(pair.warning.description, /<2>/);
+  assert.match(pair.warning.description, /\[Shop\].*\[دوکان\]/);
+  pair.warning.onCancel();
+  assert.equal(await pair.answer, "cancel");
+  switchPhone.exec(`
+    INSERT INTO event_log VALUES ('c','two','entry_created',1,NULL);
+    INSERT INTO book_inventory VALUES ('c','','p','product','{}','conflict');
+    INSERT INTO book_cashbook VALUES ('a','','m','private','{}',NULL);
+    INSERT INTO hawala_outbox VALUES ('a','','h','{}','refused');
+    INSERT INTO tab_links VALUES ('t','b');
+    INSERT INTO tab_outbox VALUES ('out','t');
+    INSERT INTO tab_failed_ops VALUES ('failed','t');
+    INSERT INTO customer_credit_limits VALUES ('a','one',1);
+    INSERT INTO credit_alert_policies VALUES ('b','two',1);
+    INSERT INTO customer_credit_limit_notifications VALUES ('c','three',1);
+  `);
+  const all = await warn();
+  assert.match(all.warning.description, /<11>/);
+  assert.match(all.warning.description, /\[Shop\].*<2>/);
+  all.warning.onTertiary();
+  assert.equal(await all.answer, "wipe");
+
+  const slow = deferred<void>();
+  delaySwitchRead = slow.promise;
+  const pending = await ask();
+  const read = pending.first.onTertiary();
+  pending.first.onCancel();
+  slow.resolve();
+  await read;
+  delaySwitchRead = undefined;
+  assert.equal(await pending.answer, "cancel");
+  assert.equal(pending.dialog(), undefined, "A late read cannot reopen the question");
+
+  switchPhone.exec("DROP TABLE book_cashbook");
+  const unknown = await warn();
+  assert.match(unknown.warning.description, /account.differentAccount.unchecked/);
+  assert.doesNotMatch(unknown.warning.description, /<[0-9]+>/);
+  unknown.warning.onCancel();
+  assert.equal(await unknown.answer, "cancel");
+  switchPhone.close();
 });
 
 // --- the code after signing in (components/SecondStep.tsx), on that screen -----------
