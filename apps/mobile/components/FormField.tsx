@@ -38,6 +38,8 @@ export type FormFieldProps = TextInputProps & {
   trailing?: ReactNode;
   /** Decimal fields use two places unless their quantity or rate specifies another precision. */
   calculatorPrecision?: number;
+  /** Beside the number while its pad is open, such as the currency of a price. */
+  calculatorAccessory?: ReactNode;
 };
 
 /**
@@ -60,6 +62,7 @@ export const FormField = forwardRef<TextInputInstance, FormFieldProps>(function 
     accessory,
     trailing,
     calculatorPrecision,
+    calculatorAccessory,
     ...inputProps
   },
   ref,
@@ -115,7 +118,7 @@ export const FormField = forwardRef<TextInputInstance, FormFieldProps>(function 
         accessibilityLabel={label}
         accessibilityHint={hasError ? undefined : hint}
         {...inputProps}
-        {...(numeric && { calculatorPrecision })}
+        {...(numeric && { calculatorPrecision, calculatorAccessory })}
         accessibilityState={{ ...inputProps.accessibilityState, disabled }}
         style={[
           styles.input,

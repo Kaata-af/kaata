@@ -307,6 +307,7 @@ function Line({
                 selectTextOnFocus
                 placeholder="0"
                 trailing={currencySwitch}
+                calculatorAccessory={currencySwitch}
                 style={[LTR_INPUT, s.priceInput]}
               />
             </View>

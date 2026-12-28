@@ -208,7 +208,11 @@ async function catalog() {
   assert.deepEqual(discarded, [jpeg("stale").uri]);
 }
 
-function screen(mode: "editor" | "list" | "detail", id?: string, files?: Map<string, number>) {
+function screen(
+  mode: "editor" | "tile" | "list" | "detail",
+  id?: string,
+  files?: Map<string, number>,
+) {
   const f = store(files),
     hooks = uiHooks();
   const disposed: string[] = [],
@@ -284,6 +288,8 @@ function screen(mode: "editor" | "list" | "detail", id?: string, files?: Map<str
       removeTallyMedia: async (_s: unknown, _v: string, item: MediaItem) => removed.push(item.id),
       retryTallyMedia: async (_s: unknown, _v: string, item: MediaItem) => retried.push(item.id),
     },
+    "../lib/stock-copy": require("../stock-copy"),
+    "./BottomSheet": { BottomSheet: "Choices" },
     "./ConfirmDialog": { ConfirmDialog: "Dialog" },
     "./TallyMediaPicker": { ...picker, PhotoPreview: "Preview" },
   });
@@ -291,7 +297,7 @@ function screen(mode: "editor" | "list" | "detail", id?: string, files?: Map<str
   let editor: { draft?: MediaDraft; busy: boolean } | undefined;
   const render = () =>
     hooks.render(() => {
-      if (mode !== "editor")
+      if (mode === "list" || mode === "detail")
         return ui.ProductThumbnail({
           inventory,
           id: state.id,
@@ -302,7 +308,7 @@ function screen(mode: "editor" | "list" | "detail", id?: string, files?: Map<str
         });
       const result = ui.useProductPhotoEditor(inventory, state.id, state.disabled);
       editor = result;
-      return result.controls;
+      return mode === "tile" ? jsx("Tile", { children: result.tile }) : result.controls;
     });
   const all = () => nodes(hooks.tree);
   const find = (type: string) => all().find((n) => n.type === type)?.props;
@@ -568,7 +574,36 @@ async function editor() {
   blocked.hooks.unmount();
 }
 
+async function tile() {
+  const f = screen("tile", "tea");
+  await f.reload();
+  const choices = () => f.find("Choices")!;
+  const choose = (label: string) => {
+    choices()
+      .actions.find((action: { label: string }) => action.label === label)!
+      .onPress();
+    f.render();
+  };
+  assert.equal(f.find("Image")?.source.uri, savedUri("tea", "saved-tea"));
+  assert.equal(choices().visible, false);
+  f.action(inventoryCopy.en.photo).onPress();
+  f.render();
+  assert.equal(choices().visible, true);
+  choose(inventoryCopy.en.camera);
+  await f.reload();
+  assert.deepEqual(f.captures, [[true, 1, 768]]);
+  assert.equal(f.find("Image")?.source.uri, jpeg("pick-1").uri);
+  choose(inventoryCopy.en.cancelPhoto);
+  assert.equal(f.find("Image")?.source.uri, savedUri("tea", "saved-tea"));
+  const { editText: words } = editWords("en");
+  choose(words("delete"));
+  assert.equal(f.find("Dialog")?.visible, true, "deleting a saved photo asks first");
+  assert.deepEqual(f.removed, []);
+  f.hooks.unmount();
+}
+
 async function main() {
+  await tile();
   await catalog();
   await thumbnails();
   await offlineCache();

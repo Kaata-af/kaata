@@ -19,7 +19,9 @@ import {
   type MediaItem,
 } from "../lib/tally-media";
 import { discardDraft } from "../lib/tally-media-capture";
+import { stockCopy } from "../lib/stock-copy";
 import { radius, space, TOUCH_MIN, typography } from "../lib/tokens";
+import { BottomSheet } from "./BottomSheet";
 import { ConfirmDialog } from "./ConfirmDialog";
 import type { Inventory } from "./InventoryControls";
 import { mediaFailure, PhotoPreview, useMediaFilePicker } from "./TallyMediaPicker";
@@ -192,6 +194,7 @@ export function useProductPhotoEditor(
   const [changing, setChanging] = useState(false);
   const [confirm, setConfirm] = useState<MediaItem>();
   const [failed, setFailed] = useState(false);
+  const [choosing, setChoosing] = useState(false);
   const active = useRef(false);
   const copy = inventoryCopy[getLocale()];
   const rtl = useIsRTL();
@@ -255,6 +258,93 @@ export function useProductPhotoEditor(
   const uri = draft?.uri ?? saved.uri;
   const item = saved.item;
   const problem = !draft && (failed || saved.failed || item?.local === "blocked");
+  const removeLabel = draft || item?.local ? copy.cancelPhoto : editText("delete");
+  const remove = () => {
+    if (draft) stage(undefined);
+    else if (item) setConfirm(item);
+  };
+  const notice = picker.error ? (
+    <Text accessibilityLiveRegion="polite" style={[s.hint, dir]}>
+      {mediaFailure(picker.error)}
+    </Text>
+  ) : problem || (!draft && item?.local) ? (
+    <Pressable
+      style={[s.line, row]}
+      accessibilityRole="button"
+      disabled={locked}
+      onPress={() => {
+        setFailed(false);
+        if (item?.local) void changeSaved(item, false);
+        else saved.retry();
+      }}
+    >
+      <Text style={[s.hint, dir]}>{problem ? copy.photoFailed : copy.photoPending}</Text>
+      <Text style={s.link}>{t("common.retry")}</Text>
+    </Pressable>
+  ) : null;
+  const question = (
+    <ConfirmDialog
+      visible={!!confirm}
+      title={confirm?.local ? copy.cancelPhoto : editText("askDeletePhoto")}
+      description={confirm?.local ? undefined : copy.photoConfirm}
+      destructive
+      confirmLabel={confirm?.local ? copy.cancelPhoto : editText("delete")}
+      cancelLabel={editText("keep")}
+      onCancel={() => setConfirm(undefined)}
+      onConfirm={() => {
+        setConfirm(undefined);
+        if (confirm && confirm.id === item?.id) void changeSaved(confirm, true);
+      }}
+    />
+  );
+  // One square beside the name. What can be done with the photo waits behind it.
+  const tile = (
+    <>
+      <Pressable
+        testID="product-photo"
+        accessibilityRole="button"
+        accessibilityLabel={copy.photo}
+        accessibilityState={{ disabled: locked, busy }}
+        disabled={locked}
+        onPress={() => {
+          Keyboard.dismiss();
+          setChoosing(true);
+        }}
+        style={({ pressed }) => [s.tile, pressed && s.pressed]}
+      >
+        {uri ? (
+          <Image accessible={false} source={{ uri }} style={s.tileImage} />
+        ) : (
+          <>
+            <Ionicons name="camera-outline" size={22} color={colors.textDefault} />
+            <Text maxFontSizeMultiplier={1.3} style={s.hint}>
+              {stockCopy[getLocale()].photo}
+            </Text>
+          </>
+        )}
+      </Pressable>
+      <BottomSheet
+        visible={choosing && !locked}
+        title={copy.photo}
+        actions={[
+          { label: copy.camera, icon: "camera-outline", onPress: () => pick(true) },
+          { label: copy.gallery, icon: "images-outline", onPress: () => pick(false) },
+          ...(draft || item?.can_delete
+            ? [
+                {
+                  label: removeLabel,
+                  icon: draft || item?.local ? ("close" as const) : ("trash-outline" as const),
+                  destructive: !draft && !item?.local,
+                  onPress: remove,
+                },
+              ]
+            : []),
+        ]}
+        onDismiss={() => setChoosing(false)}
+      />
+      {question}
+    </>
+  );
   const controls = (
     <View style={s.editor}>
       <View style={[s.line, row]}>
@@ -297,13 +387,10 @@ export function useProductPhotoEditor(
         {(draft || item?.can_delete) && (
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={draft || item?.local ? copy.cancelPhoto : editText("delete")}
+            accessibilityLabel={removeLabel}
             style={s.remove}
             disabled={locked}
-            onPress={() => {
-              if (draft) stage(undefined);
-              else if (item) setConfirm(item);
-            }}
+            onPress={remove}
           >
             <Ionicons
               name={draft || item?.local ? "close" : "trash-outline"}
@@ -313,41 +400,11 @@ export function useProductPhotoEditor(
           </Pressable>
         )}
       </View>
-      {picker.error ? (
-        <Text accessibilityLiveRegion="polite" style={[s.hint, dir]}>
-          {mediaFailure(picker.error)}
-        </Text>
-      ) : problem || (!draft && item?.local) ? (
-        <Pressable
-          style={[s.line, row]}
-          accessibilityRole="button"
-          disabled={locked}
-          onPress={() => {
-            setFailed(false);
-            if (item?.local) void changeSaved(item, false);
-            else saved.retry();
-          }}
-        >
-          <Text style={[s.hint, dir]}>{problem ? copy.photoFailed : copy.photoPending}</Text>
-          <Text style={s.link}>{t("common.retry")}</Text>
-        </Pressable>
-      ) : null}
-      <ConfirmDialog
-        visible={!!confirm}
-        title={confirm?.local ? copy.cancelPhoto : editText("askDeletePhoto")}
-        description={confirm?.local ? undefined : copy.photoConfirm}
-        destructive
-        confirmLabel={confirm?.local ? copy.cancelPhoto : editText("delete")}
-        cancelLabel={editText("keep")}
-        onCancel={() => setConfirm(undefined)}
-        onConfirm={() => {
-          setConfirm(undefined);
-          if (confirm && confirm.id === item?.id) void changeSaved(confirm, true);
-        }}
-      />
+      {notice}
+      {question}
     </View>
   );
-  return { draft, busy, controls };
+  return { draft, busy, tile, notice, controls };
 }
 
 const s = StyleSheet.create({
@@ -373,6 +430,18 @@ const s = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
+  tile: {
+    width: 76,
+    minHeight: 72,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.borderDefault,
+    alignItems: "center",
+    justifyContent: "center",
+    overflow: "hidden",
+  },
+  tileImage: { width: 76, height: 72, backgroundColor: colors.bgSubtle },
+  pressed: { backgroundColor: colors.bgMuted },
   status: {
     position: "absolute",
     right: -3,

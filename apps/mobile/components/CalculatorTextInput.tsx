@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useRef, useState } from "react";
+import { forwardRef, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   Keyboard,
   StyleSheet,
@@ -18,7 +18,7 @@ import {
   type CalculatorRecord,
 } from "../lib/calculator-input";
 import { colors } from "../lib/colors";
-import { textDir, useIsRTL } from "../lib/direction";
+import { rowDir, textDir, useIsRTL } from "../lib/direction";
 import { t } from "../lib/i18n";
 import { radius, space, TOUCH_MIN, typography } from "../lib/tokens";
 import { EntryCalculator } from "./EntryCalculator";
@@ -28,13 +28,31 @@ import { ScreenHeader } from "./SettingsScreen";
 import { SheetBackdrop } from "./SheetBackdrop";
 import { SheetSurface } from "./SheetSurface";
 
-export type CalculatorTextInputProps = TextInputProps & { calculatorPrecision?: number };
+export type CalculatorTextInputProps = TextInputProps & {
+  calculatorPrecision?: number;
+  /** What must stay in reach while the number pad covers the form: a price's currency. */
+  calculatorAccessory?: ReactNode;
+};
 
 type Edit = { id: object; original: string; precision: number; draft: CalculatorDraft };
 
+function startDraft(value: string, precision: number, selectAll?: boolean) {
+  const draft = calculatorDraft(precision > 2 ? value.replace(/,/g, ".") : value);
+  return selectAll ? selectCalculation(draft, 0, draft.expression.length) : draft;
+}
+
 export const CalculatorTextInput = forwardRef<TextInputInstance, CalculatorTextInputProps>(
   function CalculatorTextInput(
-    { calculatorPrecision = 2, onChangeText, value, defaultValue, onFocus, onPressIn, ...props },
+    {
+      calculatorPrecision = 2,
+      calculatorAccessory,
+      onChangeText,
+      value,
+      defaultValue,
+      onFocus,
+      onPress,
+      ...props
+    },
     ref,
   ) {
     const [uncontrolled, setUncontrolled] = useState(defaultValue ?? "");
@@ -67,15 +85,27 @@ export const CalculatorTextInput = forwardRef<TextInputInstance, CalculatorTextI
       setEdit(null);
     }
 
+    const follows = !!calculatorAccessory;
     useEffect(() => {
-      if (
-        active.current &&
-        (disabled ||
-          active.current.original !== shown ||
-          active.current.precision !== calculatorPrecision)
-      )
-        close();
-    }, [calculatorPrecision, disabled, shown]);
+      const current = active.current;
+      if (!current) return;
+      if (disabled || current.precision !== calculatorPrecision) return close();
+      if (current.original === shown) return;
+      if (!follows) return close();
+      // The switcher in the number pad can change what stands in the field, because a
+      // price is never converted. What is being typed stays, and the pad stays open.
+      const before = startDraft(current.original, current.precision).expression;
+      const next = {
+        ...current,
+        original: shown,
+        draft:
+          current.draft.expression === before
+            ? startDraft(shown, current.precision, props.selectTextOnFocus)
+            : current.draft,
+      };
+      active.current = next;
+      setEdit(next);
+    }, [calculatorPrecision, disabled, follows, props.selectTextOnFocus, shown]);
     useEffect(() => {
       mounted.current = true;
       return () => {
@@ -100,14 +130,11 @@ export const CalculatorTextInput = forwardRef<TextInputInstance, CalculatorTextI
 
     function open() {
       if (disabled || active.current) return;
-      const current = calculatorDraft(calculatorPrecision > 2 ? shown.replace(/,/g, ".") : shown);
       const next = {
         id: {},
         original: shown,
         precision: calculatorPrecision,
-        draft: props.selectTextOnFocus
-          ? selectCalculation(current, 0, current.expression.length)
-          : current,
+        draft: startDraft(shown, calculatorPrecision, props.selectTextOnFocus),
       };
       active.current = next;
       Keyboard.dismiss();
@@ -124,58 +151,65 @@ export const CalculatorTextInput = forwardRef<TextInputInstance, CalculatorTextI
           inputMode="none"
           showSoftInputOnFocus={false}
           caretHidden
+          // A swipe that starts on a number belongs to the page. Only a finger that is
+          // lifted without moving away opens the number pad.
+          rejectResponderTermination={false}
           accessibilityHint={props.accessibilityHint ?? t("calculator.open")}
           onFocus={(event) => {
             onFocus?.(event);
             open();
           }}
-          onPressIn={(event) => {
-            onPressIn?.(event);
+          onPress={(event) => {
+            onPress?.(event);
             open();
           }}
         />
-        {edit && !disabled && edit.original === shown && edit.precision === calculatorPrecision && (
-          <NumberCalculator
-            label={props.accessibilityLabel ?? props.placeholder ?? t("calculator.title")}
-            edit={edit}
-            maxLength={props.maxLength}
-            close={() => {
-              if (active.current?.id === edit.id) close();
-            }}
-            getDraft={() => active.current?.draft ?? edit.draft}
-            update={(draft) => {
-              if (active.current?.id !== edit.id) return;
-              const next = { ...active.current, draft };
-              active.current = next;
-              setEdit(next);
-            }}
-            apply={(saveForm) => {
-              const current = active.current;
-              const latest = field.current;
-              if (
-                !current ||
-                current.id !== edit.id ||
-                latest.disabled ||
-                current.original !== latest.shown ||
-                current.precision !== latest.calculatorPrecision
-              )
-                return;
-              const result = calculatorFieldValue(
-                current.draft.expression,
-                latest.calculatorPrecision,
-                latest.maxLength,
-              );
-              if (!result) return;
-              close();
-              if (saveForm && formSave) setSaveValue(result.value);
-              if (result.value === latest.shown) return;
-              if (latest.value === undefined) setUncontrolled(result.value);
-              latest.onChangeText?.(result.value);
-            }}
-            saveLabel={formSave?.label}
-            saving={formSave?.loading}
-          />
-        )}
+        {edit &&
+          !disabled &&
+          (follows || edit.original === shown) &&
+          edit.precision === calculatorPrecision && (
+            <NumberCalculator
+              accessory={calculatorAccessory}
+              label={props.accessibilityLabel ?? props.placeholder ?? t("calculator.title")}
+              edit={edit}
+              maxLength={props.maxLength}
+              close={() => {
+                if (active.current?.id === edit.id) close();
+              }}
+              getDraft={() => active.current?.draft ?? edit.draft}
+              update={(draft) => {
+                if (active.current?.id !== edit.id) return;
+                const next = { ...active.current, draft };
+                active.current = next;
+                setEdit(next);
+              }}
+              apply={(saveForm) => {
+                const current = active.current;
+                const latest = field.current;
+                if (
+                  !current ||
+                  current.id !== edit.id ||
+                  latest.disabled ||
+                  current.original !== latest.shown ||
+                  current.precision !== latest.calculatorPrecision
+                )
+                  return;
+                const result = calculatorFieldValue(
+                  current.draft.expression,
+                  latest.calculatorPrecision,
+                  latest.maxLength,
+                );
+                if (!result) return;
+                close();
+                if (saveForm && formSave) setSaveValue(result.value);
+                if (result.value === latest.shown) return;
+                if (latest.value === undefined) setUncontrolled(result.value);
+                latest.onChangeText?.(result.value);
+              }}
+              saveLabel={formSave?.label}
+              saving={formSave?.loading}
+            />
+          )}
       </>
     );
   },
@@ -183,6 +217,7 @@ export const CalculatorTextInput = forwardRef<TextInputInstance, CalculatorTextI
 
 function NumberCalculator({
   label,
+  accessory,
   edit,
   maxLength,
   close,
@@ -193,6 +228,7 @@ function NumberCalculator({
   saving,
 }: {
   label: string;
+  accessory?: ReactNode;
   edit: Edit;
   maxLength?: number;
   close: () => void;
@@ -220,49 +256,54 @@ function NumberCalculator({
             isRTL={rtl}
             backLabel={t("calculator.close")}
           />
-          <View style={s.display}>
-            <TextInput
-              accessibilityLabel={t("calculator.expression")}
-              testID="number-calculator-expression"
-              value={draft.expression}
-              selection={draft.selection}
-              inputMode="none"
-              showSoftInputOnFocus={false}
-              autoCorrect={false}
-              spellCheck={false}
-              autoCapitalize="none"
-              onChangeText={(raw) => {
-                selectionIntent.current = true;
-                update(calculatorDraft(precision > 2 ? raw.replace(/,/g, ".") : raw));
-              }}
-              onSelectionChange={({ nativeEvent: { selection } }) => {
-                if (!selectionIntent.current) return;
-                const current = getDraft();
-                if (
-                  selection.start !== current.selection.start ||
-                  selection.end !== current.selection.end
-                )
-                  update(selectCalculation(current, selection.start, selection.end));
-              }}
-              onPressIn={() => {
-                selectionIntent.current = true;
-              }}
-              onKeyPress={() => {
-                selectionIntent.current = true;
-              }}
-              onBlur={() => {
-                selectionIntent.current = false;
-              }}
-              onSubmitEditing={() => apply(false)}
-              placeholder="0"
-              placeholderTextColor={colors.textSubtle}
-              style={s.expression}
-            />
-            {draft.expression !== "" && (
-              <Text style={[s.result, textDir(rtl)]} accessibilityLiveRegion="polite">
-                {result ? `${result.rounded ? "≈" : "="} ${result.value}` : t("calculator.invalid")}
-              </Text>
-            )}
+          <View style={[s.display, rowDir(rtl), accessory != null && s.beside]}>
+            <View style={s.grow}>
+              <TextInput
+                accessibilityLabel={t("calculator.expression")}
+                testID="number-calculator-expression"
+                value={draft.expression}
+                selection={draft.selection}
+                inputMode="none"
+                showSoftInputOnFocus={false}
+                autoCorrect={false}
+                spellCheck={false}
+                autoCapitalize="none"
+                onChangeText={(raw) => {
+                  selectionIntent.current = true;
+                  update(calculatorDraft(precision > 2 ? raw.replace(/,/g, ".") : raw));
+                }}
+                onSelectionChange={({ nativeEvent: { selection } }) => {
+                  if (!selectionIntent.current) return;
+                  const current = getDraft();
+                  if (
+                    selection.start !== current.selection.start ||
+                    selection.end !== current.selection.end
+                  )
+                    update(selectCalculation(current, selection.start, selection.end));
+                }}
+                onPressIn={() => {
+                  selectionIntent.current = true;
+                }}
+                onKeyPress={() => {
+                  selectionIntent.current = true;
+                }}
+                onBlur={() => {
+                  selectionIntent.current = false;
+                }}
+                onSubmitEditing={() => apply(false)}
+                placeholder="0"
+                placeholderTextColor={colors.textSubtle}
+                style={s.expression}
+              />
+              {draft.expression !== "" && (
+                <Text style={[s.result, textDir(rtl)]} accessibilityLiveRegion="polite">
+                  {result
+                    ? `${result.rounded ? "≈" : "="} ${result.value}`
+                    : t("calculator.invalid")}
+                </Text>
+              )}
+            </View>
+            {accessory}
           </View>
           <EntrySaveBar
             onLayout={(event) => {
@@ -308,7 +349,14 @@ const s = StyleSheet.create({
     borderTopLeftRadius: radius.lg,
     borderTopRightRadius: radius.lg,
   },
-  display: { paddingHorizontal: space.lg, paddingBottom: space.md },
+  display: {
+    alignItems: "flex-start",
+    gap: space.md,
+    paddingHorizontal: space.lg,
+    paddingBottom: space.md,
+  },
+  beside: { paddingTop: space.md },
+  grow: { flex: 1, minWidth: 0 },
   expression: {
     ...typography.numRow,
     minHeight: TOUCH_MIN,

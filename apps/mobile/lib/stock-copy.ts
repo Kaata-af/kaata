@@ -223,6 +223,13 @@ const words = {
   warnLow: ["خبر وقتی کم شد", "Tell me when low", "خبر، کله چې لږ شي"],
   cartonPiece: ["کارتن و دانه", "Carton and piece", "کارتن او دانه"],
   photo: ["عکس", "Photo", "انځور"],
+  sizesNext: [
+    "بعد از ذخیره، کارتن و دانهٔ این جنس را می‌سازید.",
+    "After saving you set up carton and piece for it.",
+    "له خوندي کولو وروسته د دې توکي کارتن او دانه جوړوئ.",
+  ],
+  saveAndGoOn: ["ذخیره و ادامه", "Save and go on", "خوندي کول او دوام"],
+  productSaved: ["«{name}» ذخیره شد", "“{name}” is saved", "«{name}» خوندي شو"],
 } as const;
 
 export type StockWord = keyof typeof words;

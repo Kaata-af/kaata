@@ -1053,6 +1053,7 @@ export function BillEditor({
                           label={amountLabelWithCurrency(c.price, draft.currency)}
                           style={LTR_INPUT}
                           keyboardType="decimal-pad"
+                          calculatorAccessory={currencySelector}
                           editable={!busy && !frozen}
                           ref={fields.anchor("price" + index)}
                           value={item.price}
@@ -1134,6 +1135,7 @@ export function BillEditor({
                     value={draft.items[0].price}
                     onChangeText={(price) => lineChange(draft.items[0].key, { price })}
                     trailing={currencySelector}
+                    calculatorAccessory={currencySelector}
                   />
                 </View>
               ) : (

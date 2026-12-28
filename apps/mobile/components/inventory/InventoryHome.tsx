@@ -23,6 +23,7 @@ import { bringProductBack } from "../../lib/product-list";
 import { productRights } from "../../lib/product-rights";
 import { isMetal } from "../../lib/receipt-method";
 import { stockCopy } from "../../lib/stock-copy";
+import { say } from "../../lib/stock-text";
 import { space } from "../../lib/tokens";
 import { useInventoryTab } from "../../lib/use-inventory-tab";
 import { useSale } from "../../lib/use-sale";
@@ -31,7 +32,7 @@ import { Button } from "../Button";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { EmptyState } from "../EmptyState";
 import type { DockScroll } from "../HomeTabBar";
-import { ProductEditor, type Inventory } from "../InventoryControls";
+import type { Inventory } from "../InventoryControls";
 import { Adjust, Review } from "../InventoryPage";
 import { InventoryReport } from "../InventoryReport";
 import { InventoryTrade } from "../InventoryTrade";
@@ -46,6 +47,7 @@ import { HistorySheet } from "./HistorySheet";
 import { InventoryTabsBar } from "./InventoryTabsBar";
 import { livePictures } from "./LivePicture";
 import { p, useLocaleText, type Verb } from "./parts";
+import { ProductForm } from "./ProductForm";
 import { ProductMenu } from "./ProductMenu";
 import { ProductSheet } from "./ProductSheet";
 import { SellPane } from "./SellPane";
@@ -265,6 +267,17 @@ function Shop({
     if (mine) setTask({ kind, id: product.id });
     else setUpgrade(true);
   };
+  // A new product goes on to its sizes as soon as the list knows it.
+  const [sizesOf, setSizesOf] = useState<string | null>(null);
+  const arrived = !!sizesOf && !task && !!find(sizesOf);
+  useEffect(() => {
+    if (!arrived || !sizesOf) return;
+    const wait = setTimeout(() => {
+      setSizesOf(null);
+      setTask({ kind: "sizes", id: sizesOf });
+    }, SHEET_GONE_MS);
+    return () => clearTimeout(wait);
+  }, [arrived, sizesOf]);
   const openBill = () => setTask({ kind: "bill" });
   /** Selling from the menu or the product's page puts it on the running bill. */
   const sell = (product: Product) => {
@@ -382,10 +395,23 @@ function Shop({
   const over = (
     <>
       {inventory && allowed && task?.kind === "add" && (
-        <ProductEditor inventory={inventory} close={closeTask} />
+        <ProductForm
+          inventory={inventory}
+          offerSizes
+          close={(saved, id, sizes) => {
+            closeTask();
+            if (!saved) return;
+            if (sizes && id) setSizesOf(id);
+            else
+              queuePendingToast(
+                say(locale, "productSaved", { name: bidiIsolate(saved.name) }),
+                "success",
+              );
+          }}
+        />
       )}
       {inventory && allowed && task?.kind === "edit" && about && (
-        <ProductEditor inventory={inventory} original={about} close={closeTask} />
+        <ProductForm key={about.id} inventory={inventory} original={about} close={closeTask} />
       )}
       {inventory && allowed && task?.kind === "sizes" && about && (
         <SizesSheet

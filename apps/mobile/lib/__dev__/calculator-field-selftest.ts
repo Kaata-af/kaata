@@ -32,6 +32,7 @@ let value = "32.5";
 let editable = true;
 let precision = 12;
 let rejectsChange = false;
+let accessory: unknown;
 let formSave: { label: string; request: (valid: () => boolean) => void } | null = null;
 const changes: string[] = [];
 const { CalculatorTextInput } = compileUI("../../components/CalculatorTextInput", {
@@ -48,7 +49,7 @@ const { CalculatorTextInput } = compileUI("../../components/CalculatorTextInput"
   "../lib/calculator-field": { calculatorFieldValue: fieldValue },
   "../lib/calculator-input": calculator,
   "../lib/colors": require("../colors"),
-  "../lib/direction": { textDir: () => null, useIsRTL: () => false },
+  "../lib/direction": { rowDir: () => null, textDir: () => null, useIsRTL: () => false },
   "../lib/i18n": { t: (key: unknown) => key },
   "../lib/tokens": { radius: {}, space: {}, TOUCH_MIN: 44, typography: {} },
   "./EntryCalculator": { EntryCalculator: "Keypad" },
@@ -65,6 +66,7 @@ const render = () =>
         value,
         editable,
         calculatorPrecision: precision,
+        calculatorAccessory: accessory,
         accessibilityLabel: "Rate USD / AFN",
         style: { fontSize: 15, writingDirection: "rtl", textAlign: "right" },
         selectTextOnFocus: true,
@@ -83,7 +85,7 @@ const keypad = () => nodes(hooks.tree).find((node) => node.type === "Keypad")?.p
 const modal = () => nodes(hooks.tree).find((node) => node.type === "ProtectedModal")?.props;
 const saveBar = () => nodes(hooks.tree).find((node) => node.type === "EntrySaveBar")!.props.action;
 const open = () => {
-  input().onPressIn({});
+  input().onPress({});
   render();
   assert.equal(modal()?.transparent, true);
   assert.equal(keypad()?.precision, precision);
@@ -97,6 +99,11 @@ assert.deepEqual(
   { fontSize: 15, writingDirection: "ltr", textAlign: "left" },
   "a Dari form can't turn a number around",
 );
+// Touching a number starts a swipe just as often as a tap, so only the lifted finger
+// counts, and the page may take the touch over.
+assert.equal(input().onPressIn, undefined);
+assert.equal(input().rejectResponderTermination, false);
+assert.equal(modal(), undefined);
 open();
 assert.equal(back, 1);
 assert.deepEqual(keypad()!.getDraft().selection, { start: 0, end: 4 });
@@ -193,6 +200,37 @@ keypad()!.onNext();
 render();
 assert.equal(value, "100");
 assert.deepEqual(saved, ["6500"], "Use amount only updates the field");
+
+// A price keeps its currency beside it while the pad is open. Switching it can empty
+// the price, because nothing is converted, but never what is being typed.
+accessory = jsx("Currency", {});
+value = "1800";
+render();
+open();
+assert.ok(nodes(hooks.tree).some((node) => node.type === "Currency"));
+value = "";
+render();
+render();
+assert.equal(keypad()!.getDraft().expression, "", "the old currency's price is gone");
+keypad()!.onChange(calculator.calculatorDraft("25"));
+render();
+value = "7";
+render();
+render();
+assert.equal(keypad()!.getDraft().expression, "25", "a number that is being typed stays");
+keypad()!.onNext();
+render();
+assert.equal(value, "25");
+assert.equal(keypad(), undefined);
+value = "9";
+render();
+open();
+editable = false;
+render();
+render();
+assert.equal(modal(), undefined, "a locked field closes its pad, with a currency too");
+editable = true;
+accessory = undefined;
 
 const scopeHooks = uiHooks();
 let frame = 0;
