@@ -1,4 +1,4 @@
-import { baseUnit, originalFactor, suggestPriceMinor } from "./inventory-units";
+import { originalFactor, splitQuantity, suggestPriceMinor } from "./inventory-units";
 import { addCatalogCost } from "./business-summary";
 import type { Calendar } from "./calendar";
 import type { LocaleCode } from "./i18n";
@@ -6,6 +6,7 @@ import { getCurrencyUnitForLocale } from "./currency-catalog";
 import { inventoryCopy } from "./inventory-copy";
 import { formatQuantity, type Movement, type Product } from "./inventory-model";
 import { inventoryReportCopy } from "./inventory-report-copy";
+import { productsText, say } from "./stock-text";
 import { productSearch, stockProblem } from "./inventory-view";
 import { formatCalendarDate } from "./jalali";
 import { formatDateRangeLabel, type TallyDateRange } from "./tally-date-filter";
@@ -64,9 +65,19 @@ export function inventoryValues(products: readonly Product[]) {
   });
 }
 
+/** Nobody wrote what they cost. */
+export const lacksCost = (p: Product) => p.on_hand_milli > 0 && !p.cost_minor;
+/** More was sold than was ever written down. */
+export const isBelowZero = (p: Product) => p.on_hand_milli < 0;
+/** What one product's stock cost, rounded as in the totals. */
+export const stockCost = (p: Product) =>
+  addCatalogCost(0n, p.on_hand_milli, p.cost_minor, originalFactor(p));
+
 const name = (p: Product) => (p.sku ? p.name + " / " + p.sku : p.name);
 const units = (qty: number, p: Product) =>
-  formatQuantity(qty) + " " + baseUnit(p).trim().replace(/\s+/g, " ");
+  splitQuantity(p, qty)
+    .map((part) => formatQuantity(part.qty_milli) + " " + part.name.trim().replace(/\s+/g, " "))
+    .join(" + ");
 const compare = (a: Product, b: Product) =>
   a.name.localeCompare(b.name) || a.sku.localeCompare(b.sku);
 
@@ -144,7 +155,13 @@ export function buildInventoryReport({
         money(value, p.currency),
       ]);
     }
-    if ([...sums.values()].some((s) => s.incomplete)) notes.push(c.partial);
+    // Say how many are missing from the sum and why, not only that some are.
+    for (const [key, missing] of [
+      ["valueWithout", selected.filter(lacksCost)],
+      ["valueBelow", selected.filter(isBelowZero)],
+    ] as const)
+      if (missing.length)
+        notes.push(say(locale, key, { count: productsText(locale, missing.length) }));
     const ids = new Set(selected.map((p) => p.id));
     if (
       selected.some(stockProblem) ||
@@ -205,7 +222,9 @@ export function buildInventoryReport({
       notes.push(c.review);
   }
   for (const { currency, value, incomplete } of grouped(sums)) {
-    const label = incomplete || missingRate ? c.subtotal : c.total;
+    // A currency in which nothing is known has no sum. A dash would explain nothing.
+    if (kind === "value" && value === null) continue;
+    const label = kind !== "value" && (incomplete || missingRate) ? c.subtotal : c.total;
     totals.push(label + "   " + (value === null ? "— " + unit(currency) : money(value, currency)));
   }
   return { kind, title, subtitle: notes.join("\n"), columns, rows, totals };

@@ -89,6 +89,7 @@ function screen(options: { original?: Product; currencies?: string[]; offerSizes
       }),
     },
     "./parts": {
+      Chip: "Chip",
       Heading: "Heading",
       p: {},
       useLocaleText: () => ({ c: words, rtl: true, row: {}, dir: {}, locale: "fa", ...direction }),
@@ -118,9 +119,7 @@ function screen(options: { original?: Product; currencies?: string[]; offerSizes
     all("Field").find((n) => String(n.props.label).startsWith(label))?.props;
   /** Without the marks that keep a word in its own direction. */
   const titled = (label: string) => field(label)!.label.replace(/[\u2066-\u2069]/g, "");
-  /** Chips are small components of the form itself. */
-  const chip = (label: string) =>
-    nodes(hooks.tree).find((n) => typeof n.type === "function" && n.props.label === label)?.props;
+  const chip = (label: string) => all("Chip").find((n) => n.props.label === label)?.props;
   render();
   return {
     all,
@@ -178,7 +177,9 @@ async function add() {
   assert.equal(f.save().label, c.saveAndGoOn);
   f.photo.draft = "picture";
   f.render();
-  f.save().onPress();
+  const twice = f.save();
+  twice.onPress();
+  twice.onPress();
   await settleUI();
   assert.deepEqual(f.saves, [
     {

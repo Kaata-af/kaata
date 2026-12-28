@@ -35,12 +35,12 @@ const words = {
   value: ["ارزش موجودی", "Stock value", "د زېرمې ارزښت"],
   valueWithout: [
     "بدون {count} جنس که قیمت خرید ندارد",
-    "Without {count} that have no purchase cost",
+    "Not counted: {count} with no purchase cost",
     "پرته له {count} توکو چې د پېرود بیه نه لري",
   ],
   valueBelow: [
     "بدون {count} جنس که زیر صفر است",
-    "Without {count} below zero",
+    "Not counted: {count} below zero",
     "پرته له {count} توکو چې تر صفر ښکته دي",
   ],
   valueNone: [
@@ -230,6 +230,77 @@ const words = {
   ],
   saveAndGoOn: ["ذخیره و ادامه", "Save and go on", "خوندي کول او دوام"],
   productSaved: ["«{name}» ذخیره شد", "“{name}” is saved", "«{name}» خوندي شو"],
+
+  // Buying and correcting
+  afterSaving: ["پس از ذخیره", "After saving", "له خوندي کولو وروسته"],
+  underZero: [
+    "با این کار موجودی زیر صفر می‌رود.",
+    "This takes the stock below zero.",
+    "په دې سره زېرمه تر صفر ښکته ځي.",
+  ],
+  note: ["یادداشت", "Note", "یادښت"],
+  bought: ["خرید ذخیره شد", "Purchase saved", "پېرود خوندي شو"],
+  soldSaved: ["فروش ذخیره شد", "Sale saved", "پلور خوندي شو"],
+  corrected: ["موجودی اصلاح شد", "Stock corrected", "زېرمه سمه شوه"],
+  iCounted: ["شمردم", "I counted", "ومې شمېرل"],
+  gotLess: ["کم شد", "It got less", "کم شو"],
+  gotMore: ["زیاد شد", "It got more", "زیات شو"],
+  countHint: [
+    "بنویسید حالا چند تا دارید. تفاوت را کاتا حساب می‌کند.",
+    "Write how many you have now. Kaata works out the difference.",
+    "ولیکئ چې اوس څومره لرئ. توپیر یې کاټه حسابوي.",
+  ],
+  lessHint: [
+    "برای جنسی که فروختید، دکمهٔ «فروش» را بزنید.",
+    "For something you sold, use “Sell” instead.",
+    "د پلورل شوي توکي لپاره «پلور» ووهئ.",
+  ],
+  moreHint: [
+    "برای جنسی که خریدید، دکمهٔ «خرید» را بزنید.",
+    "For something you bought, use “Buy” instead.",
+    "د پېرل شوي توکي لپاره «پېرود» ووهئ.",
+  ],
+  difference: ["تفاوت", "Difference", "توپیر"],
+  sameCount: [
+    "با کاتا برابر است. چیزی برای اصلاح نیست.",
+    "That is what Kaata has too. Nothing to correct.",
+    "له کاټه سره برابر دی. د سمولو څه نشته.",
+  ],
+  recount: ["شمارش", "Counted", "شمېرنه"],
+  reason: ["دلیل", "Reason", "لامل"],
+  otherReason: ["دلیل دیگر", "Other reason", "بل لامل"],
+  chooseReason: ["دلیل را انتخاب کنید.", "Choose a reason.", "لامل وټاکئ."],
+  broken: ["شکسته", "Broken", "مات شوی"],
+  spoiled: ["خراب شده", "Spoiled", "خراب شوی"],
+  lost: ["گم شده", "Lost", "ورک شوی"],
+  ownUse: ["مصرف خودمان", "Used it ourselves", "خپل مصرف"],
+  found: ["پیدا شد", "Found", "وموندل شو"],
+  cameBack: ["پس آمد", "Came back", "بېرته راغی"],
+  forgotten: ["ثبت نشده بود", "Was not written down", "ثبت شوی نه و"],
+
+  // Reports
+  stockCost: [
+    "قیمت خرید همهٔ چیزی که دارید",
+    "What your stock cost you",
+    "د هر څه د پېرود بیه چې لرئ",
+  ],
+  noCostTitle: ["قیمت خرید ندارد", "No purchase cost", "د پېرود بیه نه لري"],
+  noCostHint: [
+    "این اجناس در جمله حساب نیست. یکی را بزنید و قیمت خریدش را بنویسید.",
+    "These are not in the total. Tap one and write what it cost you.",
+    "دا توکي په ټولګه کې نه دي. یو ووهئ او د پېرود بیه یې ولیکئ.",
+  ],
+  noCostOnly: [
+    "این اجناس در جمله حساب نیست.",
+    "These are not in the total.",
+    "دا توکي په ټولګه کې نه دي.",
+  ],
+  belowHint: [
+    "بیشتر از آنچه ثبت شده بود فروخته شده است. یکی را بزنید و بنویسید چند تا دارید.",
+    "More was sold than was written down. Tap one and write how many you have.",
+    "له ثبت شوي ډېر پلورل شوي. یو ووهئ او ولیکئ چې څومره لرئ.",
+  ],
+  inTotal: ["در جمله حساب است", "In the total", "په ټولګه کې دي"],
 } as const;
 
 export type StockWord = keyof typeof words;

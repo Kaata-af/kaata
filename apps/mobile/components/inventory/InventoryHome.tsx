@@ -33,15 +33,14 @@ import { ConfirmDialog } from "../ConfirmDialog";
 import { EmptyState } from "../EmptyState";
 import type { DockScroll } from "../HomeTabBar";
 import type { Inventory } from "../InventoryControls";
-import { Adjust, Review } from "../InventoryPage";
-import { InventoryReport } from "../InventoryReport";
-import { InventoryTrade } from "../InventoryTrade";
+import { Review } from "../InventoryPage";
 import { KeptTab } from "../KeptTab";
 import { LoadingSkeleton } from "../LoadingSkeleton";
 import { RecordQuestion } from "../RecordQuestion";
 import { SearchKeyboardFrame } from "../SearchKeyboardMotion";
 import { queuePendingToast } from "../Toast";
 import { BillSheet } from "./BillSheet";
+import { CorrectSheet } from "./CorrectSheet";
 import { GoodsPane } from "./GoodsPane";
 import { HistorySheet } from "./HistorySheet";
 import { InventoryTabsBar } from "./InventoryTabsBar";
@@ -50,8 +49,10 @@ import { p, useLocaleText, type Verb } from "./parts";
 import { ProductForm } from "./ProductForm";
 import { ProductMenu } from "./ProductMenu";
 import { ProductSheet } from "./ProductSheet";
+import { ReportSheet } from "./ReportSheet";
 import { SellPane } from "./SellPane";
 import { SizesSheet } from "./SizesSheet";
+import { TradeSheet } from "./TradeSheet";
 
 type PageProps = { header: ReactNode; bottomClearance: number; dockScroll?: DockScroll };
 
@@ -151,7 +152,10 @@ function Book({
 /** One thing at a time stands over the lists or over a product's page. */
 type Task =
   | { kind: "add" | "review" | "bill" }
-  | { kind: "sellOne" | "buy" | "correct" | "edit" | "sizes" | "remove"; id: string };
+  | { kind: "sellOne" | "buy" | "correct" | "sizes" | "remove"; id: string }
+  | { kind: "edit"; id: string; start?: "cost" };
+
+const reports: readonly InventoryReportKind[] = ["value", "prices", "in", "out"];
 
 /** Two native windows must not change places in one frame. */
 const SHEET_GONE_MS = 280;
@@ -392,7 +396,7 @@ function Shop({
     />
   );
   // Whatever is topmost holds what opens next, so two windows never compete.
-  const over = (
+  const tasks = (
     <>
       {inventory && allowed && task?.kind === "add" && (
         <ProductForm
@@ -411,7 +415,13 @@ function Shop({
         />
       )}
       {inventory && allowed && task?.kind === "edit" && about && (
-        <ProductForm key={about.id} inventory={inventory} original={about} close={closeTask} />
+        <ProductForm
+          key={about.id}
+          inventory={inventory}
+          original={about}
+          start={task.start}
+          close={closeTask}
+        />
       )}
       {inventory && allowed && task?.kind === "sizes" && about && (
         <SizesSheet
@@ -423,15 +433,23 @@ function Shop({
         />
       )}
       {inventory && allowed && (task?.kind === "buy" || task?.kind === "sellOne") && about && (
-        <InventoryTrade
+        <TradeSheet
+          key={task.kind + about.id}
           kind={task.kind === "buy" ? "purchase" : "sale"}
           product={about}
           inventory={inventory}
+          pictureOf={pictureOf}
           close={closeTask}
         />
       )}
       {inventory && allowed && task?.kind === "correct" && about && (
-        <Adjust inventory={inventory} product={about} close={closeTask} />
+        <CorrectSheet
+          key={about.id}
+          inventory={inventory}
+          product={about}
+          pictureOf={pictureOf}
+          close={closeTask}
+        />
       )}
       {inventory && allowed && task?.kind === "bill" && (
         <BillSheet
@@ -457,23 +475,36 @@ function Shop({
           if (about) void setListed(about, false);
         }}
       />
-      {report && reportAllowed ? (
-        <InventoryReport
-          key={report}
-          kind={report}
-          singleProduct={!!active}
-          products={reportProducts}
-          movements={movements}
-          close={() => setReport(null)}
-          onExport={exportReport}
-        >
-          {prompt}
-        </InventoryReport>
-      ) : (
-        prompt
-      )}
+      {prompt}
     </>
   );
+  const over =
+    report && reportAllowed ? (
+      <ReportSheet
+        kind={report}
+        kinds={active ? undefined : seesHistory ? reports : reports.slice(0, 2)}
+        onKind={setReport}
+        singleProduct={!!active}
+        products={reportProducts}
+        movements={movements}
+        close={() => setReport(null)}
+        onExport={exportReport}
+        onMissing={
+          inventory && !inventory.canManage && !manageLocked
+            ? undefined
+            : (product, what) =>
+                what === "stock"
+                  ? begin("correct", product)
+                  : rightsOf(product).canManage
+                    ? setTask({ kind: "edit", id: product.id, start: "cost" })
+                    : setUpgrade(true)
+        }
+      >
+        {tasks}
+      </ReportSheet>
+    ) : (
+      tasks
+    );
   const moved = useMemo(
     () =>
       movements.filter(

@@ -196,7 +196,7 @@ export function Stepper({
   value,
   label,
   whole,
-  least = 0,
+  least,
   onChange,
   onStep,
 }: {
@@ -205,7 +205,7 @@ export function Stepper({
   label: string;
   /** Half of it can't be sold, so the number pad has no point. */
   whole?: boolean;
-  /** In thousandths: the minus rests here. At zero it takes the line away. */
+  /** In thousandths: the minus rests here. Without it the last one takes the line away. */
   least?: number;
   onChange: (value: string) => void;
   onStep: (by: 1 | -1) => void;
@@ -213,7 +213,7 @@ export function Stepper({
   const { c, row } = useLocaleText();
   const { fontScale } = useWindowDimensions();
   const primary = usePrimary();
-  const resting = !!least && (parseQuantity(value ?? "") ?? 0) <= least;
+  const resting = least !== undefined && (parseQuantity(value ?? "") ?? 0) <= least;
   const button = (by: 1 | -1) => (
     <Pressable
       accessibilityRole="button"
@@ -256,6 +256,83 @@ export function Stepper({
       />
       {button(1)}
     </View>
+  );
+}
+
+/** One of a few, side by side: a size, or a way to do it. */
+export function Segments<Id extends string>({
+  options,
+  value,
+  onChange,
+  disabled,
+  testID,
+}: {
+  options: readonly { id: Id; name: string }[];
+  value: Id;
+  onChange: (id: Id) => void;
+  disabled?: boolean;
+  testID?: string;
+}) {
+  const { row } = useLocaleText();
+  return (
+    <View testID={testID} accessibilityRole="radiogroup" style={[p.segments, row]}>
+      {options.map(({ id, name }) => {
+        const chosen = id === value;
+        return (
+          <Pressable
+            key={id}
+            accessibilityRole="radio"
+            accessibilityState={{ checked: chosen, disabled }}
+            disabled={disabled}
+            onPress={() => onChange(id)}
+            style={[p.segment, chosen && p.segmentChosen]}
+          >
+            <Text style={[p.segmentText, chosen && p.segmentTextChosen]}>{name}</Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
+/** One answer of several that wrap, or a word that unfolds something. */
+export function Chip({
+  label,
+  icon,
+  chosen,
+  radio,
+  disabled,
+  onPress,
+  testID,
+}: {
+  label: string;
+  icon?: IconName;
+  chosen?: boolean;
+  radio?: boolean;
+  disabled?: boolean;
+  onPress: () => void;
+  testID?: string;
+}) {
+  const { row } = useLocaleText();
+  return (
+    <Pressable
+      testID={testID}
+      accessibilityRole={radio ? "radio" : "button"}
+      accessibilityState={radio ? { checked: !!chosen, disabled } : { selected: chosen, disabled }}
+      disabled={disabled}
+      onPress={onPress}
+      style={({ pressed }) => [p.chip, row, chosen && p.chipChosen, pressed && p.pressed]}
+    >
+      {icon && (
+        <Ionicons
+          name={icon}
+          size={16}
+          color={chosen ? colors.textEmphasis : colors.textSubtle}
+          accessible={false}
+        />
+      )}
+      <Text style={[p.body, chosen && p.chipText]}>{label}</Text>
+    </Pressable>
   );
 }
 
@@ -486,6 +563,35 @@ export const p = StyleSheet.create({
     height: 40,
     padding: 0,
   },
+  segments: { gap: 2, padding: 3, borderRadius: radius.md, backgroundColor: colors.bgMuted },
+  segment: {
+    flex: 1,
+    minHeight: 40,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 4,
+    borderRadius: radius.md - 3,
+  },
+  segmentChosen: {
+    backgroundColor: colors.bgDefault,
+    borderWidth: 1,
+    borderColor: colors.borderEmphasis,
+  },
+  segmentText: { ...typography.label, color: colors.textSubtle, textAlign: "center" },
+  segmentTextChosen: { ...typography.labelBold, color: colors.textEmphasis },
+  chips: { flexWrap: "wrap", gap: space.sm },
+  chip: {
+    minHeight: TOUCH_MIN - 4,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 4,
+    paddingHorizontal: space.md,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: colors.borderDefault,
+  },
+  chipChosen: { borderColor: colors.textEmphasis, borderWidth: 1.5 },
+  chipText: { fontFamily: typography.labelBold.fontFamily, color: colors.textEmphasis },
   search: {
     minHeight: TOUCH_MIN,
     alignItems: "center",

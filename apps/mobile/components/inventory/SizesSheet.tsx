@@ -1,5 +1,5 @@
 import { randomUUID } from "expo-crypto";
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Keyboard, Platform, View } from "react-native";
 import { captureCurrentSession } from "../../lib/auth";
 import { editText } from "../../lib/edit-text";
@@ -111,9 +111,12 @@ export function SizesSheet({
   );
   const used =
     !!product.opening_milli || inventory.movements.some((m) => m.product_id === product.id);
+  /** Two fast taps come before the button has turned itself off. */
+  const writing = useRef(false);
   const save = async (sizes: Sizes) => {
-    if (saving || !inventory.canManage || !inventory.isCurrent()) return;
+    if (writing.current || !inventory.canManage || !inventory.isCurrent()) return;
     Keyboard.dismiss();
+    writing.current = true;
     setSaving(true);
     setProblem(undefined);
     try {
@@ -121,6 +124,7 @@ export function SizesSheet({
       queuePendingToast(c.sizesSaved, "success");
       close();
     } catch (error) {
+      writing.current = false;
       setSaving(false);
       setProblem(
         (error as { code?: string } | null)?.code === "changed"

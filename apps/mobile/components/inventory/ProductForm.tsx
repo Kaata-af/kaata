@@ -1,15 +1,5 @@
-import { Ionicons } from "@expo/vector-icons";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import {
-  Keyboard,
-  Platform,
-  Pressable,
-  StyleSheet,
-  Text,
-  View,
-  type TextInputInstance,
-} from "react-native";
-import { colors } from "../../lib/colors";
+import { Keyboard, Platform, StyleSheet, Text, View, type TextInputInstance } from "react-native";
 import {
   amountLabelWithCurrency,
   getCurrentCurrencyCode,
@@ -29,7 +19,7 @@ import { unitSuggestions } from "../../lib/inventory-units";
 import { parsePrice, productSuggestions, stockProblem } from "../../lib/inventory-view";
 import { sameProductCode } from "../../lib/product-barcode";
 import { countOf, say } from "../../lib/stock-text";
-import { radius, space, TOUCH_MIN, typography } from "../../lib/tokens";
+import { space, typography } from "../../lib/tokens";
 import { transactionCopy } from "../../lib/transaction-copy";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { CurrencySelector } from "../CurrencySelector";
@@ -44,7 +34,7 @@ import { ScreenHeader } from "../SettingsScreen";
 import { useSheetMotionPreference } from "../SheetBackdrop";
 import { SheetSurface } from "../SheetSurface";
 import { useDraftDismissal } from "../useDraftDismissal";
-import { Heading, p, useLocaleText } from "./parts";
+import { Chip, Heading, p, useLocaleText } from "./parts";
 
 type Extra = "opening" | "cost" | "sizes" | "sku" | "low" | "category";
 const extras: readonly Extra[] = ["opening", "cost", "sizes", "sku", "low", "category"];
@@ -53,6 +43,8 @@ const tooLong = (value: string, most: number) => Array.from(value).length > most
 const amount = (milli?: number) => (milli ? formatQuantity(milli) : "");
 /** The number pad opens over a form that stands still. */
 const FIELD_STANDS_MS = 60;
+/** The sheet itself has to have arrived first. */
+const SHEET_STANDS_MS = 320;
 
 /** Name, price, done. Everything else waits as a word that unfolds its field. */
 export function ProductForm({
@@ -62,6 +54,7 @@ export function ProductForm({
   initialName,
   initialSku,
   offerSizes,
+  start,
   close,
 }: {
   inventory: Inventory;
@@ -72,6 +65,8 @@ export function ProductForm({
   initialSku?: string;
   /** The caller can go on to the sizes of the product that was just added. */
   offerSizes?: boolean;
+  /** What somebody came here to write. Its number pad opens by itself. */
+  start?: "cost";
   close: (saved?: ProductInput, id?: string, sizes?: boolean) => void;
 }) {
   const { c, rtl, row, dir, locale } = useLocaleText();
@@ -94,7 +89,7 @@ export function ProductForm({
   }));
   const [form, setForm] = useState(initial);
   const [open, setOpen] = useState<ReadonlySet<Extra>>(
-    () => new Set(extras.filter((extra) => !!initial[extra])),
+    () => new Set(extras.filter((extra) => !!initial[extra] || extra === start)),
   );
   const [errors, setErrors] = useState<Partial<Record<Field, string>>>({});
   const [problem, setProblem] = useState("");
@@ -144,13 +139,18 @@ export function ProductForm({
 
   // A word that was tapped is there to be filled in, so its field opens at once.
   const fields = useRef<Partial<Record<Field, TextInputInstance | null>>>({});
-  const [asked, setAsked] = useState<Field>();
+  const [asked, setAsked] = useState<Field | undefined>(start);
+  const arriving = useRef(!!start);
   useEffect(() => {
     if (!asked) return;
-    const timer = setTimeout(() => {
-      fields.current[asked]?.focus();
-      setAsked(undefined);
-    }, FIELD_STANDS_MS);
+    const timer = setTimeout(
+      () => {
+        arriving.current = false;
+        fields.current[asked]?.focus();
+        setAsked(undefined);
+      },
+      arriving.current ? SHEET_STANDS_MS : FIELD_STANDS_MS,
+    );
     return () => clearTimeout(timer);
   }, [asked]);
   const unfold = (extra: Extra) => {
@@ -190,8 +190,10 @@ export function ProductForm({
     form.unit.trim() ? `${label} · ${say(locale, "per", { unit: form.unit.trim() })}` : label;
   const counted = (label: string) => (form.unit.trim() ? `${label} · ${form.unit.trim()}` : label);
 
+  /** Two fast taps come before the button has turned itself off. */
+  const writing = useRef(false);
   const save = async () => {
-    if (saving || photo.busy || duplicate || !inventory.canManage) return;
+    if (writing.current || photo.busy || duplicate || !inventory.canManage) return;
     const name = form.name.trim(),
       unit = form.unit.trim(),
       sku = form.sku.trim(),
@@ -240,12 +242,14 @@ export function ProductForm({
             : base.sizes.map(({ price_minor: _, ...size }) => size),
       }),
     };
+    writing.current = true;
     setSaving(true);
     setProblem("");
     try {
       const id = await inventory.saveProduct(input, base, photo.draft);
       close(input, id, form.sizes);
     } catch (error) {
+      writing.current = false;
       setSaving(false);
       setProblem(
         (error as { code?: string } | null)?.code === "changed"
@@ -334,7 +338,7 @@ export function ProductForm({
       <>
         <FormField label={c.category} {...field("category")} maxLength={120} />
         {categories.length > 0 && (
-          <View style={[s.chips, row, s.below]}>
+          <View style={[p.chips, row, s.below]}>
             {categories.map((value) => (
               <Chip
                 key={value}
@@ -410,7 +414,7 @@ export function ProductForm({
             />
             {!base && (
               <>
-                <View accessibilityRole="radiogroup" style={[s.chips, row, s.below]}>
+                <View accessibilityRole="radiogroup" style={[p.chips, row, s.below]}>
                   {units.map((value) => (
                     <Chip
                       key={value}
@@ -457,7 +461,7 @@ export function ProductForm({
             {waiting.length > 0 && (
               <>
                 <Heading title={c.ifYouLike} />
-                <View style={[s.chips, row]}>
+                <View style={[p.chips, row]}>
                   {waiting.map((extra) => (
                     <Chip
                       key={extra}
@@ -516,60 +520,10 @@ export function ProductForm({
   );
 }
 
-function Chip({
-  label,
-  icon,
-  chosen,
-  radio,
-  disabled,
-  onPress,
-}: {
-  label: string;
-  icon?: "add" | "checkmark";
-  chosen?: boolean;
-  radio?: boolean;
-  disabled?: boolean;
-  onPress: () => void;
-}) {
-  const { row } = useLocaleText();
-  return (
-    <Pressable
-      accessibilityRole={radio ? "radio" : "button"}
-      accessibilityState={radio ? { checked: !!chosen, disabled } : { selected: chosen, disabled }}
-      disabled={disabled}
-      onPress={onPress}
-      style={({ pressed }) => [s.chip, row, chosen && s.chosen, pressed && p.pressed]}
-    >
-      {icon && (
-        <Ionicons
-          name={icon}
-          size={16}
-          color={chosen ? colors.textEmphasis : colors.textSubtle}
-          accessible={false}
-        />
-      )}
-      <Text style={[p.body, chosen && s.chosenText]}>{label}</Text>
-    </Pressable>
-  );
-}
-
 const s = StyleSheet.create({
   content: { padding: space.lg, paddingBottom: space.xl },
   first: { alignItems: "flex-start", gap: space.md },
   price: { ...typography.heading, fontFamily: typography.numRow.fontFamily, minHeight: 56 },
-  chips: { flexWrap: "wrap", gap: space.sm },
   below: { marginTop: -space.sm, marginBottom: space.xl },
-  chip: {
-    minHeight: TOUCH_MIN - 4,
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 4,
-    paddingHorizontal: space.md,
-    borderRadius: radius.pill,
-    borderWidth: 1,
-    borderColor: colors.borderDefault,
-  },
-  chosen: { borderColor: colors.textEmphasis, borderWidth: 1.5 },
-  chosenText: { fontFamily: typography.labelBold.fontFamily, color: colors.textEmphasis },
   next: { marginTop: space.md },
 });

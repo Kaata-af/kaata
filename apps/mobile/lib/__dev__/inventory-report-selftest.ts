@@ -87,17 +87,24 @@ const values = buildInventoryReport({
   products: [archived, unknown, negative, product, other],
 });
 assert.equal(values.rows.length, 4);
-assert.deepEqual(values.totals, ["Subtotal   1,440 AFN", "Total   1.13 USD"]);
-assert.ok(values.subtitle.includes(inventoryReportCopy.en.partial));
+assert.deepEqual(values.totals, ["Total   1,440 AFN", "Total   1.13 USD"]);
+// It says how many are missing from the sum, and why.
+const plain = (text: string) => text.replace(/[\u2066-\u2069]/g, "");
+assert.match(plain(values.subtitle), /Not counted: 1 product with no purchase cost/);
+assert.match(plain(values.subtitle), /Not counted: 1 product below zero/);
 assert.deepEqual(values.rows.find(([key]) => key.startsWith(product.name))?.slice(1), [
   "8 kg",
   "180 AFN",
   "1,440 AFN",
 ]);
 assert.ok(values.rows.some((row) => row[1] === "-0.5 kg" && row[3] === "—"));
-assert.deepEqual(buildInventoryReport({ ...input, kind: "value", products: [unknown] }).totals, [
-  "Subtotal   — AFN",
-]);
+// Where nothing is known there is no sum, and no dash that explains nothing.
+assert.deepEqual(buildInventoryReport({ ...input, kind: "value", products: [unknown] }).totals, []);
+assert.equal(
+  buildInventoryReport({ ...input, kind: "value", products: [{ ...carton, cost_minor: 18000 }] })
+    .rows[0][1],
+  "1 carton + 177 piece",
+);
 const large = { ...product, on_hand_milli: 999999500, cost_minor: 999999999999 };
 assert.deepEqual(inventoryValues([large]), [
   { currency: "AFN", valueMinor: null, incomplete: true },

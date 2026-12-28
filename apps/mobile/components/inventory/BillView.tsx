@@ -13,7 +13,7 @@ import { EntrySaveBar } from "../EntrySaveBar";
 import { FormField, LTR_INPUT } from "../FormField";
 import { SheetScrollView } from "../PageSheet";
 import { ScreenHeader } from "../SettingsScreen";
-import { IconButton, p, Stepper, useLocaleText, type IconName } from "./parts";
+import { IconButton, p, Segments, Stepper, useLocaleText, type IconName } from "./parts";
 
 export type BillLine = {
   key: string;
@@ -266,22 +266,7 @@ function Line({
       {open && (
         <View style={s.editor}>
           {!!line.sizes?.length && (
-            <View accessibilityRole="radiogroup" style={[s.sizes, row]}>
-              {line.sizes.map((size) => {
-                const selected = size.id === line.sizeId;
-                return (
-                  <Pressable
-                    key={size.id}
-                    accessibilityRole="radio"
-                    accessibilityState={{ checked: selected }}
-                    onPress={() => onSize(size.id)}
-                    style={[s.size, selected && s.sizeSelected]}
-                  >
-                    <Text style={[s.sizeText, selected && s.sizeTextSelected]}>{size.name}</Text>
-                  </Pressable>
-                );
-              })}
-            </View>
+            <Segments options={line.sizes} value={line.sizeId ?? ""} onChange={onSize} />
           )}
           <View style={[s.fields, row]}>
             <View>
@@ -410,22 +395,6 @@ const s = StyleSheet.create({
   },
   closed: { minHeight: 60, alignItems: "center", gap: 10, paddingVertical: 10 },
   editor: { gap: space.md },
-  sizes: { gap: 2, padding: 3, borderRadius: radius.md, backgroundColor: colors.bgMuted },
-  size: {
-    flex: 1,
-    minHeight: 40,
-    alignItems: "center",
-    justifyContent: "center",
-    paddingHorizontal: 4,
-    borderRadius: radius.md - 3,
-  },
-  sizeSelected: {
-    backgroundColor: colors.bgDefault,
-    borderWidth: 1,
-    borderColor: colors.borderEmphasis,
-  },
-  sizeText: { ...typography.label, color: colors.textSubtle, textAlign: "center" },
-  sizeTextSelected: { ...typography.labelBold, color: colors.textEmphasis },
   fields: { alignItems: "flex-start", flexWrap: "wrap", gap: space.md },
   label: {
     fontSize: 13,
