@@ -43,6 +43,7 @@ function fixture(
   }: { legacy?: boolean; restoring?: boolean; direct?: boolean; intent?: string } = {},
 ) {
   const hooks = uiHooks();
+  const spoken: string[] = [];
   const routes: any[] = [],
     joins: any[] = [],
     currencySelections: any[] = [],
@@ -120,6 +121,7 @@ function fixture(
       ActivityIndicator: "Spinner",
       KeyboardAvoidingView: "KeyboardFrame",
       Platform: { OS: platform },
+      AccessibilityInfo: { announceForAccessibility: (message: string) => spoken.push(message) },
       StyleSheet: { create: (value: unknown) => value },
     },
     "react-native-safe-area-context": { SafeAreaView: "SafeAreaView" },
@@ -133,7 +135,13 @@ function fixture(
     "../../lib/auth": { getSessionJWT: async () => "synthetic-jwt" },
     "../../lib/colors": { colors: {} },
     "../../lib/contacts-merge": {
-      mergeContactSections: () => ({ sections: [], deviceTruncated: false }),
+      mergeContactSections: () => ({
+        sections: [{
+          key: "recent", titleKey: "personAdd.section.recent",
+          data: [{ kind: "app", person: candidate }],
+        }],
+        deviceTruncated: false,
+      }),
       splitSearchQuery: () => ({ first: "", last: "", phoneDigits: "" }),
     },
     "../../lib/contacts-sync": {
@@ -233,6 +241,7 @@ function fixture(
     meta,
     routes,
     joins,
+    spoken,
     currencySelections,
     formatted,
     render,
@@ -317,6 +326,31 @@ async function main() {
       );
       f.hooks.unmount();
     }
+  for (const platform of ["android", "ios"]) {
+    const f = fixture(platform, true, { direct: true, intent: "accept" });
+    await f.flush();
+    const contact = () => nodes(f.hooks.tree).find((node) =>
+      node.type === "Pressable" &&
+      nodes(node.props.children).some((child) => child.props.children === "Saved person"),
+    )!;
+    f.failJoin(new errors.TabApiError(409, "shared_account_pending", "Not ready"));
+    contact().props.onPress();
+    await f.flush();
+    const screen = nodes(f.hooks.tree);
+    const alert = screen.find((node) => node.props.children === "tab.group.pending")!;
+    assert.ok(alert && screen.indexOf(alert) < screen.findIndex((n) => n.type === "ScrollView"),
+      "The refusal stays in view above the scrolling contacts");
+    assert.equal(alert.props.accessibilityRole, "alert");
+    assert.equal(alert.props.accessibilityLiveRegion, "assertive");
+    assert.deepEqual(f.spoken, platform === "ios" ? ["tab.group.pending"] : []);
+    const pending = f.deferJoin();
+    contact().props.onPress();
+    await f.flush();
+    assert.ok(!nodes(f.hooks.tree).some((node) => node.props.children === "tab.group.pending"));
+    pending.resolve();
+    await f.flush();
+    f.hooks.unmount();
+  }
   for (const [direct, intent, opensPicker] of [
     [true, "accept", true],
     [true, undefined, false],

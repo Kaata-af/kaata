@@ -42,6 +42,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import {
+  AccessibilityInfo,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -230,6 +231,12 @@ export default function TabJoinScreen() {
   // on screen so the user can change their answer and retry.
   const [pickError, setPickError] = useState<string | null>(null);
   const [phoneError, setPhoneError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (stage === "pick" && pickError && Platform.OS === "ios") {
+      AccessibilityInfo.announceForAccessibility(pickError);
+    }
+  }, [stage, pickError]);
 
   // Kaata half of the pick stage: every kaata's facts (null = not read yet),
   // which planCurrency sorts into matching / switchable / locked. The ref
@@ -632,7 +639,7 @@ export default function TabJoinScreen() {
       }
       // Land on the picker for THIS kaata whichever stage the tap came from:
       // the suggestion card and the list are both there to change the answer
-      // or retry, and the message renders under them.
+      // or retry. Keep the reason visible even far down the contact list.
       setVaultId(target.vaultId);
       setStage("pick");
       setContactsAttempt((n) => n + 1);
@@ -830,6 +837,7 @@ export default function TabJoinScreen() {
       : splitName(c.name);
     if (!fn) {
       // A nameless entry (number only): let the user name it.
+      setPickError(null);
       setFirstName("");
       setLastName("");
       setPhone(c.phone ?? "");
@@ -1184,6 +1192,15 @@ export default function TabJoinScreen() {
         style={{ flex: 1 }}
         behavior={Platform.OS === "ios" ? "padding" : undefined}
       >
+        {stage === "pick" && pickError ? (
+          <Text
+            style={[styles.fieldError, styles.pickError, textDir(isRTL)]}
+            accessibilityRole="alert"
+            accessibilityLiveRegion="assertive"
+          >
+            {pickError}
+          </Text>
+        ) : null}
         <ScrollView
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
@@ -1341,6 +1358,7 @@ export default function TabJoinScreen() {
                             // Another kaata is another list: the declined
                             // suggestion may be right for this one.
                             setDeclinedSuggestion(false);
+                            setPickError(null);
                             setVaultId(v.id);
                           }}
                           accessibilityRole="button"
@@ -1473,6 +1491,7 @@ export default function TabJoinScreen() {
                         variant="secondary"
                         onPress={() => {
                           setCreating(false);
+                          setPickError(null);
                           setPhoneError(null);
                         }}
                       />
@@ -1485,7 +1504,11 @@ export default function TabJoinScreen() {
                       <TextInput
                         style={[styles.search, textDir(isRTL)]}
                         value={query}
-                        onChangeText={setQuery}
+                        onFocus={() => setPickError(null)}
+                        onChangeText={(value) => {
+                          setPickError(null);
+                          setQuery(value);
+                        }}
                         placeholder={t("tab.join.searchContacts")}
                         placeholderTextColor={colors.textMuted}
                         accessibilityLabel={t("tab.join.searchContacts")}
@@ -1561,12 +1584,6 @@ export default function TabJoinScreen() {
                   )}
                 </View>
               )}
-
-              {pickError ? (
-                <Text style={[styles.fieldError, textDir(isRTL)]} accessibilityLiveRegion="polite">
-                  {pickError}
-                </Text>
-              ) : null}
             </View>
           ) : null}
         </ScrollView>
@@ -1939,6 +1956,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.bgDefault,
   },
   inputError: { borderColor: colors.danger, backgroundColor: "rgba(220, 38, 38, 0.04)" },
+  pickError: { paddingHorizontal: 16, paddingBottom: 8 },
   fieldError: {
     fontSize: 12,
     fontFamily: fonts.sansMedium,
