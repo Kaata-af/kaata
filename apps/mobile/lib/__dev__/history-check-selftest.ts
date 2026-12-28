@@ -468,6 +468,10 @@ async function exercise(dir: string) {
     await db.setAppMeta(marker, "downloading");
     await assert.rejects(insertHistory(vault, key, checkpoint, recovered), /history_deferred/);
     assert.equal(one("SELECT 1 FROM event_log WHERE event_id=?", wire.event_id), undefined);
+    // The tally moved above has a debounced sweep of its own. It may release this marker,
+    // so let it finish first.
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    await sweep(vault, true);
     await db.setAppMeta(marker, "applying");
     await insertHistory(vault, key, checkpoint, recovered);
     sql.exec("INSERT INTO entries SELECT * FROM edited; DROP TABLE edited");
