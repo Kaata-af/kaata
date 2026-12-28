@@ -1,8 +1,19 @@
+import {
+  convertMilli,
+  originalFactor,
+  readSizeFields,
+  stockKey,
+  validateSizes,
+  validFactor,
+  type InventorySize,
+  type SizeFields,
+} from "./inventory-units";
 import type { TransactionRecord } from "./transaction-model";
 
 // Quantities are integer thousandths, prices are hundredths of a major unit.
 // A line snapshots the price used on that day, independent of future price edits.
-export type StockLine = {
+export type StockLine = SizeFields & {
+  cost_factor?: number;
   product_id: string;
   qty_milli: number;
   unit_minor: number;
@@ -10,6 +21,7 @@ export type StockLine = {
   unit_cost_minor?: number;
 };
 export type ProductInput = {
+  sizes?: InventorySize[];
   name: string;
   sku: string;
   unit: string;
@@ -21,7 +33,7 @@ export type ProductInput = {
   low_milli: number;
   archived: boolean;
 };
-export type AdjustmentInput = {
+export type AdjustmentInput = SizeFields & {
   product_id: string;
   delta_milli: number;
   note: string;
@@ -50,7 +62,8 @@ export type InventoryRow = InventoryRecord & {
   server?: InventoryRecord;
 };
 export type Product = Extract<InventoryRow, { kind: "product" }> & { on_hand_milli: number };
-export type Movement = {
+export type Movement = SizeFields & {
+  source_milli?: number;
   kind: "opening" | "adjustment" | "sale" | "purchase" | "private" | "shared";
   id: string;
   product_id: string;
@@ -105,19 +118,28 @@ export function stockLines(value: unknown, includeCost = false): StockLine[] {
     if (
       !line ||
       !uuid(line.product_id) ||
-      seen.has(line.product_id) ||
+      seen.has(stockKey(line)) ||
       !quantity(line.qty_milli) ||
       !line.qty_milli ||
       !money(line.unit_minor) ||
-      (includeCost && line.unit_cost_minor !== undefined && !money(line.unit_cost_minor))
+      (includeCost &&
+        ((line.unit_cost_minor !== undefined && !money(line.unit_cost_minor)) ||
+          (line.cost_factor !== undefined &&
+            (!line.size_id ||
+              line.unit_cost_minor === undefined ||
+              !validFactor(line.cost_factor))) ||
+          (line.size_id && line.unit_cost_minor !== undefined && !line.cost_factor)))
     )
       throw new Error("Invalid stock line");
-    seen.add(line.product_id);
+    seen.add(stockKey(line));
     return {
       product_id: line.product_id,
       qty_milli: line.qty_milli,
       unit_minor: line.unit_minor,
-      ...(includeCost && line.unit_cost_minor !== undefined && { unit_cost_minor: line.unit_cost_minor }),
+      ...readSizeFields(line, line.qty_milli),
+      ...(includeCost && line.cost_factor !== undefined && { cost_factor: line.cost_factor }),
+      ...(includeCost &&
+        line.unit_cost_minor !== undefined && { unit_cost_minor: line.unit_cost_minor }),
     };
   });
 }
@@ -130,8 +152,7 @@ export function stockTotal(lines: readonly StockLine[]): number {
   // Round each line half up before summing. Leave out-of-range totals to the
   // amount control so a large sale can still be entered at a negotiated price.
   let total = BigInt(0);
-  for (const line of lines)
-    total += extendedStockMinor(line.qty_milli, line.unit_minor);
+  for (const line of lines) total += extendedStockMinor(line.qty_milli, line.unit_minor);
   return total > BigInt(Number.MAX_SAFE_INTEGER) ? Infinity : Number(total);
 }
 
@@ -160,6 +181,7 @@ export function inventoryRecord(value: unknown, allowLocal = false): InventoryRe
       archived,
     } = r;
     if (
+      !validateSizes(r) ||
       !field(name, 100, true) ||
       !field(sku, 50) ||
       sku.trim() !== sku ||
@@ -177,6 +199,15 @@ export function inventoryRecord(value: unknown, allowLocal = false): InventoryRe
     return {
       ...key,
       kind: r.kind,
+      ...(r.sizes && {
+        sizes: r.sizes.map(({ id, name, factor, price_minor, retired }) => ({
+          id,
+          name,
+          factor,
+          ...(price_minor !== undefined && { price_minor }),
+          ...(retired && { retired }),
+        })),
+      }),
       name,
       sku,
       unit,
@@ -203,7 +234,13 @@ export function inventoryRecord(value: unknown, allowLocal = false): InventoryRe
     )
       throw new Error("Invalid adjustment");
     return {
-      ...key, kind: r.kind, product_id, delta_milli, note, date,
+      ...key,
+      kind: r.kind,
+      product_id,
+      delta_milli,
+      note,
+      date,
+      ...readSizeFields(r, delta_milli),
       ...(undoes_adjustment_id && { undoes_adjustment_id }),
     };
   }
@@ -266,6 +303,10 @@ export function inventoryView(
   function add(m: Movement) {
     const product = catalog.get(m.product_id);
     if (!product) return;
+    if (product.sizes || m.size_id) {
+      m.source_milli = m.delta_milli;
+      m.delta_milli = convertMilli(m.delta_milli, m.size_factor ?? originalFactor(product));
+    }
     const next = product.on_hand_milli + m.delta_milli;
     if (!Number.isSafeInteger(next))
       throw new Error("Inventory quantity exceeds safe integer range");
@@ -295,6 +336,7 @@ export function inventoryView(
         product_id: r.product_id,
         date: r.date,
         delta_milli: r.delta_milli,
+        ...readSizeFields(r, r.delta_milli),
         note: r.note,
         status: r.status,
         ...(r.undoes_adjustment_id && { undoesAdjustmentId: r.undoes_adjustment_id }),
@@ -307,6 +349,7 @@ export function inventoryView(
           id: r.id,
           product_id: line.product_id,
           date: r.date,
+          ...readSizeFields(line, line.qty_milli),
           delta_milli: r.direction === "out" ? -line.qty_milli : line.qty_milli,
           note: "",
           status: r.status,
@@ -322,6 +365,7 @@ export function inventoryView(
         id: t.id,
         product_id: line.product_id,
         date: t.date,
+        ...readSizeFields(line, line.qty_milli),
         delta_milli: t.kind === "sale" ? -line.qty_milli : line.qty_milli,
         note: t.note,
         status: row.status ?? "saved",

@@ -1,5 +1,5 @@
 import { isMetal } from "./receipt-method";
-import { saleCost, type CostCatalog } from "./sale-cost";
+import { CostRemainder, saleCost, type CostCatalog } from "./sale-cost";
 import { transactionDay } from "./transaction-date";
 import {
   isIncome,
@@ -517,6 +517,7 @@ export function deriveCashBook(
       });
     }
   }
+  const dailyCosts = new Map<string, CostRemainder>();
   for (const draft of transactions) {
     if (draft.date <= date && draft.currency === currency) {
       if (needsReview(draft)) transactionProblem = true;
@@ -534,7 +535,9 @@ export function deriveCashBook(
       const current = day(tx.date);
       current.sales += BigInt(tx.amount_minor);
       if (costCatalog && current.soldCost !== null) {
-        const { cost, estimated } = saleCost(tx, costCatalog);
+        const remainder = dailyCosts.get(tx.date) ?? new CostRemainder();
+        dailyCosts.set(tx.date, remainder);
+        const { cost, estimated } = saleCost(tx, costCatalog, remainder);
         current.soldCost = cost === null ? null : current.soldCost + cost;
         current.estimatedCost ||= estimated;
       }

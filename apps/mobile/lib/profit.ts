@@ -1,5 +1,5 @@
 import type { StockLine } from "./inventory-model";
-import { saleCost, type CostCatalog } from "./sale-cost";
+import { CostRemainder, saleCost, type CostCatalog } from "./sale-cost";
 
 /** One record of the books. A hawala's commission is income with its ID. */
 export type ProfitRow = {
@@ -11,6 +11,7 @@ export type ProfitRow = {
 };
 
 const nothing = {
+  remainder: new CostRemainder(),
   sales: 0n,
   unknown: 0n,
   unknownSales: 0,
@@ -35,7 +36,7 @@ export function profitOf(
   catalog?: CostCatalog,
   before: typeof nothing = nothing,
 ) {
-  const total = { ...before };
+  const total = { ...before, remainder: Object.assign(new CostRemainder(), before.remainder) };
   for (const row of rows) {
     const amount = BigInt(row.amount_minor);
     if (row.hawalaId) total.commission += amount;
@@ -47,7 +48,11 @@ export function profitOf(
       if (!row.stock?.length) continue;
       // Leave the bill out: its typed lines have no cost of their own, like a
       // sale without products, but its products still do.
-      const { cost, estimated } = saleCost({ currency: row.currency, stock: row.stock }, catalog);
+      const { cost, estimated } = saleCost(
+        { currency: row.currency, stock: row.stock },
+        catalog,
+        total.remainder,
+      );
       if (cost === null) {
         total.unknown += amount;
         total.unknownSales++;

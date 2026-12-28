@@ -1,8 +1,9 @@
+import { readSizeFields, type SizeFields } from "./inventory-units";
 import { stockLines, stockSource, stockTotal, type StockLine } from "./inventory-model";
 import { isReceiptMethod, type ReceiptMethod } from "./receipt-method";
 import type { HLC } from "./hlc";
 
-export type BillItem = { name: string; qty_milli: number; unit_minor: number; product_id?: string };
+export type BillItem = SizeFields & { name: string; qty_milli: number; unit_minor: number; product_id?: string };
 export type Bill = {
   number?: string;
   checkout_id?: string;
@@ -176,14 +177,16 @@ function saleBill(bill: Bill, amount: number, stock?: StockLine[]): Bill {
     billSubtotal(bill.items) - bill.discount_minor !== amount
   )
     throw new Error("Invalid bill");
-  const items = bill.items.map(({ name, qty_milli, unit_minor, product_id }) => {
+  const items = bill.items.map(({ name, qty_milli, unit_minor, product_id,...fields }) => {
+    const size=readSizeFields(fields,qty_milli);
+    if(size.size_id&&!product_id)throw new Error("Missing product");
     if (!text(name, 100) || !name.trim()) throw new Error("Invalid bill item");
     if (
       product_id !== undefined &&
       (typeof product_id !== "string" || !transactionUUID.test(product_id))
     )
       throw new Error("Invalid product");
-    return { name, qty_milli, unit_minor, ...(product_id ? { product_id } : {}) };
+    return { name, qty_milli, unit_minor,...size, ...(product_id ? { product_id } : {}) };
   });
   const products = items.filter((line) => !!line.product_id);
   if (
@@ -192,7 +195,7 @@ function saleBill(bill: Bill, amount: number, stock?: StockLine[]): Bill {
       const product = stock?.[index];
       return (
         !product ||
-        line.product_id !== product.product_id ||
+        line.product_id !== product.product_id || line.size_id!==product.size_id || line.size_factor!==product.size_factor || line.size!==product.size ||
         line.qty_milli !== product.qty_milli ||
         line.unit_minor !== product.unit_minor
       );
