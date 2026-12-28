@@ -1,34 +1,25 @@
-# Kaata 3.0.1 store artwork
+# Kaata 3.2.0 store artwork
 
-The upload manifest targets Android 111 and iOS 73. The renderer builds promotional layouts from Kaata's source and fictional data. The UI reference is `f64e75373a8320123046b18b1cd5862af506cf6b`. These are simulated screens.
+The six images show balances in afghanis and dollars, one customer's running balance, the tally calculator, a sales bill, the cash book and an offline tally. The Play feature graphic uses the same Home capture as the first panel.
 
-The six panels show the Kaata home screen, the customer ledger, the tally calculator, recurring entries awaiting review, optional app lock, and personal reminders. The Home example shows AFN 22,850 net across 25,850 to collect and 3,000 to pay. The bar below the balance represents two currencies.
+## Capture sources
 
-The campaign uses short Dari captions, larger previews and soft light drawn from the balance card. The Google Play feature graphic pairs the current home screen with an offline ledger example. The launcher icon stays unchanged. The app UI uses Kaata's Dari copy, Vazirmatn, JetBrains Mono and Ionicons. Green and cherry retain their collect and pay meanings. Side-aligned black controls sit on the physical right in the Dari layouts.
+The [source images](captures/3.2.0/) come from the 3.2.0 Android release bundle, build 116 at commit `9c37abbf7ed362c569e54c7c523af7439694f0a1`. The names, shop, items and transactions are fictional. The app was set to Dari with the Solar Hijri calendar.
 
-The medium iPhone uses a Dynamic Island. The large Face ID iPhone uses a notch.
-
-## Source references
-
-- `apps/mobile/components/HomeBalanceSummary.tsx`, `BalanceCardGlass.tsx`, `PersonRow.tsx`, `HomeTabBar.tsx` and `KaataBookIcon.tsx`
-- `apps/mobile/app/person/[id].tsx`, `CustomerNoteCard.tsx`, and `TallyFlowSummary.tsx`
-- `apps/mobile/app/entry/new.tsx`, `EntryCalculator.tsx`, and `lib/calculator.ts`
-- `apps/mobile/app/recurring.tsx`, `RecurringEditor.tsx` and `lib/recurring-copy.ts`
-- `apps/mobile/components/AppLockGate.tsx`, `AppLockBackground.tsx`, and `ReminderEditor.tsx`
-- `apps/mobile/lib/colors.ts`, `fonts.ts`, and the Dari catalog in `i18n.ts`
+Three emulator viewports provide separate phone, Android tablet and iPad layouts. The renderer preserves each app image's aspect ratio, replaces the system bars, and adds device frames and Dari captions. Both Apple phone sizes use the phone capture. Both Android tablet sizes use the same 9∶16 composition. The Apple layouts represent the shared app UI for iOS build 77. They were captured on Android.
 
 ## Export
 
-Run from the repository root:
+From the repository root run
 
 ```
 node docs/store-assets/render-store-assets.js
 node docs/store-assets/build-upload-manifest.js
 ```
 
-The optional lead-image variant uses «دفتر حساب، همیشه رایگان» for the free ledger. Run `node docs/store-assets/render-store-assets.js --free-forever` to create six review images in `.generated/free-forever/` and a `free-forever.html` gallery. Use the standard upload manifests when submitting assets, since Google advises against price and promotional content in screenshots and Apple advises keeping prices out of screenshots. [Google Play screenshot guidance](https://support.google.com/googleplay/android-developer/answer/9866151#screenshots) · [App Review Guidelines 2.3.7](https://developer.apple.com/app-store/review/guidelines/#accurate-metadata)
+The renderer uses local Playwright and Chrome. It checks the caption text, fonts, image loading and frame boundaries. Check the app content in the PNGs visually, including the language, status bars, balance figures and presence of ads. Review both `.generated/contact-sheet-apple.png` and `.generated/contact-sheet-play.png` before uploading.
 
-The installed bundled Playwright and Chrome render local files only. The exporter checks fonts, images, unexpected Latin text and visible text overflow/clipping, then guarantees opaque 8-bit RGB PNG output. The manifest builder verifies all 36 screenshots and the Play feature graphic, exact dimensions, absence of transparency chunks, image hashes and renderer proof. Review galleries, contact sheets and detailed diagnostics are under ignored `.generated/`.
+The manifest builder verifies the dimensions, renderer hashes and opaque 8-bit RGB encoding for all 36 screenshots and the Play feature graphic. The build identifiers describe the captured release and stay fixed when app development continues.
 
 | Destination         | Size        | Folder / Apple display type         |
 | ------------------- | ----------- | ----------------------------------- |
@@ -40,4 +31,4 @@ The installed bundled Playwright and Chrome render local files only. The exporte
 | iPhone legacy large | 1284 x 2778 | `iphone-6.5` / `APP_IPHONE_65`      |
 | iPad                | 2048 x 2732 | `ipad-13` / `APP_IPAD_PRO_3GEN_129` |
 
-`play-screenshots-manifest.json` and `apple-screenshots-manifest.json` contain the ordered upload sets. `store-upload-manifest.json` records their hashes, dimensions and provenance. The artwork is Dari, with `en-US` as the existing primary listing locale. The [3.0.0 search metadata](store-search-metadata-3.0.0.json) is retained as a historical reference. The 3.0.1 release preserves the existing store descriptions and updates the release notes.
+`play-screenshots-manifest.json` and `apple-screenshots-manifest.json` contain the ordered upload sets. `store-upload-manifest.json` records their hashes, dimensions and provenance. The artwork is Dari, with `en-US` as the existing primary listing locale. The [3.0.0 search metadata](store-search-metadata-3.0.0.json) is retained as a historical reference.

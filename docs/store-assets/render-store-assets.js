@@ -220,6 +220,11 @@ async function inspect(page) {
         overflow.push({ content, controls, issue: "controls overlap content" });
       }
     }
+    const capture = document.querySelector(".store-device .capture")?.getBoundingClientRect();
+    const indicator = document.querySelector(".home-indicator")?.getBoundingClientRect();
+    if (capture && indicator && capture.bottom > indicator.top + 1) {
+      overflow.push({ issue: "system indicator overlaps captured app" });
+    }
     const images = [...document.images]
       .filter((image) => !image.complete || !image.naturalWidth)
       .map((image) => image.currentSrc || image.src);
@@ -270,12 +275,12 @@ function galleryHtml(items, contactSheet = false) {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>تصاویر فروشگاه کاتا</title><style>
 *{box-sizing:border-box}body{margin:0;padding:32px;background:#f4f6f9;color:#202124;font-family:Tahoma,sans-serif}
-h1{font-size:24px;margin:0 0 24px}.grid{display:grid;grid-template-columns:repeat(${contactSheet ? 4 : "auto-fit"},${contactSheet ? "1fr" : "minmax(230px,1fr)"});gap:20px}
-figure{margin:0;background:white;padding:10px;border:1px solid #e1e4e8;border-radius:12px}
+h1{font-size:24px;margin:0 0 24px}.grid{display:grid;grid-template-columns:repeat(${contactSheet ? 6 : "auto-fit"},${contactSheet ? "1fr" : "minmax(230px,1fr)"});gap:20px}
+figure.feature{grid-column:span 3}figure{margin:0;background:white;padding:10px;border:1px solid #e1e4e8;border-radius:12px}
 img{display:block;width:100%;height:auto}figcaption{padding:12px 2px 2px;font-size:13px;color:#5f6368;text-align:center}a{color:inherit;text-decoration:none}
 </style><h1>تصاویر فروشگاه کاتا</h1><div class="grid">${items
     .map(
-      (item, index) => `<figure><a href="${escapeHtml(imagePath(item.png))}"><img
+      (item, index) => `<figure class="${item.kind}"><a href="${escapeHtml(imagePath(item.png))}"><img
 src="${escapeHtml(imagePath(item.png))}" alt="تصویر ${index + 1}"></a><figcaption>
 ${index + 1} · <span dir="ltr">${item.width} × ${item.height}</span></figcaption></figure>`,
     )
@@ -283,14 +288,7 @@ ${index + 1} · <span dir="ltr">${item.width} × ${item.height}</span></figcapti
 }
 
 function previewHtml(items) {
-  const titles = {
-    home: "حساب مشتری‌ها",
-    "person-detail": "جزئیات حساب",
-    "add-entry": "ثبت قرض و پرداخت",
-    recurring: "ثبت‌های تکراری",
-    "app-lock": "قفل اختیاری برنامه",
-    reminder: "یادآوری حساب",
-  };
+  const titles = Object.fromEntries(require("./store-design.js").panels.map((p) => [p.slug, p.head]));
   return `<!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>تصاویر تازهٔ کاتا</title><style>
@@ -309,8 +307,11 @@ img{display:block;width:318px;height:auto}figcaption{padding:14px 8px;font-size:
 
 async function makeReviews(browser, items) {
   await fs.writeFile(path.join(GENERATED, "index.html"), galleryHtml(items));
-  for (const kind of ["phone", "tablet"]) {
-    const group = items.filter((item) => item.kind === kind);
+  for (const [kind, platforms] of Object.entries({
+    apple: ["iphone", "iphone-legacy", "ipad"],
+    play: ["play-phone", "tablet-7", "tablet-10", "play"],
+  })) {
+    const group = items.filter((item) => platforms.includes(item.platform));
     if (!group.length) continue;
     const html = path.join(GENERATED, `contact-sheet-${kind}.html`);
     await fs.writeFile(html, galleryHtml(group, true));

@@ -84,13 +84,15 @@ const d = (n) => `calc(var(--k)*${n}px)`;
 const dIb = (n) => `calc(var(--k)*(${n}px + var(--ib)))`;
 
 // ---- status bar (iOS-ish) ----
-const statusBar = (dark = false) => {
+const statusBar = (dark = false, offline = false) => {
   const c = dark ? brand.white : "#000000";
   return `<div class="sbar" style="color:${c}">
     <span class="sb-time">9:41</span>
     <span class="sb-right">
-      <svg viewBox="0 0 24 14" width="30" height="17" fill="${c}"><rect x="0" y="8" width="4" height="6" rx="1"/><rect x="6" y="5" width="4" height="9" rx="1"/><rect x="12" y="2.5" width="4" height="11.5" rx="1"/><rect x="18" y="0" width="4" height="14" rx="1"/></svg>
-      <svg viewBox="0 0 24 18" width="26" height="19" fill="none" stroke="${c}" stroke-width="2" stroke-linecap="round"><path d="M2 6.5a15 15 0 0 1 20 0"/><path d="M5.5 10a10 10 0 0 1 13 0"/><path d="M9 13.5a5 5 0 0 1 6 0"/><circle cx="12" cy="16.5" r="1.1" fill="${c}" stroke="none"/></svg>
+      ${offline
+        ? `<svg viewBox="0 0 24 24" width="25" height="25" fill="${c}"><path d="M2 4l2 0 3 6h5L9 1h3l6 9h3c4 0 4 4 0 4h-3l-6 9H9l3-9H7l-3 6H2l1-8z"/></svg>`
+        : `<svg viewBox="0 0 24 14" width="30" height="17" fill="${c}"><rect x="0" y="8" width="4" height="6" rx="1"/><rect x="6" y="5" width="4" height="9" rx="1"/><rect x="12" y="2.5" width="4" height="11.5" rx="1"/><rect x="18" y="0" width="4" height="14" rx="1"/></svg>
+      <svg viewBox="0 0 24 18" width="26" height="19" fill="none" stroke="${c}" stroke-width="2" stroke-linecap="round"><path d="M2 6.5a15 15 0 0 1 20 0"/><path d="M5.5 10a10 10 0 0 1 13 0"/><path d="M9 13.5a5 5 0 0 1 6 0"/><circle cx="12" cy="16.5" r="1.1" fill="${c}" stroke="none"/></svg>`}
       <span class="sb-bat"><span class="sb-batbody" style="border-color:${c}"><span class="sb-batfill" style="background:${c}"></span></span><span class="sb-batnub" style="background:${c}"></span></span>
     </span>
   </div>`;

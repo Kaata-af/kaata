@@ -2,7 +2,6 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { createHash } = require("node:crypto");
-const { expo } = require("../../apps/mobile/app.json");
 const { formats, panels } = require("./store-design.js");
 const root = __dirname;
 const repo = path.resolve(root, "../..");
@@ -86,14 +85,14 @@ write("apple-screenshots-manifest.json", {
 });
 write("store-upload-manifest.json", {
   schema: 1,
-  version: expo.version,
-  androidCode: expo.android.versionCode,
-  iosBuild: expo.ios.buildNumber,
-  sourceReference: "f64e75373a8320123046b18b1cd5862af506cf6b",
+  version: "3.2.0",
+  androidCode: 116,
+  iosBuild: "77",
+  sourceReference: "9c37abbf7ed362c569e54c7c523af7439694f0a1",
   contentLanguage: "fa-AF",
   storeLocale: "en-US",
   provenance:
-    "Source-faithful promotional compositions using fictional data; not native device captures.",
+    "Build 116 Android emulator captures with fictional shop data, Dari captions and platform frames. Apple layouts use the same app captures with replacement system bars.",
   featureGraphic,
   screenshotCount,
   allPassed: true,
