@@ -229,6 +229,7 @@ CREATE INDEX idx_tally_notes_relationship ON tally_notes(vault_id,relationship_i
   const failMove = new Set<string>();
   let fetchCount = 0,
     beforeFetch: (() => void) | null = null,
+    waitForNetwork: Promise<void> | null = null,
     cloudAllowed = true;
   const remote: Array<{
     vault_id: string;
@@ -360,6 +361,7 @@ CREATE INDEX idx_tally_notes_relationship ON tally_notes(vault_id,relationship_i
           assert.equal(url, "https://trusted.example/v1/vaults", "never use imported backend URL");
           assert.equal(options.headers.Authorization, `Bearer ${currentJWT}`);
           beforeFetch?.();
+          await waitForNetwork;
           return { ok: cloudAllowed, json: async () => ({ vaults: remote }) };
         },
       },
@@ -447,6 +449,12 @@ CREATE INDEX idx_tally_notes_relationship ON tally_notes(vault_id,relationship_i
     },
     onFetch: (fn: () => void) => {
       beforeFetch = fn;
+    },
+    /** The server answers only after the returned function is called. */
+    holdNetwork: () => {
+      let answer!: () => void;
+      waitForNetwork = new Promise<void>((resolve) => (answer = resolve));
+      return answer;
     },
     denyCloud: () => {
       cloudAllowed = false;
@@ -734,6 +742,75 @@ async function unsentHawalas() {
     broken.close();
   }
 }
+/** Android keeps the process when Kaata is left with the back button. Opening it again runs
+ *  the start once more, in the middle of whatever a backup was doing. */
+async function startDuringBackupWork() {
+  const EXPORT = "kaata.personal.export.db",
+    RECEIPT = "kaata.personal.restore.json";
+  const source = fixture("start-during-copy", ACCOUNT);
+  source.seed();
+  const start = (f: typeof source) => f.module.finishPendingPersonalBackupRestore();
+  const until = async (seen: () => boolean) => {
+    for (let turn = 0; turn < 1000 && !seen(); turn++) await new Promise((done) => setTimeout(done, 5));
+    assert.ok(seen(), "the backup work reached the server");
+  };
+
+  const answerCopy = source.holdNetwork();
+  const copying = source.module.createPersonalBackupSnapshot();
+  await until(() => source.fetchCount === 1);
+  assert.equal(await start(source), false, "a copy waiting for the server does not stop the start");
+  await errorCode(() => source.module.createPersonalBackupSnapshot(), "busy");
+  answerCopy();
+  const copy = await copying;
+  assert.equal(await start(source), false, "a finished copy in use does not stop the start");
+  ok(source.exists(EXPORT), "the start leaves the copy in use alone");
+  const bytes = copy.file.bytesSync() as Uint8Array;
+  copy.dispose();
+  ok(!source.exists(EXPORT), "the copy is still removed by its owner");
+  writeFileSync(path.join(source.dir, EXPORT), "left over");
+  assert.equal(await source.boot(), false);
+  ok(!source.exists(EXPORT), "a cold start still clears a left over copy");
+
+  const target = fixture("start-during-restore", ACCOUNT);
+  const answerRestore = target.holdNetwork();
+  const staging = target.module.stagePersonalBackupRestore(bytes).then(() => target.close());
+  await until(() => target.fetchCount === 1);
+  let started = false;
+  const waiting = start(target).then((restored: boolean) => {
+    started = true;
+    return restored;
+  });
+  await new Promise((done) => setTimeout(done, 30));
+  ok(!started, "the start waits for a restore that is still being prepared");
+  answerRestore();
+  await staging;
+  assert.equal(await waiting, true, "the start then installs the prepared restore");
+  ok(target.rows("SELECT * FROM entries").length === 1, "the restored tally is there");
+  ok(!target.exists(RECEIPT), "nothing stays pending after it");
+
+  const refused = fixture("start-during-refused-restore", ACCOUNT);
+  const answerRefusal = refused.holdNetwork();
+  const refusal = errorCode(
+    () => refused.module.stagePersonalBackupRestore(bytes),
+    "ownershipUnavailable",
+  );
+  await until(() => refused.fetchCount === 1);
+  const afterRefusal = start(refused);
+  refused.denyCloud();
+  answerRefusal();
+  await refusal;
+  assert.equal(await afterRefusal, false, "a refused restore lets the start go on");
+
+  const both = fixture("two-starts", ACCOUNT);
+  await both.module.stagePersonalBackupRestore(bytes);
+  await both.close();
+  assert.deepEqual(
+    await Promise.all([start(both), start(both)]),
+    [true, false],
+    "two starts at once install a restore once",
+  );
+  ok(both.rows("SELECT * FROM entries").length === 1, "two starts keep the restored tally");
+}
 async function upgradeMediaQueue() {
   // Portable backups deliberately omit attachments. A device upgrade, on
   // the other hand, must preserve the complete outbox, including retries.
@@ -820,6 +897,7 @@ async function upgradeMediaQueue() {
 }
 
 async function main() {
+  await startDuringBackupWork();
   await upgradeMediaQueue();
   await billPreviews();
   await unsentHawalas();

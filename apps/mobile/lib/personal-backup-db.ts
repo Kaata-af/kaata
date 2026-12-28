@@ -207,7 +207,9 @@ type CatalogRow = {
   tbl_name: string;
   sql: string | null;
 };
-let running = false;
+/** Android keeps this process when Kaata is left with the back button, so a later start
+ *  can meet a copy or a restore that still goes on. */
+let running: { restore: boolean; ended: Promise<void> } | null = null;
 let exportHeld = false;
 function fail(code: PersonalBackupErrorCode): never {
   throw new PersonalBackupError(code);
@@ -276,9 +278,10 @@ function tableDefinition(sql: string | null, omittedColumns: string[] = []): str
     options: tokens.slice(end + 1),
   });
 }
-async function exclusive<T>(work: () => Promise<T>): Promise<T> {
+async function exclusive<T>(work: () => Promise<T>, restore = false): Promise<T> {
   if (running || exportHeld) fail("busy");
-  running = true;
+  let end!: () => void;
+  running = { restore, ended: new Promise<void>((resolve) => (end = resolve)) };
   try {
     return await work();
   } catch (error) {
@@ -292,7 +295,8 @@ async function exclusive<T>(work: () => Promise<T>): Promise<T> {
     ).cause = error;
     throw wrapped;
   } finally {
-    running = false;
+    running = null;
+    end();
   }
 }
 async function open(name: string): Promise<DB> {
@@ -1670,7 +1674,7 @@ export async function stagePersonalBackupRestore(
       remove(RECEIPT_SCRATCH);
       throw error;
     }
-  });
+  }, true);
 }
 function readReceipt(): Receipt {
   if (file(RECEIPT).size > 4096) fail("invalid");
@@ -1718,6 +1722,11 @@ function rollbackParked(): void {
 }
 /** Called before the singleton DB is opened, including headless boot. No getDb. */
 export async function finishPendingPersonalBackupRestore(): Promise<boolean> {
+  const pending = () => file(RECEIPT).exists || file(PARKED).exists;
+  while (running && (running.restore || pending())) await running.ended;
+  // Without a restore there is nothing to finish, and a copy that is still being made needs its
+  // own file. It must not keep Kaata from opening either: it can wait long for a weak connection.
+  if ((running || exportHeld) && !pending()) return false;
   return exclusive(async () => {
     removeDatabase(EXPORT);
     if (!file(RECEIPT).exists) {
@@ -1820,5 +1829,5 @@ export async function finishPendingPersonalBackupRestore(): Promise<boolean> {
       }
       throw error;
     }
-  });
+  }, true);
 }
