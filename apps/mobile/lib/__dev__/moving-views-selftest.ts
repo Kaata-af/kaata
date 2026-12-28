@@ -8,8 +8,9 @@
 // hidden word came back in the moment a saved form closed.
 // https://github.com/software-mansion/react-native-screens/issues/5202
 //
-// So a View that only sometimes fades, hides or refuses touches says collapsable={false}.
-// Pressable and Animated.View always do.
+// So a View that only sometimes fades, hides or refuses touches says collapsable={false}, and
+// so does everything that hands its props to one, such as KeyboardAvoidingView: the account
+// page did this when its account was deleted.
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -20,6 +21,14 @@ const FIXED = new Set([
   "components/FlowComparison.tsx",
   "components/SharedAccountBadge.tsx",
   "components/SponsorBanner.tsx",
+]);
+
+/** These always have a native view of their own. Every other element is looked at. */
+const OWN = new Set([
+  "Pressable", "Text", "TextInput", "Image", "ScrollView", "FlatList", "SectionList",
+  "SafeAreaView", "LinearGradient", "Switch", "Animated.View", "Animated.Text",
+  "Animated.ScrollView", "Ionicons", "MaterialIcons", "SheetScrollView", "Button",
+  "CalculatorTextInput", "EntryActionPair", "SheetKeyboardAvoidingView",
 ]);
 
 // What makes a View a parent of its own: ReactCommon/…/view/ViewShadowNode.cpp.
@@ -115,7 +124,12 @@ function movingViews(file: string, source: string): string[] {
 
   const moving: string[] = [];
   (function visit(node: ts.Node) {
-    if (ts.isJsxOpeningElement(node) && text(node.tagName) === "View") {
+    if (
+      (ts.isJsxOpeningElement(node) ||
+        // A View without children has nothing to move.
+        (ts.isJsxSelfClosingElement(node) && text(node.tagName) !== "View")) &&
+      !OWN.has(text(node.tagName))
+    ) {
       let pinned = false;
       const found = none();
       for (const attribute of node.attributes.properties) {
@@ -156,6 +170,8 @@ assert.equal(check(`<View style={busy ? s.gone : s.row}><A /></View>`), 1);
 assert.equal(check(`<View style={{ opacity: busy ? 0.5 : 1 }}><A /></View>`), 1);
 assert.equal(check(`<View pointerEvents={busy ? "none" : "auto"}><A /></View>`), 1);
 assert.equal(check(`<View accessibilityElementsHidden={busy}><A /></View>`), 1);
+assert.equal(check(`<Keyboard pointerEvents={busy ? "none" : "auto"}><A /></Keyboard>`), 1);
+assert.equal(check(`<Pressable style={busy && s.gone}><A /></Pressable>`), 0);
 assert.equal(check(`<View collapsable={false} style={busy && s.gone}><A /></View>`), 0);
 assert.equal(check(`<View style={[s.top, busy && s.gone]}><A /></View>`), 0);
 assert.equal(check(`<View pointerEvents="none" style={busy && s.gone}><A /></View>`), 0);

@@ -26,7 +26,7 @@ export function EntryActionPair({
 }) {
   // Keep money in on the physical left and money out on the right in every locale.
   return (
-    <View style={[s.row, style]} onLayout={onLayout}>
+    <View collapsable={false} style={[s.row, style]} onLayout={onLayout}>
       {(
         [
           ["in", incoming],

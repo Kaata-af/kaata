@@ -320,6 +320,7 @@ export default function AccountScreen() {
         backLabel={t("common.back")}
       />
       <KeyboardAvoidingView
+        collapsable={false}
         pointerEvents={deleting ? "none" : "auto"}
         style={{ flex: 1 }}
         behavior={Platform.OS === "ios" ? "padding" : undefined}

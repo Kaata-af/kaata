@@ -247,7 +247,11 @@ function AndroidKeyboardRoom({ style, children }: KeyboardViewProps) {
     };
   }, []);
   const madeRoom = !!room && (!room.height || room.tallest - room.height >= keyboard);
-  return <View style={[style, !madeRoom && { marginBottom: keyboard }]}>{children}</View>;
+  return (
+    <View collapsable={false} style={[style, !madeRoom && { marginBottom: keyboard }]}>
+      {children}
+    </View>
+  );
 }
 
 export function SheetKeyboardAvoidingView({
