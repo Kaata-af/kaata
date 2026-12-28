@@ -28,6 +28,7 @@
 import * as Application from "expo-application";
 import { Platform } from "react-native";
 
+import { BACKEND_URL_FALLBACK } from "../constants/env";
 import { getDb, withIsolatedLedgerWrite, type SQLiteTx } from "./db-tx";
 import type { SchemaGap } from "./db-schema";
 import { getAppMeta, setAppMeta } from "./db";
@@ -46,11 +47,10 @@ const FLUSH_TIMEOUT_MS = 5_000;
 
 // The crash outbox may itself be missing, or belong to a file that must
 // stay untouched. Send only a fixed reason and an optional migration number.
-export async function reportDatabaseStartFailure(installId: string | null, error: unknown) {
-  if (!installId) return;
+export function databaseStartReporter(installId: string | null, error: unknown) {
   const step = error instanceof Error && /^runMigration(\d{3}) failed/.exec(error.message);
   const last = String((error as { lastMigration?: unknown } | null)?.lastMigration ?? "");
-  await postBootReport(installId, {
+  const report = {
     stage: "init_db",
     name: "DatabaseInitializationError",
     message: step
@@ -58,14 +58,18 @@ export async function reportDatabaseStartFailure(installId: string | null, error
       : /^\d{3}$/.test(last)
         ? `Stopped after migration ${last}`
         : "Database initialization failed",
-  });
+  };
+  // A retry retains only the fixed report, never SQLite's error or query.
+  return async () => !!installId && postBootReport(installId, report);
 }
 
 async function postBootReport(installId: string, report: { stage: string; name: string; message: string }) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), FLUSH_TIMEOUT_MS);
   try {
-    await fetch(`${await getBackendUrl()}/v1/crash-reports`, {
+    // An incomplete database may be unable to read app_meta at all.
+    const base = await getBackendUrl().catch(() => BACKEND_URL_FALLBACK);
+    const response = await fetch(`${base}/v1/crash-reports`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       signal: controller.signal,
@@ -80,8 +84,11 @@ async function postBootReport(installId: string, report: { stage: string; name: 
         }],
       }),
     });
+    // A retired installation also gets HTTP 200, with accepted: 0.
+    return response.ok && (await response.json())?.accepted === 1;
   } catch {
     // Offline or unreadable. No retry writes to a database that failed to start.
+    return false;
   } finally {
     clearTimeout(timer);
   }

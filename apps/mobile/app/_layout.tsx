@@ -286,6 +286,7 @@ function RootLayoutContent() {
   // sequence can still finish its non-db side-effects (BackgroundCheckIn
   // skip, font load, etc.) even if we've decided to refuse to render.
   const [dbReady, setDbReady] = useState<boolean | null>(null);
+  const [dbReport, setDbReport] = useState<DatabaseReport | null>(null);
   // Non-null when quick_check found structural damage at boot: the file is
   // broken, not the schema, so restarting can never help. Drives the
   // recovery-capable prompt instead of the "close and reopen" one.
@@ -345,6 +346,7 @@ function RootLayoutContent() {
     setBootError(null);
     setDbCorrupt(null);
     setDbReady(null);
+    setDbReport(null);
     setAppReady(false);
     setLaunchNotificationsReady(false);
     setRestoreShown(false);
@@ -406,10 +408,7 @@ function RootLayoutContent() {
           if (stage === "install_id" && err instanceof IncompleteSchemaError) {
             setDbReady(false);
             aborted = true;
-            const id = getAppMetaSync("install_id");
-            void import("../lib/crash-report")
-              .then((cr) => cr.reportDatabaseStartFailure(id, err))
-              .catch(() => {});
+            setDbReport(startDatabaseReport(getAppMetaSync("install_id"), err));
             return undefined;
           }
           const be = toBootError(stage, err);
@@ -500,10 +499,8 @@ function RootLayoutContent() {
               message: corrupt.details.slice(0, 500),
             }),
           );
-        } else {
-          void import("../lib/crash-report")
-            .then((cr) => cr.reportDatabaseStartFailure(id, err))
-            .catch(() => {});
+        } else if (!aborted) {
+          setDbReport(startDatabaseReport(id, err));
         }
         // CRITICAL: do NOT flip dbReady=true. Migrations are append-only
         // and atomic per-migration (each runs inside withTransactionAsync),
@@ -956,7 +953,7 @@ function RootLayoutContent() {
     return dbCorrupt ? (
       <DbCorruptPrompt details={dbCorrupt} onRecovered={retryBoot} />
     ) : (
-      <DbInitFailedPrompt onRetry={retryBoot} />
+      <DbInitFailedPrompt onRetry={retryBoot} report={dbReport} />
     );
   }
   // D-BOOT-CRASH-DEFENSE: any captured fatal from a non-db stage. dbReady
@@ -1383,8 +1380,27 @@ function MigrationPrompt() {
 //     thing failed".
 //   - Added a support contact line so a user staring at this screen has
 //     somewhere to actually share a screenshot of the issue.
-function DbInitFailedPrompt({ onRetry }: { onRetry: () => void }) {
+// Keep the existing automatic attempt. Opening the screen or changing its
+// language must never send a second report.
+function startDatabaseReport(id: string | null, error: unknown) {
+  const sender = import("../lib/crash-report").then((cr) => cr.databaseStartReporter(id, error));
+  const send = () => sender.then((retry) => retry()).catch(() => false);
+  return { first: send(), send, canRetry: !!id };
+}
+type DatabaseReport = ReturnType<typeof startDatabaseReport>;
+
+function DbInitFailedPrompt({ onRetry, report }: { onRetry: () => void; report: DatabaseReport | null }) {
   const { locale, setLocale, b } = useBootCopy();
+  const [retry, setRetry] = useState<Promise<boolean> | null>(null);
+  const attempt = retry ?? report?.first;
+  const [sent, setSent] = useState<boolean | null>(null);
+  useEffect(() => {
+    let current = true;
+    void attempt?.then((accepted) => {
+      if (current) setSent(accepted);
+    });
+    return () => { current = false; };
+  }, [attempt]);
   return (
     <BootScreen>
       <View style={migrationStyles.card}>
@@ -1397,6 +1413,27 @@ function DbInitFailedPrompt({ onRetry }: { onRetry: () => void }) {
           {b(Platform.OS === "android" ? "reopenAndroid" : "reopenIos")}
         </Text>
         <View style={migrationStyles.spacer} />
+        {report && (
+          <>
+            <Text style={migrationStyles.body} accessibilityLiveRegion="polite">
+              {b(!report.canRetry ? "reportUnavailable" : sent === null ? "reportSending"
+                : sent ? "reportSent" : "reportUnconfirmed")}
+            </Text>
+            {report.canRetry && sent === false && (
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => {
+                  setSent(null);
+                  setRetry(report.send());
+                }}
+                style={({ pressed }) => [migrationStyles.button, pressed && { opacity: 0.85 }]}
+              >
+                <Text style={migrationStyles.buttonText}>{b("sendReason")}</Text>
+              </Pressable>
+            )}
+            <View style={migrationStyles.spacer} />
+          </>
+        )}
         <Text style={bootErrorStyles.support}>{b("contactRecurring", { SUPPORT_CONTACT })}</Text>
         <View style={migrationStyles.spacer} />
         {/* Android closes the app so the user reopens into a clean process.

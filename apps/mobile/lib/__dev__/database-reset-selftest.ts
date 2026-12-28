@@ -296,9 +296,11 @@ async function failedMigration() {
   let report: any;
   phone.server = (_method, endpoint, request) => {
     if (endpoint === "/v1/crash-reports") report = JSON.parse(String(request.body));
-    return {};
+    return { status: "ok", accepted: 1 };
   };
-  await lib("crash-report").reportDatabaseStartFailure(installId, boot.reason);
+  const { databaseStartReporter } = lib("crash-report");
+  const send = (id: string | null, error: unknown) => databaseStartReporter(id, error)();
+  assert.equal(await send(installId, boot.reason), true, "the server accepted this report");
   assert.equal(report.install_id, installId);
   assert.equal(report.reports[0].message, "Migration 001 failed");
   assert.ok(!JSON.stringify(report).includes("fixture refused stamp"));
@@ -313,7 +315,7 @@ async function failedMigration() {
   const upgradeId = await install.ensureInstallId();
   const error = await db.initDb({ installId: upgradeId }).catch((err: unknown) => err);
   assert.match(error.message, /^runMigration074 failed: .*fixture refused upgrade/);
-  await lib("crash-report").reportDatabaseStartFailure(upgradeId, error);
+  await send(upgradeId, error);
   assert.equal(report.install_id, upgradeId);
   assert.equal(report.reports[0].message, "Migration 074 failed");
   assert.ok(!JSON.stringify(report).includes("fixture refused upgrade"));
@@ -327,8 +329,24 @@ async function failedMigration() {
   const unnamedId = await install.ensureInstallId();
   const stopped = await db.initDb({ installId: unnamedId }).catch((err: unknown) => err);
   assert.match(stopped.message, /fixture refused unnamed/);
-  await lib("crash-report").reportDatabaseStartFailure(unnamedId, stopped);
+  const retry = databaseStartReporter(unnamedId, stopped);
+  await retry();
   assert.equal(report.reports[0].message, "Stopped after migration 065");
+  assert.ok(!JSON.stringify(report).includes("fixture refused unnamed"));
+  const accept = phone.server;
+  for (const response of [
+    undefined,
+    {},
+    { status: "ok", accepted: 0 },
+    new Response("unreadable"),
+    Response.json({ accepted: 1 }, { status: 500 }),
+  ]) {
+    phone.server = () => response;
+    assert.equal(await retry(), false, "no confirmation without acceptance");
+  }
+  phone.server = accept;
+  assert.equal(await send(null, stopped), false);
+  assert.equal(await retry(), true, "a later retry can succeed");
   assert.ok(!JSON.stringify(report).includes("fixture refused unnamed"));
   await close();
 }

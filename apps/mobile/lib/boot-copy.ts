@@ -11,6 +11,11 @@ const en = {
   openAppSettings: "Open app settings",
   closeKaata: "Close kaata",
   openDataFailed: "Couldn't open your Kaata data",
+  sendReason: "Send the reason",
+  reportUnavailable: "This phone couldn’t send the report.",
+  reportSending: "Sending the reason without customer data…",
+  reportSent: "Kaata received the report. No customer data was sent.",
+  reportUnconfirmed: "We couldn’t confirm delivery. You can send the reason again without customer data.",
   reopenAndroid: "Please close kaata from your recent apps and open it again.",
   reopenIos:
     "Please force-quit kaata (swipe up from the bottom and flick it away) and open it again.",
@@ -54,6 +59,11 @@ const fa: Record<BootKey, string> = {
   openAppSettings: "باز کردن تنظیمات کاتا",
   closeKaata: "بستن کاتا",
   openDataFailed: "داده‌های کاتای شما باز نشد",
+  sendReason: "فرستادن دلیل",
+  reportUnavailable: "این تلفون نتوانست گزارش را بفرستد.",
+  reportSending: "دلیل مشکل بدون معلومات مشتریان فرستاده می‌شود…",
+  reportSent: "کاتا گزارش را دریافت کرد. هیچ معلوماتی از مشتریان فرستاده نشد.",
+  reportUnconfirmed: "رسیدن گزارش تأیید نشد. می‌توانید دلیل مشکل را بدون معلومات مشتریان دوباره بفرستید.",
   reopenAndroid: "لطفاً کاتا را از برنامه‌های اخیر ببندید و دوباره باز کنید.",
   reopenIos:
     "لطفاً کاتا را به‌طور کامل ببندید (از پایین صفحه به بالا بکشید و آن را کنار بزنید) و دوباره باز کنید.",
@@ -95,6 +105,11 @@ const ps: Record<BootKey, string> = {
   openAppSettings: "د کاټې تنظیمات پرانیزئ",
   closeKaata: "کاټه وتړئ",
   openDataFailed: "ستاسو د کاټه معلومات پرانیستل نه شول",
+  sendReason: "لامل ولېږئ",
+  reportUnavailable: "دې موبایل راپور ونه شو لېږلی.",
+  reportSending: "د ستونزې لامل د پېرودونکو له معلوماتو پرته لېږل کېږي…",
+  reportSent: "کاټه راپور ترلاسه کړ. د پېرودونکو هېڅ معلومات ونه لېږل شول.",
+  reportUnconfirmed: "د راپور رسېدل تایید نه شول. د ستونزې لامل د پېرودونکو له معلوماتو پرته بیا لېږلی شئ.",
   reopenAndroid:
     "مهرباني وکړئ کاټه د وروستیو پرانیستل شوو اپونو له لېست څخه وتړئ او بیا یې پرانیزئ.",
   reopenIos:
