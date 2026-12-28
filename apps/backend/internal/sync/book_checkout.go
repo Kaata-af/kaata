@@ -45,10 +45,10 @@ func parseBookCheckout(raw []byte, checkout string) ([]checkoutChange, bool) {
 			return nil, false
 		}
 		for _, item := range in.Bill.Items {
-			if item.ProductID == "" || products[item.ProductID] {
+			if item.ProductID == "" || products[item.ProductID+item.SizeID] {
 				return nil, false
 			}
-			products[item.ProductID] = true
+			products[item.ProductID+item.SizeID] = true
 		}
 		ids[change.ID], mutations[in.MutationID], currencies[in.Currency] = true, true, true
 	}
@@ -75,7 +75,7 @@ func (h *Handler) BookCheckout(w http.ResponseWriter, r *http.Request) {
 		writeTransactionResponse(w, nil, errInvalidBill)
 		return
 	}
-	result, err := h.svc.bookCheckout(r.Context(), vault, claims.AccountID, claims.InstallID, checkout, changes)
+	result, err := h.svc.bookCheckout(unitsContext(r), vault, claims.AccountID, claims.InstallID, checkout, changes)
 	writeTransactionResponse(w, result, err)
 }
 

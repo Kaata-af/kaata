@@ -8,6 +8,7 @@ import (
 )
 
 type billItem struct {
+	sizeSnapshot
 	Name      string `json:"name"`
 	ProductID string `json:"product_id,omitempty"`
 	Quantity  int64  `json:"qty_milli"`
@@ -82,16 +83,16 @@ func (b *transactionBill) UnmarshalJSON(raw []byte) error {
 		var product *string
 		if !decodeBookObject(raw, map[string]any{
 			"name": &line.Name, "qty_milli": &line.Quantity, "unit_minor": &line.UnitMinor,
-			"product_id": &product,
-		}, "product_id") || !inventoryText(line.Name, 100, true) || line.Quantity < 1 || line.Quantity > maxInventoryMilli ||
+			"product_id": &product, "size": &line.Size, "size_id": &line.SizeID, "size_factor": &line.SizeFactor,
+		}, "product_id", "size", "size_id", "size_factor") || !line.valid(line.Quantity) || (product == nil && line.SizeID != "") || !inventoryText(line.Name, 100, true) || line.Quantity < 1 || line.Quantity > maxInventoryMilli ||
 			line.UnitMinor < 1 || line.UnitMinor > maxInventoryPrice {
 			return errInvalidBill
 		}
 		if product != nil {
-			if !ledgerUUID(*product) || seen[*product] {
+			if !ledgerUUID(*product) || seen[*product+line.SizeID] {
 				return errInvalidBill
 			}
-			seen[*product] = true
+			seen[*product+line.SizeID] = true
 			line.ProductID = *product
 		}
 	}
@@ -102,7 +103,7 @@ func (b *transactionBill) stock() stockLines {
 	var lines stockLines
 	for _, line := range b.Items {
 		if line.ProductID != "" {
-			lines = append(lines, stockLine{ProductID: line.ProductID, Quantity: line.Quantity, UnitMinor: line.UnitMinor})
+			lines = append(lines, stockLine{sizeSnapshot: line.sizeSnapshot, ProductID: line.ProductID, Quantity: line.Quantity, UnitMinor: line.UnitMinor})
 		}
 	}
 	return lines

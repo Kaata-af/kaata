@@ -280,6 +280,7 @@ const (
 
 // VaultListing is the shape returned by GET /v1/vaults.
 type VaultListing struct {
+	hasInventorySizes     bool
 	lastWeb               bool                       // Caller-only flag projected onto the list response.
 	CanAccessTransactions bool                       `json:"can_access_transactions"`
 	InventoryAccess       rolepolicy.InventoryAccess `json:"inventory_access"`
@@ -374,6 +375,8 @@ func (s *Service) list(ctx context.Context, accountID, installID string) ([]Vaul
 		         WHERE other.vault_id=v.vault_id AND other.revoked_at IS NULL
 		         AND (other.accepted_at IS NOT NULL OR other.invite_expires_at>NOW())
 		         AND (roles.own_entries_only OR roles.hide_totals OR roles.hide_members)),
+		       EXISTS(SELECT 1 FROM inventory_records sized WHERE sized.vault_id=v.vault_id AND sized.is_current
+		              AND sized.kind='product' AND sized.data ? 'sizes'),
 		       web.membership_id IS NOT NULL,
 		       `+workspaceProductSQL+`
 		  FROM vaults v
@@ -403,7 +406,7 @@ func (s *Service) list(ctx context.Context, accountID, installID string) ([]Vaul
 			&vl.MembersCount, &createdAt, &archivedAt, &vl.VaultEpoch,
 			&trustAnchorRaw, &vl.JoinedByInvite, &vl.AdminInviteEventID,
 			&vl.Visibility.OwnEntriesOnly, &vl.Visibility.HideTotals, &vl.Visibility.HideMembers, &vl.LimitedAccessActive,
-			&vl.lastWeb, &vl.WorkspaceProduct,
+			&vl.hasInventorySizes, &vl.lastWeb, &vl.WorkspaceProduct,
 		); err != nil {
 			return nil, fmt.Errorf("scan vault row: %w", err)
 		}

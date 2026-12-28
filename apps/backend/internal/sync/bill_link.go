@@ -64,7 +64,7 @@ func (h *Handler) LinkedBill(w http.ResponseWriter, r *http.Request) {
 	write := &billWrite{id: id, input: input}
 	in := PushInput{AccountID: claims.AccountID, Session: claims, VaultID: vault, DeviceID: claims.InstallID,
 		Events: []PushEvent{event}, bill: write}
-	result, err := h.svc.PushEvents(r.Context(), in)
+	result, err := h.svc.PushEvents(unitsContext(r), in)
 	if err == nil && write.saved.Revision == 0 {
 		err = errBillRejected
 		if len(result.Rejected) > 0 {

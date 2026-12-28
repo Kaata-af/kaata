@@ -76,6 +76,7 @@ func (v bookTransaction) withVisibleCosts(allowed bool) bookTransaction {
 		v.Stock = slices.Clone(v.Stock)
 		for i := range v.Stock {
 			v.Stock[i].UnitCostMinor = nil
+			v.Stock[i].CostFactor = 0
 		}
 	}
 	return v
@@ -203,7 +204,7 @@ func (h *Handler) BookTransactions(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	result, err := h.svc.bookTransactions(r.Context(), vault, claims.AccountID, claims.InstallID, id, after, input)
+	result, err := h.svc.bookTransactions(unitsContext(r), vault, claims.AccountID, claims.InstallID, id, after, input)
 	writeTransactionResponse(w, result, err)
 }
 
@@ -221,6 +222,10 @@ func writeTransactionResponse(w http.ResponseWriter, result any, err error) {
 		return
 	}
 	switch {
+	case errors.Is(err, errLegacyUnitVisibility):
+		httpx.ErrorCode(w, http.StatusForbidden, "visibility_restricted", err.Error())
+	case errors.Is(err, errLegacyUnitsWrite):
+		httpx.ErrorCode(w, http.StatusServiceUnavailable, "inventory_upgrade_required", err.Error())
 	case errors.Is(err, errBillPending):
 		httpx.ErrorCode(w, http.StatusServiceUnavailable, "bill_pending", err.Error())
 	case errors.Is(err, errBillCustomerMissing):
@@ -305,6 +310,11 @@ func (s *Service) bookTransactions(ctx context.Context, vault, account, device, 
 }
 
 func transactionInventoryRead(ctx context.Context, tx pgx.Tx, vault, account string) (bool, error) {
+	// A transaction_forbidden response makes 3.2.0 refuse unsent hawalas.
+	// The book visibility path keeps pending work and persists across restarts.
+	if err := checkLegacyUnits(ctx, tx, vault, errLegacyUnitVisibility); err != nil {
+		return false, err
+	}
 	access, err := inventoryPermissions(ctx, tx, vault, account, false, false)
 	if err != nil || access.grant != rolepolicy.InventoryLegacy {
 		return access.read, err

@@ -51,7 +51,7 @@ func (h *Handler) UndoInventoryAdjustment(w http.ResponseWriter, r *http.Request
 		httpx.ErrorCode(w, http.StatusBadRequest, "invalid_adjustment_undo", "invalid reversal details")
 		return
 	}
-	result, err := h.svc.undoInventoryAdjustment(r.Context(), vault, claims.AccountID, claims.InstallID, original, in)
+	result, err := h.svc.undoInventoryAdjustment(unitsContext(r), vault, claims.AccountID, claims.InstallID, original, in)
 	var undone *adjustmentAlreadyUndone
 	switch {
 	case err == nil:
@@ -100,6 +100,9 @@ func (s *Service) undoInventoryAdjustment(ctx context.Context, vault, account, d
 	access, err := inventoryPermissions(ctx, tx, vault, account,
 		slices.Contains(perms, rolepolicy.EntryCreate), slices.Contains(perms, rolepolicy.EntryAmend))
 	if err != nil {
+		return saved, err
+	}
+	if err := checkLegacyUnits(ctx, tx, vault, errInventoryDenied); err != nil {
 		return saved, err
 	}
 	if !access.manage {
@@ -155,7 +158,7 @@ func (s *Service) undoInventoryAdjustment(ctx context.Context, vault, account, d
 		if priorActor != account || saved.MutationID != in.MutationID {
 			return inventoryRecord{}, &adjustmentAlreadyUndone{id: saved.ID}
 		}
-		if !decodeBookObject(undoRaw, saved.fields(saved.Kind)) {
+		if !decodeBookObject(undoRaw, saved.fields(saved.Kind), "size", "size_id", "size_factor") {
 			return saved, errors.New("invalid stored adjustment reversal")
 		}
 		return saved, tx.Commit(ctx)
@@ -166,12 +169,12 @@ func (s *Service) undoInventoryAdjustment(ctx context.Context, vault, account, d
 	if err := gold.Require(ctx, tx, account); err != nil {
 		return saved, err
 	}
-	if !decodeBookObject(raw, saved.fields(saved.Kind)) {
+	if !decodeBookObject(raw, saved.fields(saved.Kind), "size", "size_id", "size_factor") {
 		return saved, errors.New("invalid stored adjustment")
 	}
-	var opening int64
-	err = tx.QueryRow(ctx, `SELECT (data->>'opening_milli')::bigint FROM inventory_records
-	 WHERE vault_id=$1::uuid AND kind='product' AND id=$2::uuid AND is_current`, vault, saved.ProductID).Scan(&opening)
+	var opening, factor int64
+	err = tx.QueryRow(ctx, `SELECT (data->>'opening_milli')::bigint,inventory_original_factor(data) FROM inventory_records
+	 WHERE vault_id=$1::uuid AND kind='product' AND id=$2::uuid AND is_current`, vault, saved.ProductID).Scan(&opening, &factor)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return saved, errStockProductMissing
 	}
@@ -179,7 +182,11 @@ func (s *Service) undoInventoryAdjustment(ctx context.Context, vault, account, d
 		return saved, err
 	}
 	if saved.DeltaMilli > 0 {
-		negative, err := undoLeavesNegativeStock(ctx, tx, vault, saved.ProductID, saved.Date, opening, saved.DeltaMilli)
+		removed := saved.DeltaMilli * factor
+		if saved.SizeFactor != 0 {
+			removed = saved.DeltaMilli * saved.SizeFactor
+		}
+		negative, err := undoLeavesNegativeStock(ctx, tx, vault, saved.ProductID, saved.Date, opening*factor, removed, factor)
 		if err != nil {
 			return saved, err
 		}
@@ -218,18 +225,18 @@ func (s *Service) undoInventoryAdjustment(ctx context.Context, vault, account, d
 
 // Use business-day closing stock, the same granularity as inventory history.
 // Detect an intervening shortfall even if later stock receipts replenished it.
-func undoLeavesNegativeStock(ctx context.Context, tx pgx.Tx, vault, product, date string, opening, removed int64) (bool, error) {
+func undoLeavesNegativeStock(ctx context.Context, tx pgx.Tx, vault, product, date string, opening, removed, factor int64) (bool, error) {
 	var negative bool
 	err := tx.QueryRow(ctx, `WITH moves AS (
-	  SELECT (data->>'date')::date AS day,(data->>'delta_milli')::bigint AS qty
+	  SELECT (data->>'date')::date AS day,(data->>'delta_milli')::bigint * COALESCE((data->>'size_factor')::bigint,$6::bigint) AS qty
 	    FROM inventory_records WHERE vault_id=$1::uuid AND is_current AND kind='adjustment' AND data->>'product_id'=$2
 	  UNION ALL
-	  SELECT (i.data->>'date')::date,(line->>'qty_milli')::bigint * CASE WHEN i.data->>'direction'='in' THEN 1 ELSE -1 END
+	  SELECT (i.data->>'date')::date,(line->>'qty_milli')::bigint * COALESCE((line->>'size_factor')::bigint,$6::bigint) * CASE WHEN i.data->>'direction'='in' THEN 1 ELSE -1 END
 	    FROM inventory_records i CROSS JOIN LATERAL jsonb_array_elements(i.data->'stock') line
 	    WHERE i.vault_id=$1::uuid AND i.is_current AND i.kind IN ('private','shared') AND i.data->>'voided'='false'
 	      AND line->>'product_id'=$2
 	  UNION ALL
-	  SELECT t.occurred_on,(line->>'qty_milli')::bigint * CASE WHEN t.kind='purchase' THEN 1 ELSE -1 END
+	  SELECT t.occurred_on,(line->>'qty_milli')::bigint * COALESCE((line->>'size_factor')::bigint,$6::bigint) * CASE WHEN t.kind='purchase' THEN 1 ELSE -1 END
 	    FROM book_transactions t CROSS JOIN LATERAL jsonb_array_elements(t.stock) line
 	    WHERE t.vault_id=$1::uuid AND t.is_current AND NOT t.deleted AND line->>'product_id'=$2
 	  UNION ALL SELECT $3::text::date,-$5::bigint
@@ -239,6 +246,6 @@ func undoLeavesNegativeStock(ctx context.Context, tx pgx.Tx, vault, product, dat
 	   SELECT day,$4::bigint+SUM(delta) OVER(ORDER BY day) AS closing FROM by_day
 	)
 	SELECT EXISTS(SELECT 1 FROM history WHERE day >= $3::text::date AND closing < 0)`,
-		vault, product, date, opening, removed).Scan(&negative)
+		vault, product, date, opening, removed, factor).Scan(&negative)
 	return negative, err
 }

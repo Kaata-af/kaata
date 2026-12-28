@@ -27,11 +27,14 @@ var (
 	errInvalidStock           = errors.New("invalid product lines")
 )
 
-// Stock uses thousandths of a product's fixed unit. A line price is a
+// Stock uses thousandths of the chosen size (original unit if absent).
+// A line price is a
 // snapshot in hundredths of the source transaction or tally currency.
 // The product's current suggested price never changes an existing line. The
 // optional unit cost is in the transaction's settlement currency.
 type stockLine struct {
+	sizeSnapshot
+	CostFactor    int64  `json:"cost_factor,omitempty"`
 	ProductID     string `json:"product_id"`
 	Quantity      int64  `json:"qty_milli"`
 	UnitMinor     int64  `json:"unit_minor"`
@@ -51,25 +54,29 @@ func (lines *stockLines) UnmarshalJSON(raw []byte) error {
 		line := &out[i]
 		if !decodeBookObject(item, map[string]any{
 			"product_id": &line.ProductID, "qty_milli": &line.Quantity, "unit_minor": &line.UnitMinor,
-			"unit_cost_minor": &line.UnitCostMinor,
-		}, "unit_cost_minor") || !ledgerUUID(line.ProductID) || seen[line.ProductID] ||
+			"unit_cost_minor": &line.UnitCostMinor, "cost_factor": &line.CostFactor,
+			"size_id": &line.SizeID, "size": &line.Size, "size_factor": &line.SizeFactor,
+		}, "unit_cost_minor", "cost_factor", "size_id", "size", "size_factor") ||
+			!ledgerUUID(line.ProductID) || seen[line.ProductID+line.SizeID] || !line.valid(line.Quantity) ||
+			(line.CostFactor != 0) != (line.SizeID != "" && line.UnitCostMinor != nil) ||
+			line.CostFactor < 0 || line.CostFactor > 1000000 ||
 			line.Quantity < 1 || line.Quantity > maxInventoryMilli ||
 			line.UnitMinor < 0 || line.UnitMinor > maxInventoryPrice ||
 			(line.UnitCostMinor != nil && (*line.UnitCostMinor < 0 || *line.UnitCostMinor > maxInventoryPrice)) {
 			return errInvalidStock
 		}
-		seen[line.ProductID] = true
+		seen[line.ProductID+line.SizeID] = true
 	}
 	*lines = out
 	return nil
 }
 
 func (a stockLine) sameMovement(b stockLine) bool {
-	return a.ProductID == b.ProductID && a.Quantity == b.Quantity && a.UnitMinor == b.UnitMinor
+	return a.sizeSnapshot == b.sizeSnapshot && a.ProductID == b.ProductID && a.Quantity == b.Quantity && a.UnitMinor == b.UnitMinor
 }
 
 func (a stockLine) equal(b stockLine) bool {
-	if !a.sameMovement(b) {
+	if !a.sameMovement(b) || a.CostFactor != b.CostFactor {
 		return false
 	}
 	if a.UnitCostMinor == nil || b.UnitCostMinor == nil {
@@ -89,13 +96,15 @@ func (lines stockLines) withPreviousCosts(previous stockLines) stockLines {
 		return lines
 	}
 	result := slices.Clone(lines)
-	costs := make(map[string]*int64, len(previous))
+	costs := make(map[string]stockLine, len(previous))
 	for _, line := range previous {
-		costs[line.ProductID] = line.UnitCostMinor
+		costs[line.ProductID+line.SizeID] = line
 	}
 	for i := range result {
 		if result[i].UnitCostMinor == nil {
-			result[i].UnitCostMinor = costs[result[i].ProductID]
+			old := costs[result[i].ProductID+result[i].SizeID]
+			result[i].UnitCostMinor = old.UnitCostMinor
+			result[i].CostFactor = old.CostFactor
 		}
 	}
 	return result
@@ -113,58 +122,67 @@ func checkStockProducts(ctx context.Context, tx pgx.Tx, vault string, lines, pre
 	for _, line := range lines {
 		ids = append(ids, line.ProductID)
 	}
-	rows, err := tx.Query(ctx, `SELECT id::text,(data->>'archived')::boolean FROM inventory_records
+	rows, err := tx.Query(ctx, `SELECT id::text,data FROM inventory_records
  WHERE vault_id=$1::uuid AND kind='product' AND is_current AND id=ANY($2::uuid[])`, vault, ids)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
-	products := make(map[string]bool, len(lines))
+	products := make(map[string]inventoryProduct, len(lines))
 	for rows.Next() {
 		var id string
-		var archived bool
-		if err = rows.Scan(&id, &archived); err != nil {
+		var product inventoryProduct
+		if err = rows.Scan(&id, &product); err != nil {
 			return err
 		}
-		products[id] = archived
+		products[id] = product
 	}
 	if err = rows.Err(); err != nil {
 		return err
 	}
+	seen := map[string]bool{}
 	for _, line := range lines {
-		archived, exists := products[line.ProductID]
+		product, exists := products[line.ProductID]
 		if !exists {
 			return errStockProductMissing
 		}
-		if archived {
-			retained := false
-			for _, old := range previous {
-				if old.ProductID == line.ProductID && old.Quantity == line.Quantity {
-					retained = true
-					break
-				}
+		key := line.ProductID + line.SizeID
+		if line.SizeID == "" {
+			key += product.original().ID
+		}
+		if seen[key] {
+			return errInventoryConflict
+		}
+		seen[key] = true
+		retained := false
+		for _, old := range previous {
+			if old.ProductID == line.ProductID && old.sizeSnapshot == line.sizeSnapshot && old.Quantity == line.Quantity {
+				retained = true
+				break
 			}
-			if !retained {
-				return errInventoryConflict
-			}
+		}
+		if (product.Archived && !retained) || !product.accepts(line, retained) {
+			return errInventoryConflict
 		}
 	}
 	return nil
 }
 
 type inventoryProduct struct {
-	Name         string `json:"name"`
-	SKU          string `json:"sku"`
-	Unit         string `json:"unit"`
-	Category     string `json:"category"`
-	Currency     string `json:"currency"`
-	PriceMinor   int64  `json:"price_minor"`
-	CostMinor    int64  `json:"cost_minor"`
-	OpeningMilli int64  `json:"opening_milli"`
-	LowMilli     int64  `json:"low_milli"`
-	Archived     bool   `json:"archived"`
+	Sizes        []inventorySize `json:"sizes,omitempty"`
+	Name         string          `json:"name"`
+	SKU          string          `json:"sku"`
+	Unit         string          `json:"unit"`
+	Category     string          `json:"category"`
+	Currency     string          `json:"currency"`
+	PriceMinor   int64           `json:"price_minor"`
+	CostMinor    int64           `json:"cost_minor"`
+	OpeningMilli int64           `json:"opening_milli"`
+	LowMilli     int64           `json:"low_milli"`
+	Archived     bool            `json:"archived"`
 }
 type inventoryAdjustment struct {
+	sizeSnapshot
 	ProductID  string `json:"product_id"`
 	DeltaMilli int64  `json:"delta_milli"`
 	Note       string `json:"note"`
@@ -204,13 +222,13 @@ func (v *inventoryFields) fields(kind string) map[string]any {
 	switch kind {
 	case "product":
 		v.inventoryProduct = new(inventoryProduct)
-		return map[string]any{"name": &v.Name, "sku": &v.SKU, "unit": &v.Unit,
+		return map[string]any{"sizes": &v.Sizes, "name": &v.Name, "sku": &v.SKU, "unit": &v.Unit,
 			"category": &v.Category, "currency": &v.Currency, "price_minor": &v.PriceMinor,
 			"cost_minor": &v.CostMinor, "opening_milli": &v.OpeningMilli,
 			"low_milli": &v.LowMilli, "archived": &v.Archived}
 	case "adjustment":
 		v.inventoryAdjustment = new(inventoryAdjustment)
-		return map[string]any{"product_id": &v.ProductID, "delta_milli": &v.DeltaMilli, "note": &v.Note, "date": &v.Date}
+		return map[string]any{"product_id": &v.ProductID, "size_id": &v.SizeID, "size": &v.Size, "size_factor": &v.SizeFactor, "delta_milli": &v.DeltaMilli, "note": &v.Note, "date": &v.Date}
 	case "private", "shared":
 		v.inventoryTally = new(inventoryTally)
 		return map[string]any{"direction": &v.Direction, "stock": &v.Stock, "date": &v.Date, "voided": &v.Voided}
@@ -231,12 +249,12 @@ func parseInventory(kind string, raw []byte) (inventoryInput, bool) {
 	}
 	fields["base_revision"] = &in.BaseRevision
 	fields["mutation_id"] = &in.MutationID
-	if !decodeBookObject(raw, fields) || !ledgerUUID(in.MutationID) ||
+	if !decodeBookObject(raw, fields, "sizes", "size", "size_id", "size_factor") || !ledgerUUID(in.MutationID) ||
 		in.BaseRevision < 0 || in.BaseRevision > maxJavaScriptSafeInteger {
 		return in, false
 	}
 	if kind == "product" {
-		return in, inventoryText(in.Name, 100, true) && inventoryText(in.SKU, 50, false) &&
+		return in, in.validSizes() && inventoryText(in.Name, 100, true) && inventoryText(in.SKU, 50, false) &&
 			strings.TrimSpace(in.SKU) == in.SKU && inventoryText(in.Unit, 20, true) && inventoryText(in.Category, 60, false) &&
 			currencyCodePattern.MatchString(in.Currency) && in.PriceMinor >= 0 && in.PriceMinor <= maxInventoryPrice &&
 			in.CostMinor >= 0 && in.CostMinor <= maxInventoryPrice &&
@@ -248,7 +266,7 @@ func parseInventory(kind string, raw []byte) (inventoryInput, bool) {
 		return in, false
 	}
 	if kind == "adjustment" {
-		return in, in.BaseRevision == 0 && ledgerUUID(in.ProductID) && in.DeltaMilli != 0 &&
+		return in, in.valid(in.DeltaMilli) && in.BaseRevision == 0 && ledgerUUID(in.ProductID) && in.DeltaMilli != 0 &&
 			in.DeltaMilli >= -maxInventoryMilli && in.DeltaMilli <= maxInventoryMilli && inventoryText(in.Note, 250, true)
 	}
 	// Deletions are generated only by the source record's database trigger.

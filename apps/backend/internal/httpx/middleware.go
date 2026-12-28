@@ -53,7 +53,7 @@ func CORS(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, If-None-Match, X-Kaata-Party, X-Kaata-Currencies, X-Kaata-Legacy-Currency, X-Kaata-Entry-Currency-Edit, X-Kaata-Tab-Recording, X-Kaata-Tab-One-Way, X-Kaata-Tab-Group, X-Kaata-Hawala, X-Kaata-Balance-Exchange, X-Kaata-Deletion-Grace")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, If-None-Match, X-Kaata-Party, X-Kaata-Currencies, X-Kaata-Legacy-Currency, X-Kaata-Entry-Currency-Edit, X-Kaata-Tab-Recording, X-Kaata-Tab-One-Way, X-Kaata-Tab-Group, X-Kaata-Hawala, X-Kaata-Balance-Exchange, X-Kaata-Deletion-Grace, X-Kaata-Inventory-Units")
 		if r.Method == http.MethodOptions {
 			if strings.HasPrefix(r.URL.Path, "/v1/admin/") {
 				// Without this the operator's browser asks before every single read,

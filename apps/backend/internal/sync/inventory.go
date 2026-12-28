@@ -21,11 +21,12 @@ import (
 )
 
 type inventoryPage struct {
-	TransactionStockMilli  *map[string]int64 `json:"transaction_stock_milli,omitempty"`
-	Records                []inventoryRecord `json:"records"`
-	HasMore                bool              `json:"has_more"`
-	Permissions            []string          `json:"permissions"`
-	SupportsAdjustmentUndo bool              `json:"supports_adjustment_undo"`
+	TransactionStockFactors *map[string]int64 `json:"transaction_stock_factors,omitempty"`
+	TransactionStockMilli   *map[string]int64 `json:"transaction_stock_milli,omitempty"`
+	Records                 []inventoryRecord `json:"records"`
+	HasMore                 bool              `json:"has_more"`
+	Permissions             []string          `json:"permissions"`
+	SupportsAdjustmentUndo  bool              `json:"supports_adjustment_undo"`
 }
 
 type inventoryRights struct {
@@ -97,7 +98,7 @@ func (h *Handler) Inventory(w http.ResponseWriter, r *http.Request) {
 			after = n
 		}
 	case http.MethodPut:
-		raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 16<<10))
+		raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
 		in, valid := parseInventory(kind, raw)
 		if err != nil || !valid || !ledgerUUID(id) {
 			httpx.ErrorCode(w, http.StatusBadRequest, "invalid_inventory", "invalid inventory details")
@@ -108,8 +109,16 @@ func (h *Handler) Inventory(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	result, err := h.svc.inventory(r.Context(), vault, claims.AccountID, claims.InstallID, kind, id, after, input)
+	var result any
+	var err error
+	if r.Method == http.MethodGet && r.URL.Query().Get("unit_check") == "1" {
+		result, err = h.svc.unitDevices(r.Context(), vault, claims.AccountID, claims.InstallID)
+	} else {
+		result, err = h.svc.inventory(unitsContext(r), vault, claims.AccountID, claims.InstallID, kind, id, after, input)
+	}
 	switch {
+	case errors.Is(err, errLegacyUnitsWrite):
+		httpx.ErrorCode(w, http.StatusServiceUnavailable, "inventory_upgrade_required", err.Error())
 	case errors.Is(err, gold.ErrRequired):
 		httpx.ErrorCode(w, http.StatusForbidden, gold.RequiredCode, err.Error())
 	case errors.Is(err, errInventoryConflict):
@@ -145,6 +154,12 @@ func (s *Service) inventory(ctx context.Context, vault, account, device, kind, i
 	permissions, err := bookPermissions(ctx, tx, vault, account, device, in != nil)
 	if err != nil {
 		return nil, err
+	}
+	if err := checkLegacyUnits(ctx, tx, vault, errInventoryDenied); err != nil {
+		return nil, err
+	}
+	if ctx.Value(legacyUnitsKey{}) == true && in != nil && in.inventoryProduct != nil && in.Sizes != nil {
+		return nil, errInventoryDenied
 	}
 	canEdit := slices.Contains(permissions, rolepolicy.EntryAmend)
 	canCreate := slices.Contains(permissions, rolepolicy.EntryCreate)
@@ -219,7 +234,7 @@ func readInventory(ctx context.Context, tx pgx.Tx, vault, account string, after 
 		if err := rows.Scan(&row.ID, &row.Kind, &row.Revision, &row.MutationID, &raw, &row.UndoesAdjustmentID); err != nil {
 			return page, err
 		}
-		if !decodeBookObject(raw, row.fields(row.Kind)) {
+		if !decodeBookObject(raw, row.fields(row.Kind), "sizes", "size", "size_id", "size_factor") {
 			return page, errors.New("invalid stored inventory data")
 		}
 		page.Records = append(page.Records, row)
@@ -234,13 +249,13 @@ func readInventory(ctx context.Context, tx pgx.Tx, vault, account string, after 
 	// Products still need correct on-hand counts without transaction access.
 	// Send only net units, never individual movements, prices, dates or notes.
 	// Return an explicit {} even when the last stock-linked sale was deleted.
-	var stock map[string]int64
-	err = tx.QueryRow(ctx, `SELECT COALESCE(jsonb_object_agg(product, net), '{}'::jsonb)
-	 FROM (SELECT line->>'product_id' AS product,
-	   SUM((line->>'qty_milli')::bigint * CASE WHEN kind='purchase' THEN 1 ELSE -1 END) AS net
-	   FROM book_transactions, jsonb_array_elements(stock) line
-	   WHERE vault_id=$1::uuid AND is_current AND NOT deleted AND stock <> '[]'::jsonb
-	   GROUP BY line->>'product_id') totals WHERE net<>0`, vault).Scan(&stock)
+	var stock, factors map[string]int64
+	err = tx.QueryRow(ctx, `SELECT COALESCE(jsonb_object_agg(product, net), '{}'::jsonb),
+ COALESCE(jsonb_object_agg(product,factor) FILTER(WHERE factor<>1),'{}'::jsonb)
+	 FROM inventory_transaction_totals($1) WHERE net<>0`, vault).Scan(&stock, &factors)
+	if len(factors) > 0 {
+		page.TransactionStockFactors = &factors
+	}
 	page.TransactionStockMilli = &stock
 	return page, err
 }
@@ -387,7 +402,7 @@ func saveInventory(ctx context.Context, tx pgx.Tx, vault, account, kind, id stri
 	case mutation == in.MutationID || revision != in.BaseRevision || kind == "adjustment":
 		return saved, false, errInventoryConflict
 	default:
-		if !decodeBookObject(oldData, previous.fields(kind)) {
+		if !decodeBookObject(oldData, previous.fields(kind), "sizes", "size", "size_id", "size_factor") {
 			return saved, false, errors.New("invalid stored inventory data")
 		}
 		if kind == "product" && (in.OpeningMilli != previous.OpeningMilli || in.Unit != previous.Unit) {
@@ -399,15 +414,15 @@ func saveInventory(ctx context.Context, tx pgx.Tx, vault, account, kind, id stri
 	}
 	switch kind {
 	case "adjustment":
-		err = checkStockProducts(ctx, tx, vault, stockLines{{ProductID: in.ProductID, Quantity: 1}}, nil)
+		err = checkStockProducts(ctx, tx, vault, stockLines{{ProductID: in.ProductID, Quantity: in.DeltaMilli, sizeSnapshot: in.sizeSnapshot}}, nil)
 	case "private", "shared":
 		var retained stockLines
 		if previous.inventoryTally != nil && previous.Direction == in.Direction {
 			retained = previous.Stock
 		}
 		err = checkStockProducts(ctx, tx, vault, in.Stock, retained)
-	default:
-		err = nil
+	case "product":
+		err = checkSizeChange(ctx, tx, vault, id, previous.inventoryProduct, in.inventoryProduct)
 	}
 	if err != nil {
 		return saved, false, err
