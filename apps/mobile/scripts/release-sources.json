@@ -34,6 +34,16 @@
     "version": "3.3.0",
     "commit": "b22d0251d35e5d77a14fff9c6df255859015cc5d",
     "androidCode": 118,
-    "iosBuild": "79"
+    "iosBuild": "79",
+    "android": {
+      "commit": "b22d0251d35e5d77a14fff9c6df255859015cc5d",
+      "sha256": "b14344c26a50cfe96561cb0e3bdd893e1c2a2cebb6079742e8c76d39826ade85",
+      "easBuildId": "01445fa7-43f9-4827-8063-a047b5fa92d2"
+    },
+    "ios": {
+      "commit": "b22d0251d35e5d77a14fff9c6df255859015cc5d",
+      "sha256": "c0865ce69034da9f00be9417047ab26d72f5c7a2a0262f2f1fa6f8b5e4468f52",
+      "easBuildId": "5a2cd57d-33b8-471d-82eb-ce7540cf0679"
+    }
   }
 ]
