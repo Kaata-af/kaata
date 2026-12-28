@@ -19,6 +19,7 @@ type Props = {
   targetWidth: number;
   label: string;
   amount: string;
+  amountsPending?: boolean;
   accessibilityLabel: string;
   accessibilityHint?: string;
   onPress: () => void;
@@ -38,6 +39,7 @@ export function BalanceFilterButton({
   targetWidth,
   label,
   amount,
+  amountsPending,
   accessibilityLabel,
   accessibilityHint,
   onPress,
@@ -104,7 +106,11 @@ export function BalanceFilterButton({
           <Text
             testID={ids.amount}
             accessible={false}
-            style={[styles.footerAmount, foreground && { color: foreground }]}
+            style={[
+              styles.footerAmount,
+              foreground && { color: foreground },
+              amountsPending && { opacity: 0.25 },
+            ]}
             numberOfLines={largeText ? undefined : 1}
             adjustsFontSizeToFit={!largeText}
             minimumFontScale={largeText ? undefined : 0.1}

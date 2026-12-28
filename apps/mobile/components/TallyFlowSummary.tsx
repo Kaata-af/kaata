@@ -38,6 +38,7 @@ export function TallyFlowSummary({
   filter = "all",
   onDirectionChange,
   interactionEnabled = true,
+  amountsPending = false,
 }: {
   summary: FlowSummary;
   isRTL: boolean;
@@ -46,6 +47,7 @@ export function TallyFlowSummary({
   filter?: "all" | TallyFlowDirection;
   onDirectionChange?: (direction: TallyFlowDirection) => void;
   interactionEnabled?: boolean;
+  amountsPending?: boolean;
 }) {
   const { fontScale } = useWindowDimensions();
   const largeText = fontScale > 1.3;
@@ -78,6 +80,7 @@ export function TallyFlowSummary({
         filter={filter}
         onDirectionChange={interactive}
         interactionEnabled={interactionEnabled}
+        amountsPending={amountsPending}
         carryoverNote={carryoverNote}
       />
     );
@@ -169,6 +172,7 @@ function TallyFlowFilterFooter({
   filter,
   onDirectionChange,
   interactionEnabled,
+  amountsPending,
   carryoverNote,
 }: {
   summary: FlowSummary;
@@ -177,6 +181,7 @@ function TallyFlowFilterFooter({
   filter: "all" | TallyFlowDirection;
   onDirectionChange: (direction: TallyFlowDirection) => void;
   interactionEnabled: boolean;
+  amountsPending: boolean;
   carryoverNote: ReactNode;
 }) {
   const { width: windowWidth, fontScale } = useWindowDimensions();
@@ -275,6 +280,7 @@ function TallyFlowFilterFooter({
                 compact ? t(received ? "person.action.iReceived" : "person.action.iGave") : label
               }
               amount={amount}
+              amountsPending={amountsPending}
               accessibilityLabel={`${label}, ${amount} ${currency}`}
               accessibilityHint={flowAccessibilityHint(direction, summary.carryover, selected)}
               onPress={() => {

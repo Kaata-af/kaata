@@ -1138,7 +1138,9 @@ async function main() {
     ledgerEvents.emitLedgerApplied(vaultId, "local");
     const first = waiting()[0];
     assert.ok(first, "covered Home schedules a delayed read");
-    ledgerEvents.emitLedgerApplied(vaultId, "remote");
+    let finishFirst!: () => void;
+    const previous = ledgerEvents.trackCustomerRead(new Promise<void>((done) => { finishFirst = done; }));
+    ledgerEvents.emitLedgerApplied(vaultId, "local");
     assert.equal(waiting().length, 1);
     assert.ok(!timers.has(first), "the latest change restarts the delay");
 
@@ -1146,6 +1148,10 @@ async function main() {
     const customer = ledgerEvents.trackCustomerRead(new Promise<void>((done) => { finish = done; }));
     await runTimers();
     assert.equal(homeReadScopes.length, reads, "Home waits for the customer's own read");
+    finishFirst();
+    await previous;
+    await runTimers();
+    assert.equal(homeReadScopes.length, reads, "finishing the first read cannot release the second");
     finish();
     await customer;
     await runTimers();

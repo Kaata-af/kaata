@@ -894,6 +894,10 @@ const mocks: Record<string, any> = {
   "../../lib/customer-reminders": { reminderOwnerScope: reminderOwner },
   "../../lib/recurring-copy": require("../recurring-copy"),
 };
+mocks["../../lib/use-slow"] = compileUI("../use-slow", { react: mocks.react }, {
+  setTimeout: timeout,
+  clearTimeout: (id: number) => timers.delete(id),
+});
 mocks["../../components/BalanceCard"] = compileUI("../../components/BalanceCard", {
   "react/jsx-runtime": mocks["react/jsx-runtime"],
   "react-native": native,
@@ -2086,7 +2090,7 @@ async function tallyButtonsTests() {
   // Saving starts a single read before navigation. Back must retain the
   // scroll view whether that read has finished yet or not.
   const recent = require("../recent-entry") as typeof import("../recent-entry");
-  for (const when of ["early", "late", "failed", "failed-covered", "newer"] as const) {
+  for (const when of ["early", "quick", "late", "failed", "failed-covered", "newer"] as const) {
     fixture();
     const written = entries.shift()!;
     await flush();
@@ -2139,10 +2143,10 @@ async function tallyButtonsTests() {
       gate.reject(new Error("Synthetic covered refresh failure"));
       await flush();
     }
-    const body = () => byTestId("customer-ledger")!.props;
+    const body = () => byTestId("customer-ledger-content")!.props;
     if (when === "early") onFrame = () => {
       assert.equal(find("ScrollView")?.props.ref, scroll, "no blank frame on return");
-      assert.equal(body().pointerEvents, "auto", "already read, no dimmed frame on return");
+      assert.equal(body().pointerEvents, "auto", "already read, no blocked rows on return");
     };
     refocus();
     await flush();
@@ -2152,15 +2156,47 @@ async function tallyButtonsTests() {
       assert.equal(scrolled.length, 1);
       assert.ok(scrolled[0] > 0 && scrolled[0] < 300, "reveal the new row without resetting to the top");
     }
+    if (when === "quick") {
+      advance(140);
+      gate.resolve(null);
+      await flush();
+      advance(20);
+      await flush();
+      assert.equal(find("TallyFlowSummary")!.props.amountsPending, false, "no flash after a quick read");
+    }
     if (when === "late" || when === "failed") {
       assert.equal(body().pointerEvents, "none");
       assert.equal(body().collapsable, false);
       assert.equal(body().importantForAccessibility, "no-hide-descendants");
-      assert.ok(flattenStyle(body().style).opacity < 1);
+      const ledger = byTestId("customer-ledger")!.props;
+      assert.equal(flattenStyle(ledger.style).opacity ?? 1, 1);
+      assert.notEqual(ledger.pointerEvents, "none");
+      assert.notEqual(byTestId("customer-header-actions")!.props.pointerEvents, "none");
+      const amountOpacity = () =>
+        flattenStyle(byTestId("customer-balance-amount-AFN")!.props.style).opacity ?? 1;
+      advance(149);
+      await flush();
+      assert.equal(amountOpacity(), 1);
+      assert.ok(!find("TallyFlowSummary")!.props.amountsPending);
+      advance(1);
+      await flush();
+      assert.equal(amountOpacity(), 0.25);
+      assert.ok(find("TallyFlowSummary")!.props.amountsPending);
       assert.equal(find("ScrollView")!.props.ref, scroll);
       old.props.onAction(old.props.entry, { action: "edit" });
-      add.props.onPress();
-      assert.deepEqual(routes, [], "retained presses cannot act on the old snapshot");
+      const menu = find("OverflowMenu")!.props.actions;
+      const action = (label: string) => menu.find((item: any) => item.label === label);
+      assert.ok(action("personEdit.export").disabled);
+      assert.ok(action("selection.start").disabled);
+      assert.ok(!action("notificationSettings.contact.title").disabled);
+      assert.deepEqual(routes, [], "retained row presses cannot act on the old snapshot");
+      if (when === "late") {
+        add.props.onPress();
+        assert.equal(routes.length, 1, "the very first press starts another tally");
+        query("tea");
+        await flush();
+        assert.equal(find("TextInput")!.props.value, "tea");
+      }
       if (when === "failed") gate.reject(new Error("Synthetic refresh failure"));
       else gate.resolve(null);
       await flush();
@@ -2177,6 +2213,13 @@ async function tallyButtonsTests() {
     } else {
       assert.equal(body().pointerEvents, "auto");
       assert.equal(find("ScrollView")!.props.ref, scroll);
+      if (when === "late") {
+        assert.equal(find("TextInput")!.props.value, "tea", "keep a new search across the read");
+        assert.equal(flattenStyle(byTestId("customer-balance-amount-AFN")!.props.style).opacity ?? 1, 1);
+        assert.ok(!find("TallyFlowSummary")!.props.amountsPending);
+        query("");
+        await flush();
+      }
       assert.ok(row(written.id)?.props.openRequestKey);
       assert.equal(justSaved, null);
       assert.equal(find("CustomerBalanceCarousel")!.props.saved.currency, "AFN");
@@ -2184,6 +2227,45 @@ async function tallyButtonsTests() {
     }
     unmount();
     justSaved = null;
+  }
+
+  // The first read can finish with the second save already on its way.
+  {
+    fixture();
+    await flush();
+    const before = entryReads.length;
+    const save = async (id: string) => {
+      blur();
+      await flush();
+      const gate = deferred<string | null>();
+      noteReadGate = gate.promise;
+      entries.unshift(tally(id, id, 1, 600));
+      justSaved = id;
+      ledgerListeners.forEach((fn) => fn(vaultId));
+      await recent.noteSavedEntry(params.id, id, { accountId, vaultId });
+      await flush();
+      refocus();
+      await flush();
+      return gate;
+    };
+    const first = await save("first-save");
+    advance(180);
+    await flush();
+    const receive = nodes(tree).find((n) => n.type === "Pressable" && words(n) === "person.action.iReceived")!;
+    receive.props.onPress();
+    assert.equal(routes.length, 1);
+    const second = await save("second-save");
+    assert.equal(find("TallyFlowSummary")!.props.amountsPending, false, "each return gets its own delay");
+    first.resolve(null);
+    await flush();
+    assert.equal(byTestId("customer-ledger-content")!.props.pointerEvents, "none");
+    assert.equal(justSaved, "second-save");
+    second.resolve(null);
+    await flush();
+    assert.equal(entryReads.length, before + 2);
+    assert.ok(row("first-save") && row("second-save")?.props.openRequestKey, "show both and open the latest");
+    assert.equal(byTestId("customer-ledger-content")!.props.pointerEvents, "auto");
+    unmount();
   }
 
   for (const sharedChange of [true, false]) {
@@ -2202,11 +2284,11 @@ async function tallyButtonsTests() {
     assert.equal(entryReads.length, before);
     refocus();
     await flush();
-    assert.equal(byTestId("customer-ledger")!.props.pointerEvents, "none", "a covered change blocks stale actions");
+    assert.equal(byTestId("customer-ledger-content")!.props.pointerEvents, "none", "a covered change blocks stale actions");
     gate.resolve(null);
     await flush();
     assert.equal(row("new-tea").props.entry.amount_afn, 9);
-    assert.equal(byTestId("customer-ledger")!.props.pointerEvents, "auto");
+    assert.equal(byTestId("customer-ledger-content")!.props.pointerEvents, "auto");
     assert.equal(entryReads.length, before + 1);
     unmount();
   }
@@ -2231,7 +2313,7 @@ async function tallyButtonsTests() {
     await flush();
     if (covered) refocus();
     await flush();
-    assert.equal(byTestId("customer-ledger")!.props.pointerEvents, "auto", "account change releases the ledger");
+    assert.equal(byTestId("customer-ledger-content")!.props.pointerEvents, "auto", "account change releases the ledger");
     assert.equal(entryReads.length, before + 2, "read again under the new account");
     assert.ok(row("new-tea"));
     unmount();

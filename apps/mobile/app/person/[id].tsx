@@ -216,6 +216,7 @@ import { leftAfterEach } from "../../lib/running-balance";
 import { icon, radius, TOUCH_MIN, typography } from "../../lib/tokens";
 import { peekVaultAction, useActiveVaultWriteCaps } from "../../lib/use-vault-role";
 import { useMembersCount } from "../../lib/use-vault-summary";
+import { useSlow } from "../../lib/use-slow";
 import { openedScrollTarget, tallyScrollTarget } from "../../lib/tally-viewport";
 import { compareTallyReviews, type ReviewSnapshot } from "../../lib/tally-review-feedback";
 import { onCustomerSaved, peekSavedEntry, takeSavedEntry } from "../../lib/recent-entry";
@@ -826,8 +827,10 @@ export default function PersonDetailScreen() {
   const [loaded, setLoaded] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
   const [readingSave, setReadingSave] = useState(false);
-  const saveBlocked = useRef(false);
-  saveBlocked.current = readingSave || (loadFailed && !person);
+  const waiting = pageFocused && readingSave;
+  const amountsPending = useSlow(waiting, 150);
+  const readState = useRef<"failed" | "reading" | "ready">("ready");
+  readState.current = loadFailed && !person ? "failed" : readingSave ? "reading" : "ready";
   const [sheetFor, setSheetFor] = useState<Entry | null>(null);
   const [checkScope, setCheckScope] = useState<string | null>(null);
   const [signingIn, setSigningIn] = useState(false);
@@ -1201,15 +1204,19 @@ export default function PersonDetailScreen() {
   }
   const mediaEntries = useMemo(() => [...entries, ...preLink], [entries, preLink]);
   const photoCount = useTallyPhotos(ready ? activeVaultId : null, mediaEntries);
-  const screenIsCurrent = useCallback(
+  const routeIsCurrent = useCallback(
     () =>
       loadMounted.current &&
       keyboardRouteFocused.current &&
-      !saveBlocked.current &&
+      readState.current !== "failed" &&
       screenScope.current === flowScope &&
       `${getAccountIdSync() ?? "local"}:${getActiveVaultIdSyncMaybe() ?? "none"}:${id}:${getCurrentCurrencyCode()}` ===
         flowScope,
     [flowScope, id],
+  );
+  const screenIsCurrent = useCallback(
+    () => readState.current === "ready" && routeIsCurrent(),
+    [routeIsCurrent],
   );
   const tallyNotes = useTallyNotes({
     vaultId: activeVaultId,
@@ -1321,6 +1328,7 @@ export default function PersonDetailScreen() {
   const tallyFiltersActive = tallyFiltersApplied || tallyFilter.sort !== "recent";
   const searching = searchTerms.length > 0 || dateRange != null || directionalFiltering;
   const searchingRef = useRef(searching);
+  const searchedAfterSave = useRef<string | null>(null);
   searchingRef.current = searching;
   const matchedEntries = useMemo(
     () =>
@@ -2438,7 +2446,7 @@ export default function PersonDetailScreen() {
       if (loadMounted.current && generation === loadGeneration.current &&
           getAccountIdSync() !== account && getActiveVaultIdSyncMaybe() === vault) {
         savedRead.current = null;
-        if (focused.current && saveBlocked.current) return readPage();
+        if (focused.current && readState.current !== "ready") return readPage();
       }
       return null;
     };
@@ -2638,7 +2646,7 @@ export default function PersonDetailScreen() {
       const written = saved && list.find((entry) => entry.id === saved);
       if (saved && written) {
         setSavedCard({ scope, id: saved, currency: written.currency ?? currency });
-        if (searchingRef.current) {
+        if (searchingRef.current && searchedAfterSave.current !== saved) {
           setSearchQuery("");
           setDateRange(null);
           setTallyView({ scope, filter: DEFAULT_TALLY_LIST_FILTER });
@@ -2945,7 +2953,7 @@ export default function PersonDetailScreen() {
   useLedgerRefresh(getActiveVaultIdSyncMaybe(), load, pageFocused);
 
   function deleteSelectedTallies() {
-    if (selectionBusyRef.current || !searchIsCurrent() || !selecting) return;
+    if (selectionBusyRef.current || !screenIsCurrent() || !selecting) return;
     const chosen = selectedDeletable.flatMap((entry) => places.get(entry.id) ?? []);
     if (!chosen.length) return;
     dismissSearchKeyboard();
@@ -3380,19 +3388,23 @@ export default function PersonDetailScreen() {
     );
   }
 
-  const searchIsCurrent = () => !selectionBusyRef.current && screenIsCurrent();
+  const searchIsCurrent = () => !selectionBusyRef.current && routeIsCurrent();
+  const keepNewSearch = () => {
+    if (readingSave && activeVaultId)
+      searchedAfterSave.current = peekSavedEntry(id, { accountId: customerAccount, vaultId: activeVaultId });
+  };
   const mayChange = canAmend || canDelete;
   tallyRowActions.current.actions = {
     open: (entry) => {
       const at = places.get(entry.id);
-      if (!at || !searchIsCurrent()) return;
+      if (!at || selectionBusyRef.current || !screenIsCurrent()) return;
       const view = viewOf(at, rights);
       if (view.pills || view.start || view.end || selectableIds.has(entry.id)) setSheetFor(entry);
     },
     select: toggleSelection,
   };
   const actOnNote = (note: TallyNote, action: NoteAction) => {
-    if (!tallyInteractionEnabled || selecting) return;
+    if (!screenIsCurrent() || !tallyInteractionEnabled || selecting) return;
     if (action === "edit") tallyNotes.openEditor(note.id);
     else tallyNotes.openDelete(note.id);
   };
@@ -3567,7 +3579,7 @@ export default function PersonDetailScreen() {
       busy={selectionBusy}
       onClose={closeSelection}
       onToggleAll={() => {
-        if (selectionBusyRef.current || !searchIsCurrent()) return;
+        if (selectionBusyRef.current || !screenIsCurrent()) return;
         setSelectedEntryIds((before) => {
           const next = new Set(before);
           for (const entry of visibleSelectableEntries) {
@@ -3675,7 +3687,7 @@ export default function PersonDetailScreen() {
   };
   const recordTally = (type: "payment" | "debt") => {
     // An invitation that is being taken back must not get a tally any more.
-    if (unlinking.current || saveBlocked.current) return;
+    if (unlinking.current || !routeIsCurrent()) return;
     const currency = balanceRows.find((row) => row.currency === cardCurrency.current)?.currency ??
       balanceRows[0]?.currency ?? selectedCurrency;
     router.push({ pathname: "/entry/new", params: { personId: person.id, type, currency } });
@@ -3703,12 +3715,6 @@ export default function PersonDetailScreen() {
   const offerMessage =
     pingNudge && !!person.phone && !link && entries.length > 0 && !pinging && !selecting;
   const headerSideWidth = selecting ? 40 : showHeaderWhatsApp ? TOUCH_MIN * 2 + 10 : TOUCH_MIN;
-  const waiting = pageFocused && readingSave;
-  const interaction = {
-    pointerEvents: waiting ? "none" : "auto",
-    accessibilityElementsHidden: waiting,
-    importantForAccessibility: waiting ? "no-hide-descendants" : "auto",
-  } as const;
   return (
     <SafeAreaView style={styles.container} edges={["top"]}>
       <View style={{ flex: 1 }}>
@@ -3754,7 +3760,6 @@ export default function PersonDetailScreen() {
           <View
             testID="customer-header-actions"
             collapsable={false}
-            {...interaction}
             style={[
               styles.headerSide,
               styles.headerActions,
@@ -3766,11 +3771,11 @@ export default function PersonDetailScreen() {
               <Pressable
                 testID="whatsapp-reminder"
                 onPress={openWhatsAppReminder}
-                disabled={pinging}
+                disabled={waiting || pinging}
                 accessibilityRole="button"
                 accessibilityLabel={whatsAppLabel}
                 accessibilityHint={t("person.ping.hint", { name: person.name })}
-                accessibilityState={{ disabled: pinging, busy: pinging }}
+                accessibilityState={{ disabled: waiting || pinging, busy: pinging }}
                 style={({ pressed }) => [styles.headerShare, pressed && { opacity: 0.5 }]}
               >
                 {pinging ? (
@@ -3788,6 +3793,7 @@ export default function PersonDetailScreen() {
                         {
                           label: balanceCheckCopy(locale).title,
                           icon: "calculator-outline" as const,
+                          disabled: waiting,
                           onPress: () => {
                             if (
                               !screenIsCurrent() ||
@@ -3808,6 +3814,7 @@ export default function PersonDetailScreen() {
                         {
                           label: t("selection.start"),
                           icon: "checkmark-circle-outline" as const,
+                          disabled: waiting,
                           onPress: () => startSelection(),
                         },
                       ]
@@ -3817,6 +3824,7 @@ export default function PersonDetailScreen() {
                         {
                           label: t("person.sheet.edit"),
                           icon: "create-outline" as const,
+                          disabled: waiting,
                           onPress: editCustomer,
                         },
                       ]
@@ -3829,6 +3837,7 @@ export default function PersonDetailScreen() {
                               ? t("tab.join.title")
                               : t("tab.link.title"),
                           icon: "link-outline" as const,
+                          disabled: waiting,
                           onPress: () => {
                             if (!screenIsCurrent() || !canAmend || selectionBusyRef.current) return;
                             if (openGroupLink) {
@@ -3879,6 +3888,7 @@ export default function PersonDetailScreen() {
                     ? [{
                         label: transferCopy[locale].convert,
                         icon: "swap-horizontal-outline" as const,
+                        disabled: waiting,
                         onPress: () => {
                           if (!screenIsCurrent() || selectionBusyRef.current) return;
                           dismissSearchKeyboard();
@@ -3893,7 +3903,7 @@ export default function PersonDetailScreen() {
                     label: t("notificationSettings.contact.title"),
                     icon: "notifications-outline",
                     onPress: () => {
-                      if (!screenIsCurrent()) return;
+                      if (!routeIsCurrent()) return;
                       dismissSearchKeyboard();
                       router.push({
                         pathname: "/notification-settings",
@@ -3904,6 +3914,7 @@ export default function PersonDetailScreen() {
                   {
                     label: t("reminders.title"),
                     icon: "alarm-outline",
+                    disabled: waiting,
                     onPress: () => {
                       if (
                         !screenIsCurrent() ||
@@ -3922,7 +3933,7 @@ export default function PersonDetailScreen() {
                     label: recurringCopy[getLocale()].title,
                     icon: "repeat-outline" as const,
                     onPress: () => {
-                      if (!screenIsCurrent() || selectionBusyRef.current || selectionContext.current.selecting) return;
+                      if (!routeIsCurrent() || selectionBusyRef.current || selectionContext.current.selecting) return;
                       dismissSearchKeyboard();
                       router.push({ pathname: "/recurring", params: { kind: "tally", personId: person.id } });
                     },
@@ -3932,7 +3943,7 @@ export default function PersonDetailScreen() {
                         {
                           label: whatsAppLabel,
                           icon: "logo-whatsapp" as const,
-                          disabled: pinging || askLangVisible,
+                          disabled: waiting || pinging || askLangVisible,
                           onPress: openWhatsAppReminder,
                         },
                       ]
@@ -3940,14 +3951,16 @@ export default function PersonDetailScreen() {
                   ...(canLink ? [{
                     label: liveLinkCopy[getLocale()].name,
                     icon: "sync-outline" as const,
-                    disabled: pinging || askLangVisible,
+                    disabled: waiting || pinging || askLangVisible,
                     onPress: () => openSendSheet("link"),
                   }] : []),
                   {
                     label: t("personEdit.export"),
                     icon: "document-text-outline",
-                    disabled: exporting,
-                    onPress: () => setExportSheetVisible(true),
+                    disabled: waiting || exporting,
+                    onPress: () => {
+                      if (screenIsCurrent()) setExportSheetVisible(true);
+                    },
                   },
                 ]}
               />
@@ -3968,8 +3981,7 @@ export default function PersonDetailScreen() {
           <View
             testID="customer-ledger"
             collapsable={false}
-            {...interaction}
-            style={{ flex: 1, opacity: waiting ? 0.4 : 1 }}
+            style={{ flex: 1 }}
           >
             {selecting ? (
               <View
@@ -4022,7 +4034,13 @@ export default function PersonDetailScreen() {
                     : 0,
                 }}
               >
-                <View>
+                <View
+                  testID="customer-ledger-content"
+                  collapsable={false}
+                  pointerEvents={waiting ? "none" : "auto"}
+                  accessibilityElementsHidden={waiting}
+                  importantForAccessibility={waiting ? "no-hide-descendants" : "auto"}
+                >
                   <View style={styles.info}>
                     {!selecting ? (
                       <CustomerLine
@@ -4256,6 +4274,7 @@ export default function PersonDetailScreen() {
                               >
                                 <View style={styles.balanceSide}>
                                   <BalanceHeadline
+                                    amountsPending={amountsPending}
                                     ids={{
                                       amount: `customer-balance-amount-${code}`,
                                       value: `customer-balance-value-${code}`,
@@ -4439,6 +4458,7 @@ export default function PersonDetailScreen() {
                                         </Text>
                                       ) : null}
                                       <TallyFlowSummary
+                                        amountsPending={amountsPending}
                                         summary={
                                           flowSummaries?.get(flowCode) ?? summarizeTallyFlows([])
                                         }
@@ -4479,7 +4499,6 @@ export default function PersonDetailScreen() {
                       />
                     ) : null}
                   </View>
-                </View>
 
                 {!ready ? (
                   loadFailed ? (
@@ -4672,6 +4691,7 @@ export default function PersonDetailScreen() {
                         <Pressable
                           key={period.currency}
                           onPress={() => {
+                            if (!screenIsCurrent()) return;
                             setSettleCurrency(period.currency);
                             setConfirmSettle(true);
                           }}
@@ -4887,6 +4907,7 @@ export default function PersonDetailScreen() {
                   ) : null}
                 </HomeBalanceFilterSwipe>
                 )}
+                </View>
               </ScrollView>
             </GestureDetector>
 
@@ -4940,6 +4961,7 @@ export default function PersonDetailScreen() {
                       text={t("person.ping.nudge", { name: person.name })}
                       action={t("person.ping.nudgeSend")}
                       onAction={() => {
+                        if (!screenIsCurrent()) return;
                         setPingNudge(false);
                         void sendPing();
                       }}
@@ -4969,7 +4991,7 @@ export default function PersonDetailScreen() {
                       variant="notePaper"
                       loading={tallyNotes.busy}
                       onPress={() => {
-                        if (tallyInteractionEnabled) tallyNotes.openComposer();
+                        if (screenIsCurrent() && tallyInteractionEnabled) tallyNotes.openComposer();
                       }}
                     />
                   ) : null}
@@ -4986,7 +5008,9 @@ export default function PersonDetailScreen() {
                             ref={searchInputRef}
                             value={searchQuery}
                             onChangeText={(value) => {
-                              if (searchIsCurrent()) setSearchQuery(value);
+                              if (!searchIsCurrent()) return;
+                              keepNewSearch();
+                              setSearchQuery(value);
                             }}
                             onPress={
                               Platform.OS === "android"
@@ -4999,7 +5023,7 @@ export default function PersonDetailScreen() {
                               if (searchIsCurrent()) setSearchFocused(true);
                             }}
                             onBlur={() => {
-                              if (screenIsCurrent()) setSearchFocused(false);
+                              if (routeIsCurrent()) setSearchFocused(false);
                             }}
                             placeholder={t("person.search.placeholder")}
                             accessibilityLabel={t("person.search.placeholder")}
@@ -5096,10 +5120,12 @@ export default function PersonDetailScreen() {
         calendar={calendar}
         isRTL={isRTL}
         onChange={(range) => {
-          if (searchIsCurrent()) setDateRange(range);
+          if (!searchIsCurrent()) return;
+          keepNewSearch();
+          setDateRange(range);
         }}
         onDismiss={() => {
-          if (screenIsCurrent()) setDateSheetVisible(false);
+          if (routeIsCurrent()) setDateSheetVisible(false);
         }}
       />
 

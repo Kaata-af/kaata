@@ -35,6 +35,7 @@ export function BalanceCard({
  * Status chips may wrap, or stack below the amount at large text sizes. */
 export function BalanceHeadline({
   value,
+  amountsPending,
   color,
   unit,
   symbol,
@@ -45,6 +46,7 @@ export function BalanceHeadline({
   children,
 }: {
   value: string | ReactElement;
+  amountsPending?: boolean;
   color: string;
   unit?: string;
   symbol: boolean;
@@ -59,7 +61,8 @@ export function BalanceHeadline({
     <View style={[styles.headline, largeText && styles.largeHeadline]}>
       <View
         testID={ids.amount}
-        style={[styles.amountRow, largeText && styles.largeAmountRow]}
+        collapsable={false}
+        style={[styles.amountRow, largeText && styles.largeAmountRow, amountsPending && { opacity: 0.25 }]}
         accessible
         accessibilityLabel={accessibilityLabel}
       >

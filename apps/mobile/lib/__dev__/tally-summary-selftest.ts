@@ -347,6 +347,7 @@ console.log(
       variant: "footer" as const,
       filter: "all" as "all" | "received" | "gave",
       interactionEnabled: true,
+      amountsPending: false,
       onDirectionChange: (direction: string) => taps.push(direction),
     };
     language.setLocale(locale);
@@ -481,6 +482,13 @@ console.log(
       assert.equal(flattenStyle(amounts[0].props.style).writingDirection, "ltr");
       assert.equal(amounts[0].props.minimumFontScale, 0.1);
     }
+    f.update({ amountsPending: true });
+    for (const button of f.buttons()) {
+      const amount = nodes(button).find((node) => node.props.minimumFontScale === 0.1)!;
+      assert.equal(flattenStyle(amount.props.style).opacity, 0.25);
+      assert.equal(flattenStyle(button.props.style).opacity ?? 1, 1);
+    }
+    f.update({ amountsPending: false });
     received.props.onPress();
     gave.props.onPress();
     assert.deepEqual(f.taps, ["received", "gave"]);
