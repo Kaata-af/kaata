@@ -8,6 +8,7 @@ import {
   getDb,
   onAccountIdentityChanged,
   onBookContextChanged,
+  onLimitedAccessChanged,
 } from "../lib/db-tx";
 import { bidiIsolate, ltrIsolate, textDir, useIsRTL } from "../lib/direction";
 import { getLocale } from "../lib/i18n";
@@ -113,7 +114,7 @@ export function RialReview({ vault }: { vault: string }) {
       const old = rows?.notice?.split(":")[1];
       const stopped =
         old &&
-        (await (await import("../lib/recurring-store")).listRecurringPlans()).some(
+        (await (await import("../lib/recurring-store")).listRecurringPlans().catch(() => [])).some(
           (x) => x.paused && x.currency === old,
         );
       if (run.current === generation && getActiveVaultIdSyncMaybe() === vault) {
@@ -135,11 +136,13 @@ export function RialReview({ vault }: { vault: string }) {
         setFailed(false);
       };
       const off = onAccountIdentityChanged(reset),
-        stop = onBookContextChanged(reset);
+        stop = onBookContextChanged(reset),
+        access = onLimitedAccessChanged(reset);
       return () => {
         off();
         stop();
-        reset();
+        access();
+        run.current++;
       };
     }, [read]),
   );
@@ -153,15 +156,16 @@ export function RialReview({ vault }: { vault: string }) {
   )
     return null;
   const previous = data.notice?.split(":")[1];
+  const changed = previous
+    ? c.changed + " " + ltrIsolate(previous + " → " + otherUnit(previous))
+    : "";
   const info = data.status
     ? c.hold
     : data.held.length
       ? c.help
       : data.waiting.length
-        ? c.waiting
-        : previous
-          ? c.changed + " " + ltrIsolate(previous + " → " + otherUnit(previous))
-          : c.answered;
+        ? [changed, c.waiting].filter(Boolean).join(" ")
+        : changed || c.answered;
   const close = () => {
     if (busy) return;
     setOpen(false);
