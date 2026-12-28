@@ -324,4 +324,36 @@ assert.equal(
   assert.deepEqual(p.tap("حذف پتنوس").counts(), ["180"]);
 }
 
+// Before saving it says what really can't change any more, and nothing where all is free.
+{
+  const stock = { opening_milli: 2000, on_hand_milli: 2000 };
+  const locks = "دیگر عوض نمی‌شود";
+  const piece = open(goods("دانه", stock)).count("دانه", "30");
+  assert.ok(piece.canSave());
+  assert.ok(!piece.text().includes(locks), "a piece is a piece, and the carton is still free");
+  const carton = open(goods("کارتن", stock)).tap(between("کارتن", "دانه"));
+  assert.ok(!carton.text().includes(locks));
+  carton.count("پتنوس", "6").count("دانه", "30");
+  assert.ok(carton.text().includes(`بعد از ذخیره، 1 کارتن = 180 دانه ${locks}.`));
+  assert.ok(
+    !open(goods("کارتن")).count("دانه", "30").text().includes(locks),
+    "nothing counted yet",
+  );
+
+  // The same once they are saved: a carton nobody bought or sold in is still free.
+  const sizes = [
+    { id: randomUUID(), name: "دانه", factor: 1 },
+    { id: randomUUID(), name: "کارتن", factor: 30 },
+  ];
+  const free = open(goods("دانه", { ...stock, sizes }));
+  assert.equal(free.inputs().length, 1);
+  assert.ok(!free.text().includes(c.counted));
+  assert.equal(free.count("دانه", "24").save(), "1 دانه, 24 کارتن");
+  assert.ok(
+    open(goods("کارتن", { ...stock, sizes }))
+      .text()
+      .includes(c.counted),
+  );
+}
+
 console.log("size setup: every start gets to carton, tray and piece ok");

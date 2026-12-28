@@ -117,6 +117,10 @@ export function SizeSetup({
   const more = ladder.units.length + ladder.retired.length < MOST;
   // The last extra size may go again as long as nothing was sold in it.
   const least = product.sizes ? 1 : 2;
+  // What the first count was written in holds as many as now, for good. The smallest one
+  // holds nothing, so then every number stays free.
+  const original = sizes?.find((size) => size.id === ladder.original);
+  const fixes = used && !held.size && sizes && original && original.factor > 1;
   const complete = !!sizes && sizes.length >= least && !uneven;
   return (
     <>
@@ -279,7 +283,9 @@ export function SizeSetup({
               onPress={() => add(names[last], undefined)}
             />
           )}
-          {held.size > 0 && <Text style={[p.small, dir, s.counted]}>{c.counted}</Text>}
+          {ladder.steps.some((_, i) => stepHeld(ladder, held, i)) && (
+            <Text style={[p.small, dir, s.counted]}>{c.counted}</Text>
+          )}
         </View>
 
         {uneven ? (
@@ -384,15 +390,12 @@ export function SizeSetup({
             {problem}
           </Text>
         )}
-        {used && !held.size && sizes && sizes.length > 1 && (
+        {fixes && (
           <View style={[s.fixed, row]}>
             <Ionicons name="lock-closed-outline" size={16} color={colors.needsYouText} />
             <Text style={[p.attention, p.grow, dir]}>
               {say(locale, "fixedAfter", {
-                sentence: sizeSentence(locale, [
-                  sizes[0],
-                  ...sizes.filter((size, i) => i > 0 && size.name === product.unit),
-                ]),
+                sentence: sizeSentence(locale, [sizes[0], original]),
               })}
             </Text>
           </View>
