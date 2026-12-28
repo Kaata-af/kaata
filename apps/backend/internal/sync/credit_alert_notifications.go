@@ -90,9 +90,8 @@ func (h *Handler) CreditAlertNotifications(w http.ResponseWriter, r *http.Reques
 		httpx.Error(w, 400, "invalid vault_id")
 		return
 	}
-	if !h.allowCurrencyClient(w, r, vaultID, claims.AccountID) {
-		return
-	}
+	// Registration returns no ledger rows. Installed phones send only the basic
+	// currency header here. Identity and visibility are checked under lock below.
 	var input struct {
 		InstallID   string                      `json:"install_id"`
 		Token       string                      `json:"token"`

@@ -237,3 +237,33 @@ func TestCreditLimitNotificationCapEditsRebaselineAndCancelStaleDelivery(t *test
 	scanCredit(t, f)
 	creditJobs(t, f, 1)
 }
+
+func TestCreditRegistrationWithoutLedgerHeaders(t *testing.T) {
+	for _, feature := range []string{"correction", "exchange", "group"} {
+		t.Run(feature, func(t *testing.T) {
+			f := newM1Fixture(t)
+			rel := seedCreditContact(t, f)
+			seedCreditPushInstall(t, f, f.deviceID)
+			fakeCreditProvider(t, f)
+			switch feature {
+			case "group":
+				seedSyncGroup(t, f, rel, "a")
+			case "correction":
+				entry := creditEntry(f, rel, "debt", "20")
+				amend := f.event(nil)
+				amend.EventType, amend.TargetID = EventEntryAmended, entry.TargetID
+				amend.HLC.PhysicalMS = entry.HLC.PhysicalMS + 10
+				amend.Payload = json.RawMessage(`{"changes":{"amount_afn":20,"currency":"USD"}}`)
+				if got := f.push(t, entry, amend); len(got.Accepted) != 2 {
+					t.Fatalf("correction: %+v", got)
+				}
+			case "exchange":
+				pushCreditCurrency(t, f, rel, "debt", "20", "USD")
+				if _, err := f.pool.Exec(t.Context(), `UPDATE events SET payload=payload||'{"balance_exchange":"source"}'::jsonb WHERE vault_id=$1 AND event_type='entry_created'`, f.vaultID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			registerOrdinaryLimitPush(t, f)
+		})
+	}
+}
