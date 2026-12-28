@@ -644,9 +644,9 @@ test("unpaid WhatsApp drafts include the plan, amount, deadline and how to pay w
     assert.ok(slip.message.includes(hawala));
     // Phone credit has its own price, for a year and for a month.
     const annualCredit = {
-      en: "2,400\u00a0AFN",
-      fa: "\u2066۲٬۴۰۰\u2069\u00a0افغانی",
-      ps: "\u2066۲٬۴۰۰\u2069\u00a0افغانۍ",
+      en: "2,200\u00a0AFN",
+      fa: "\u2066۲٬۲۰۰\u2069\u00a0افغانی",
+      ps: "\u2066۲٬۲۰۰\u2069\u00a0افغانۍ",
     }[lang];
     assert.ok(lines.some((line) => line.endsWith(": " + annualCredit)));
     const monthly = goldSlip({ kind: "invoice", invoice: open }, lang, { recipient, now });

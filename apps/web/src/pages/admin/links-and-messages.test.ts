@@ -52,7 +52,7 @@ test("payment reminders keep the plan, total and credit rates readable on separa
       if (kind === "checkout") {
         assert.ok(text.includes(hawala));
         assert.match(text, /220|۲۲۰/);
-        assert.match(text, /2,400|۲٬۴۰۰/);
+        assert.match(text, /2,200|۲٬۲۰۰/);
       }
     }
     assert.equal(fillMessage("{day}", facts, lang), date);

@@ -46,7 +46,7 @@ export function messageAmount(minor: number, lang: MessageLang) {
 }
 
 export function mobileCreditPrice(plan: "monthly" | "yearly", lang: MessageLang) {
-  return messageAmount(plan === "monthly" ? 22000 : 240000, lang);
+  return messageAmount(plan === "monthly" ? 22000 : 220000, lang);
 }
 
 const WORDS: Record<MessageKind, Record<MessageLang, string>> = {
