@@ -502,6 +502,7 @@ const shared = {
     SheetKeyboardAvoidingView: "KeyboardAvoidingView",
   },
   "../lib/bill-book": require("../bill-book"),
+  "../lib/bidi": require("../bidi"),
   "../lib/bill-book-copy": { billBookCopy },
   "../lib/inventory-copy": { inventoryCopy, inventoryPreviewCopy },
   "../lib/inventory-model": require("../inventory-model"),

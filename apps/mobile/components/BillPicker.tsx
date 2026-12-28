@@ -1,6 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Keyboard, Pressable, StyleSheet, Text, View } from "react-native";
+import { nameInLine } from "../lib/bidi";
 import type { BillCustomer } from "../lib/bill-book";
 import { billBookCopy } from "../lib/bill-book-copy";
 import { colors } from "../lib/colors";
@@ -245,7 +246,7 @@ export function BillPicker(props: Picker) {
                   ) : (
                     <Text style={[s.hint, dir]}>
                       {[
-                        item.sku && bidiIsolate(item.sku),
+                        item.sku && nameInLine(item.sku, rtl),
                         balanceText(locale, item, item.on_hand_milli),
                         item.price_minor
                           ? ltrIsolate(

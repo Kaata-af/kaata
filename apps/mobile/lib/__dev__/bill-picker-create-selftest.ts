@@ -15,6 +15,7 @@ const common = {
     Pressable: "Pressable",
     StyleSheet: { create: (x: unknown) => x, hairlineWidth: 1 },
   },
+  "../lib/bidi": require("../bidi"),
   "../lib/bill-book-copy": require("../bill-book-copy"),
   "../lib/colors": require("../colors"),
   "../lib/customer-picker-search": require("../customer-picker-search"),

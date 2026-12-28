@@ -50,6 +50,7 @@ import {
 } from "../lib/bill-book";
 import { billBookCopy } from "../lib/bill-book-copy";
 import { billRateCurrencies, pricedBillDraft } from "../lib/bill-rates";
+import { nameInLine } from "../lib/bidi";
 import { useCalendar } from "../lib/calendar";
 import { colors } from "../lib/colors";
 import {
@@ -1002,7 +1003,7 @@ export function BillEditor({
                         <Text style={[s.hint, dir]}>
                           {[
                             stock.stockOut,
-                            product?.sku && bidiIsolate(product.sku),
+                            product?.sku && nameInLine(product.sku, rtl),
                             product && after != null
                               ? stock.after + " " + balanceText(getLocale(), product, after)
                               : "",
