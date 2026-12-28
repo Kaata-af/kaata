@@ -81,7 +81,17 @@ export function ReviewSheet({
       over={
         <>
           {editing && (
-            <ProductForm original={editing} inventory={inventory} close={() => setEditing(null)} />
+            <ProductForm
+              original={editing}
+              inventory={inventory}
+              close={(saved) => {
+                setEditing(null);
+                // The refreshed list may already have dropped the saved row.
+                if (saved && rows.every((item) => item.kind === "product" && item.id === editing.id)) {
+                  close();
+                }
+              }}
+            />
           )}
           <ConfirmDialog
             visible={!!discard}

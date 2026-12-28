@@ -1101,6 +1101,32 @@ function reviewPrices(locale: LocaleCode) {
   unpriced.ui.unmount();
 }
 
+function saveReview(locale: LocaleCode) {
+  const copy = inventoryCopy[locale];
+  const first: Goods = { ...tea, status: "blocked" };
+  const second: Goods = { ...rice, status: "blocked" };
+  for (const rows of [[first], [first, second]]) {
+    const world = stockWorld(VAULT);
+    const page = stockPage(locale, world, stockOf(world, rows));
+    page.tab();
+    page.press("inventory-review");
+    const reviewing = () => page.all("ScreenHeader").some((node) => node.props.title === copy.review);
+    const edit = () => {
+      page.all("Button").find((node) => node.props.label === copy.edit)!.props.onPress();
+      page.render();
+      return page.find("ProductForm")!;
+    };
+    edit().close();
+    page.render();
+    assert.ok(reviewing(), "Cancel leaves the change to review");
+    const form = edit();
+    form.close(form.original, form.original.id);
+    page.render();
+    assert.equal(reviewing(), rows.length > 1, "Save closes only the last review");
+    page.ui.unmount();
+  }
+}
+
 async function main() {
   await keptTab();
   for (const locale of ["en", "fa", "ps"] as const) {
@@ -1114,6 +1140,7 @@ async function main() {
     behindTheLock(locale);
     lookingFor(locale);
     reviewPrices(locale);
+    saveReview(locale);
   }
   console.log(
     "PASS Inventory: the example shop, Gold and roles, forms, reports, pins, and the running bill to the saved sale in EN/FA/PS",
