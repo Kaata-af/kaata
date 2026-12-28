@@ -151,7 +151,8 @@ function Book({
 
 /** One thing at a time stands over the lists or over a product's page. */
 type Task =
-  | { kind: "add" | "review" | "bill" }
+  | { kind: "add"; name?: string; sku?: string }
+  | { kind: "review" | "bill" }
   | { kind: "sellOne" | "buy" | "correct" | "sizes" | "remove"; id: string }
   | { kind: "edit"; id: string; start?: "cost" };
 
@@ -185,12 +186,13 @@ function Shop({
   );
   const [tab, setTab] = useInventoryTab(scope);
   const { pins, toggle: togglePin } = useStockPins(account, inventory);
-  const sale = useSale(inventory);
+  const sale = useSale(inventory, account);
 
   const [open, setOpen] = useState<string | null>(null);
   const [history, setHistory] = useState<{ start?: string } | null>(null);
   const [held, setHeld] = useState<string | null>(null);
   const [task, setTask] = useState<Task | null>(null);
+  const [added, setAdded] = useState<string>();
   const [report, setReport] = useState<InventoryReportKind | null>(null);
   const [upgrade, setUpgrade] = useState(false);
 
@@ -408,10 +410,13 @@ function Shop({
       {inventory && allowed && task?.kind === "add" && (
         <ProductForm
           inventory={inventory}
+          initialName={task.name}
+          initialSku={task.sku}
           offerSizes
           close={(saved, id, sizes) => {
             closeTask();
             if (!saved) return;
+            setAdded(id);
             if (sizes && id) setSizesOf(id);
             else
               queuePendingToast(
@@ -500,11 +505,14 @@ function Shop({
           inventory && !inventory.canManage && !manageLocked
             ? undefined
             : (product, what) =>
-                what === "stock"
-                  ? begin("correct", product)
-                  : rightsOf(product).canManage
-                    ? setTask({ kind: "edit", id: product.id, start: "cost" })
-                    : setUpgrade(true)
+                // Nothing can be written on it before its last change is settled.
+                stockProblem(product)
+                  ? setTask({ kind: "review" })
+                  : what === "stock"
+                    ? begin("correct", product)
+                    : rightsOf(product).canManage
+                      ? setTask({ kind: "edit", id: product.id, start: "cost" })
+                      : setUpgrade(true)
         }
       >
         {tasks}
@@ -525,9 +533,9 @@ function Shop({
     !inventory || inventory.canManage || manageLocked
       ? {
           locked: manageLocked,
-          run: () => {
+          run: (sought?: { name?: string; sku?: string }) => {
             Keyboard.dismiss();
-            if (inventory?.canManage) setTask({ kind: "add" });
+            if (inventory?.canManage) setTask({ kind: "add", ...sought });
             else setUpgrade(true);
           },
         }
@@ -557,6 +565,7 @@ function Shop({
           bottomClearance={bottomClearance}
           dockScroll={dockScroll}
           add={add}
+          added={added}
           onOpen={show}
           onMenu={hold}
           onValue={() => openReport("value")}
@@ -590,6 +599,8 @@ function Shop({
             dockScroll={dockScroll}
             onBill={openBill}
             onAdd={add?.run}
+            added={added}
+            onOpen={show}
             // An amount alone needs no stock and no Gold: that is an ordinary new bill.
             onAmountOnly={() => {
               if (tradeLocked || !inventory)

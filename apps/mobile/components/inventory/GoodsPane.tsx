@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Keyboard, type FlatList } from "react-native";
 import { inventoryCopy, inventoryPreviewCopy } from "../../lib/inventory-copy";
 import type { Movement, Product } from "../../lib/inventory-model";
@@ -10,7 +10,7 @@ import {
   stockProblem,
   type CatalogOrder,
 } from "../../lib/inventory-view";
-import { sameProductCode } from "../../lib/product-barcode";
+import { sameProductCode, soughtProduct } from "../../lib/product-barcode";
 import { say } from "../../lib/stock-text";
 import { stockValue } from "../../lib/stock-value";
 import { transactionCopy } from "../../lib/transaction-copy";
@@ -36,6 +36,7 @@ export function GoodsPane({
   bottomClearance,
   dockScroll,
   add,
+  added,
   onOpen,
   onMenu,
   onValue,
@@ -50,7 +51,9 @@ export function GoodsPane({
   pictureOf: PictureOf;
   bottomClearance: number;
   dockScroll?: DockScroll;
-  add?: { locked: boolean; run: () => void };
+  add?: { locked: boolean; run: (sought?: { name?: string; sku?: string }) => void };
+  /** The product that was added last. */
+  added?: string;
   onOpen: (product: Product) => void;
   onMenu: (product: Product) => void;
   onValue: () => void;
@@ -84,12 +87,23 @@ export function GoodsPane({
     return found;
   }, [products, movements, order, pins]);
   const shown = useMemo(() => productSearch(groups[filter], query), [groups, filter, query]);
+  const [scanned, setScanned] = useState<string>();
+  const missing = useMemo(
+    () => !!query.trim() && !productSearch(products, query).length,
+    [products, query],
+  );
+  const arrived = products.some((product) => product.id === added) ? added : undefined;
+  useEffect(() => {
+    // A new product that the search doesn't find stands in the whole list.
+    if (arrived && missing) setQuery("");
+  }, [arrived]);
   const value = useMemo(() => stockValue(products), [products]);
   const find = (code: string) => {
     const match =
       products.find((product) => product.sku === code) ??
       products.find((product) => sameProductCode(product.sku, code));
     setQuery(match?.sku ?? code);
+    setScanned(match ? undefined : code);
     select(match?.archived ? "removed" : "all");
     if (match) onOpen(match);
   };
@@ -185,7 +199,7 @@ export function GoodsPane({
           accessibilityLabel={add.locked ? `${c.addProduct} · ${c.needsGold}` : undefined}
           iconName={add.locked ? "lock-closed-outline" : undefined}
           bottomClearance={bottomClearance}
-          onPress={add.run}
+          onPress={() => add.run(missing ? soughtProduct(query, scanned) : undefined)}
         />
       )}
       <BottomSheet

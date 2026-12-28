@@ -7,8 +7,15 @@ import {
   type BillDraft,
   type DraftLine,
 } from "./bill-draft";
+import { catalogPriceText } from "./exchange-rate";
 import { formatQuantity, parseQuantity, type Product } from "./inventory-model";
-import { lineMilli, originalFactor, sizeFields, stockKey } from "./inventory-units";
+import {
+  lineMilli,
+  originalFactor,
+  sizeFields,
+  stockKey,
+  suggestPriceMinor,
+} from "./inventory-units";
 import { stockProblem } from "./inventory-view";
 import { isMetal } from "./receipt-method";
 
@@ -130,27 +137,81 @@ export function addAmount(sale: SaleBill, name: string, currency: string) {
   return { sale: { ...from, items: [...from.items, blankLine(key, name)] }, key };
 }
 
-/** The products can change while the bill is open: taken off the list, a size retired,
- *  or sizes added on another phone. `gone` is a line that can't be sold any more. */
+/** The line as its product is now, or nothing when it can't be sold any more. */
+function followProduct(sale: SaleBill, line: DraftLine, product: Product | undefined) {
+  if (!product || !onBill(product)) return;
+  const size = product.sizes?.find((item) => item.id === line.size_id && !item.retired);
+  // What was counted in the original unit still is, when sizes came or went.
+  if (!size && line.size_id && line.size !== product.unit) return;
+  const { size_id, size: _, size_factor, costFactor, ...rest } = line;
+  const fields = sizeFields(product, size?.id);
+  const catalog = {
+    currency: product.currency,
+    minor: suggestPriceMinor(product, fields.size_id),
+  };
+  const samePrice =
+    line.catalog?.minor === catalog.minor && line.catalog.currency === catalog.currency;
+  const next: DraftLine = {
+    ...rest,
+    ...fields,
+    ...(fields.size_id && { costFactor: originalFactor(product) }),
+    name: product.name,
+    catalog,
+    catalogCost: { currency: product.currency, minor: product.cost_minor },
+    // An empty price field is being written in, so only a new price fills it.
+    price:
+      samePrice || line.priceOverride
+        ? line.price
+        : catalogPriceText(catalog, sale.currency, sale.rates?.[product.currency]),
+  };
+  return { next, repriced: !samePrice && !line.priceOverride && !!line.catalog?.minor };
+}
+const sameLine = (a: DraftLine, b: DraftLine) =>
+  (Object.keys({ ...a, ...b }) as (keyof DraftLine)[]).every(
+    (name) => JSON.stringify(a[name]) === JSON.stringify(b[name]),
+  );
+
+/** The products can change while the bill is open: another price, another name, sizes
+ *  added or retired, taken off the list. Every line follows its product, and only a price
+ *  that was written by hand stays. `gone` is a line that can't be sold any more, `repriced`
+ *  has the names of what costs something else now. Without a change it is the same bill. */
 export function settleSale(sale: SaleBill, products: readonly Product[]) {
   let gone: DraftLine | undefined;
-  const items = sale.items.map((line) => {
-    if (!line.productId) return line;
-    const product = products.find((item) => item.id === line.productId);
-    const size = product?.sizes?.find((item) => item.id === line.size_id && !item.retired);
-    if (
-      !product ||
-      !onBill(product) ||
-      (line.size_id && (!size || size.factor !== line.size_factor))
-    ) {
-      gone ??= line;
-      return line;
+  let changed = false;
+  const repriced: string[] = [];
+  const items: DraftLine[] = [];
+  for (const line of sale.items) {
+    const now =
+      line.productId &&
+      followProduct(
+        sale,
+        line,
+        products.find((item) => item.id === line.productId),
+      );
+    if (!now) {
+      if (line.productId) gone ??= line;
+      items.push(line);
+      continue;
     }
-    return product.sizes && !line.size_id
-      ? { ...line, ...sizeFields(product), costFactor: originalFactor(product) }
-      : line;
-  });
-  return { sale: { ...sale, items }, gone };
+    const { next } = now;
+    if (now.repriced) repriced.push(next.name);
+    const at = items.findIndex((item) => item.productId && keyOf(item) === keyOf(next));
+    if (at < 0) {
+      items.push(sameLine(line, next) ? line : next);
+      changed ||= items.at(-1) !== line;
+      continue;
+    }
+    // Two lines became the same size, and a bill has one line for each.
+    const there = items[at];
+    if (there.price !== next.price) repriced.push(next.name);
+    const sum = (parseQuantity(there.quantity) ?? 0) + (parseQuantity(next.quantity) ?? 0);
+    items[at] = {
+      ...(next.priceOverride && !there.priceOverride ? { ...next, key: there.key } : there),
+      quantity: sum ? formatQuantity(sum) : there.quantity,
+    };
+    changed = true;
+  }
+  return { sale: changed ? { ...sale, items } : sale, gone, repriced: [...new Set(repriced)] };
 }
 
 /** Lines that ask for more than there is, by line key, with what is left of the product. */

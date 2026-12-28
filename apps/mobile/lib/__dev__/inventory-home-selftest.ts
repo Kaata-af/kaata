@@ -18,7 +18,8 @@ import { stockOf, stockPage, stockWorld, type StockPage, type StockWorld } from 
 import { compileUI, deferred, flattenStyle, settleUI, uiHooks } from "./ui-fixture";
 
 const VAULT = "shop";
-const goods = (name: string, change: Partial<Product> = {}): InventoryRow =>
+type Goods = Extract<InventoryRow, { kind: "product" }>;
+const goods = (name: string, change: Partial<Product> = {}): Goods =>
   ({
     id: randomUUID(),
     mutation_id: randomUUID(),
@@ -36,7 +37,7 @@ const goods = (name: string, change: Partial<Product> = {}): InventoryRow =>
     low_milli: 0,
     archived: false,
     ...change,
-  }) as InventoryRow;
+  }) as Goods;
 const tea = goods("Tea", { sku: "036000291452" });
 const rice = goods("Rice", { currency: "USD", sku: "rice-1" });
 const bill = {
@@ -817,6 +818,250 @@ async function selling(locale: LocaleCode) {
   looking.ui.unmount();
 }
 
+/** The bill lies open while the shop goes on: other phones change the products, the page
+ *  is left, and Android closes the app. */
+async function openBill(locale: LocaleCode) {
+  const world: StockWorld = stockWorld(VAULT);
+  const inventory = stockOf(world, [tea, rice]);
+  let page = stockPage(locale, world, inventory);
+  const sale = () => page.find("BillSheet")!.sale as Sale;
+  const lines = () => sale().sale.items.map(({ size, quantity, price }) => [size, quantity, price]);
+  const total = () => sale().totals.totalMinor;
+  const start = () => {
+    page.tab();
+    page.press("inventory-tab-sell");
+  };
+  /** The phone writes in its own time. */
+  const written = async (there: boolean) => {
+    const kept = () => [...world.meta.keys()].some((key) => key.startsWith("running_bill"));
+    for (let turn = 0; turn < 50 && kept() !== there; turn++) await page.settle();
+    assert.equal(kept(), there);
+  };
+  start();
+  page.press("sell-row-" + tea.id);
+  page.press("open-bill");
+  assert.equal(total(), 100);
+  const dearer = { ...tea, revision: 2, price_minor: 300, cost_minor: 200 } as InventoryRow;
+  page.become([dearer, rice]);
+  assert.deepEqual([total(), sale().repriced], [300, ["Tea"]], "It has the price of now");
+  sale().priceSeen();
+  page.render();
+  assert.deepEqual([total(), sale().repriced], [300, []]);
+  // Clearing the number to write another one is not taking the product off.
+  sale().quantity(sale().sale.items[0].key, "");
+  page.render();
+  assert.deepEqual(lines(), [[undefined, "1", "3"]]);
+  // A price that somebody wrote is an agreement with the customer.
+  sale().price(sale().sale.items[0].key, "2.5");
+  page.render();
+  page.become([{ ...dearer, revision: 3, price_minor: 400 } as InventoryRow, rice]);
+  assert.deepEqual([total(), sale().repriced], [250, []]);
+
+  // It is still there after the page was left, and after Android closed the app.
+  page.find("BillSheet")!.close();
+  await written(true);
+  page.ui.unmount();
+  page = stockPage(locale, world, inventory);
+  start();
+  assert.equal(page.find("CalculatorTextInput")!.value, "1", "The list knows it, too");
+  page.press("open-bill");
+  assert.deepEqual([lines(), total()], [[[undefined, "1", "2.5"]], 250]);
+
+  // The first sizes come from another phone. The line is one of the original unit then,
+  // and selling from the product's page finds it instead of adding a second one.
+  const [small, large] = [randomUUID(), randomUUID()];
+  const sized = {
+    ...dearer,
+    revision: 4,
+    sizes: [
+      { id: small, name: "g", factor: 1, price_minor: 5 },
+      { id: large, name: "kg", factor: 1000 },
+    ],
+  } as InventoryRow;
+  page.become([sized, rice]);
+  assert.deepEqual(lines(), [["kg", "1", "2.5"]]);
+  page.find("BillSheet")!.close();
+  page.render();
+  page.press("inventory-tab-goods");
+  page.openProduct(tea.id);
+  page.press("product-sell");
+  page.later();
+  assert.deepEqual(lines(), [["kg", "1", "2.5"]]);
+  await sale().save("cash");
+  page.render();
+  assert.equal(world.calls.length, 1);
+  page.find("BillSheet")?.close();
+  page.render();
+  assert.equal(page.byId("open-bill"), undefined);
+
+  // Nobody else gets to see it.
+  page.press("inventory-tab-sell");
+  page.press("sell-row-" + rice.id);
+  assert.ok(page.byId("open-bill"));
+  world.gold.account = "another";
+  page.render();
+  page.press("inventory-tab-sell");
+  assert.equal(page.byId("open-bill"), undefined, "A bill belongs to an account");
+  world.gold.account = "owner";
+  page.render();
+  assert.ok(page.byId("open-bill"));
+  world.ended = true;
+  world.signedOut.forEach((tell) => tell());
+  await written(false);
+  assert.equal(page.byId("open-bill"), undefined, "Signing out ends it");
+  page.ui.unmount();
+}
+
+/** The app lock empties every window. What somebody was writing in must still be the
+ *  same form when it opens again, wherever it was opened from. */
+function behindTheLock(locale: LocaleCode) {
+  const words = stockCopy[locale];
+  const world = stockWorld(VAULT);
+  const refused = { ...goods("Refused"), status: "blocked" } as InventoryRow;
+  const loose = { ...bill, id: randomUUID(), bill: undefined } as BookTransaction;
+  const page = stockPage(locale, world, stockOf(world, [tea, rice, refused], [loose]));
+  /** The form is the same one as before the lock, and nothing under it can be read. */
+  const stays = (form: string, behind: string) => {
+    assert.ok(page.find(form), form + " is open");
+    assert.ok(page.byId(behind), behind);
+    world.locked = true;
+    page.render();
+    assert.ok(page.find(form), form + " is still the same one while the app is locked");
+    assert.equal(page.byId(behind), undefined, "Nothing behind the lock can be seen");
+    world.locked = false;
+    page.render();
+    assert.ok(page.find(form) && page.byId(behind));
+    page.find(form)!.close();
+    page.render();
+    assert.equal(page.find(form), undefined);
+  };
+  page.tab();
+  page.openProduct(tea.id);
+  page.press("product-buy");
+  stays("TradeSheet", "product-actions");
+  page.press("product-correct");
+  stays("CorrectSheet", "product-actions");
+  page.bar().start!.onPress();
+  page.render();
+  stays("ProductForm", "product-actions");
+  tapOn(page, words.addUnits);
+  stays("SizesSheet", "product-actions");
+  page.press("product-history");
+  page.line("sale").press();
+  page.render();
+  page.line("sale").bar.start!.onPress();
+  page.render();
+  stays("TransactionEditor", "product-report-out");
+  page.ui.unmount();
+}
+
+/** Searching and scanning for something that is not there, or not to be sold here. */
+function lookingFor(locale: LocaleCode) {
+  const words = stockCopy[locale];
+  const world = stockWorld(VAULT);
+  const ring = goods("Ring", { currency: "XAU" });
+  const taken = goods("Tahini", { archived: true, sku: "tahini-1" });
+  const refused = { ...goods("Tomato"), status: "blocked" } as Goods;
+  const inventory = stockOf(world, [tea, ring, taken, refused]);
+  const page = stockPage(locale, world, inventory);
+  const scan = (code: string) => {
+    page.all("ProductBarcodeScanner").at(-1)!.props.onScan(code);
+    page.render();
+  };
+  const typed = () => page.all("TextInput")[0].props.value;
+  const form = () => page.find("ProductForm")!;
+  const start = () => [form().initialName, form().initialSku];
+  page.tab();
+  page.press("inventory-tab-sell");
+
+  // The shop has it, so it says why it isn't here, and doesn't offer to add it again.
+  for (const [product, why] of [
+    [ring, words.metalAlone],
+    [taken, words.removed],
+    [refused, words.reviewFirst],
+  ] as const) {
+    search(page, product.name);
+    assert.equal(page.byId("sell-elsewhere-" + product.id)?.accessibilityValue.text, why);
+    assert.ok(page.says(why));
+    assert.ok(!page.says(words.notFound.replace("{text}", product.name)));
+    assert.equal(page.byId("sell-add-product"), undefined);
+    page.press("sell-elsewhere-" + product.id);
+    assert.ok(page.there(), "It leads to the product's own page");
+    shut(page);
+  }
+  search(page, "");
+  assert.deepEqual(page.byId("sell-elsewhere-" + ring.id), undefined);
+  // Each row says its price and what is left, also to somebody who can't see it.
+  const said = page.byId("sell-row-" + tea.id)!.accessibilityValue.text;
+  assert.ok(plain(said).includes("1") && plain(said).includes("9"), said);
+
+  // A barcode that nobody has begins the new product with it.
+  scan("4006381333931");
+  assert.ok(page.says(words.notFound.replace("{text}", "4006381333931")));
+  tapOn(page, words.addProduct);
+  assert.deepEqual(start(), [undefined, "4006381333931"]);
+  const pen = goods("Pen", { sku: "4006381333931" });
+  form().close(pen, pen.id, false);
+  page.render();
+  page.become([tea, ring, taken, refused, pen]);
+  assert.equal(typed(), "4006381333931", "The search finds it now, so it stays");
+  assert.ok(page.byId("sell-row-" + pen.id));
+  // A name begins it with the name. Saved under another one, the whole list shows it.
+  search(page, "Honey");
+  tapOn(page, words.addProduct);
+  assert.deepEqual(start(), ["Honey", undefined]);
+  const honey = goods("Bee product");
+  form().close(honey, honey.id, false);
+  page.render();
+  page.become([tea, ring, taken, refused, pen, honey]);
+  assert.equal(typed(), "");
+  assert.ok(page.byId("sell-row-" + honey.id));
+
+  // The list of products does the same.
+  page.press("inventory-tab-goods");
+  scan("4012345678901");
+  page.press("inventory-add-product");
+  assert.deepEqual(start(), [undefined, "4012345678901"]);
+  form().close();
+  page.render();
+  search(page, tea.name);
+  page.press("inventory-add-product");
+  assert.deepEqual(start(), [undefined, undefined], "What was found is not a new name");
+  form().close();
+  page.render();
+
+  // A product that waits for a review can't take a cost before that.
+  page.press("inventory-value");
+  page.find("ReportSheet")!.onMissing(
+    inventory.products.find((one) => one.id === refused.id),
+    "cost",
+  );
+  page.render();
+  assert.equal(page.find("ProductForm"), undefined);
+  const { review } = inventoryCopy[locale];
+  assert.ok(page.all("ScreenHeader").some(({ props }) => props.title === review));
+  // The form that opens from there stays through the app lock as well.
+  page
+    .all("Button")
+    .find(({ props }) => props.label === inventoryCopy[locale].edit)!
+    .props.onPress();
+  page.render();
+  world.locked = true;
+  page.render();
+  assert.equal(form()?.original.id, refused.id);
+  world.locked = false;
+  page.render();
+  page.ui.unmount();
+
+  // A shop with nothing but gold is not empty.
+  const jeweller = stockPage(locale, stockWorld(VAULT), stockOf(stockWorld(VAULT), [ring]));
+  jeweller.tab();
+  jeweller.press("inventory-tab-sell");
+  assert.ok(jeweller.byId("sell-elsewhere-" + ring.id));
+  assert.ok(jeweller.says(words.metalAlone));
+  jeweller.ui.unmount();
+}
+
 async function main() {
   await keptTab();
   for (const locale of ["en", "fa", "ps"] as const) {
@@ -826,6 +1071,9 @@ async function main() {
     reports(locale);
     await pins(locale);
     await selling(locale);
+    await openBill(locale);
+    behindTheLock(locale);
+    lookingFor(locale);
   }
   console.log(
     "PASS Inventory: the example shop, Gold and roles, forms, reports, pins, and the running bill to the saved sale in EN/FA/PS",

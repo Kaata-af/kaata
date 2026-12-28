@@ -1,14 +1,17 @@
 // Buying and correcting in the new Inventory: in sizes, without asking twice, and
 // never against a product that somebody else changed meanwhile.
 import assert from "node:assert/strict";
-import type { AdjustmentInput, Product } from "../inventory-model";
+import { inventoryView } from "../inventory-model";
+import type { AdjustmentInput, InventoryRow, Product } from "../inventory-model";
 import { stockCopy } from "../stock-copy";
 import { countsNow, prepareCorrection, stepQuantity } from "../stock-correct";
+import { say } from "../stock-text";
 import type { TransactionInput } from "../transaction-model";
 import { transactionDay } from "../transaction-date";
 import type { Sale } from "../use-sale";
 import { element } from "./app-tree";
 import { linesIn } from "./bill-fixture";
+import { plain } from "./edit-words-fixture";
 import { stockApp, stockOf, stockWorld } from "./stock-fixture";
 import { compileUI, deferred, jsx, nodes, settleUI, uiHooks } from "./ui-fixture";
 
@@ -412,6 +415,27 @@ async function correct() {
     },
   ]);
 
+  // Another phone takes the chosen size away while this is open: a size that is still
+  // there takes its place, on the page and in what is saved.
+  const lost = screen("CorrectSheet", eggs);
+  await lost.act(() => lost.all("Segments")[0].props.onChange("less"));
+  const size = () => lost.all("Segments")[1].props;
+  await lost.act(() => size().onChange(tray));
+  lost.state.product = {
+    ...eggs,
+    sizes: eggs.sizes!.map((one) => (one.id === tray ? { ...one, retired: true } : one)),
+  };
+  lost.render();
+  assert.equal(size().value, piece);
+  assert.ok(lost.text().includes(`${lost.words.quantity} · دانه`));
+  const why = lost.all("Chip").find((n) => n.props.label === lost.words.broken)!;
+  await lost.act(() => why.props.onPress());
+  await lost.save();
+  assert.deepEqual(
+    lost.state.changes.map(({ delta_milli, size: name }) => [delta_milli, name]),
+    [[-1000, "دانه"]],
+  );
+
   const looking = screen("CorrectSheet", oil);
   looking.inventory.canManage = false;
   looking.render();
@@ -501,12 +525,140 @@ async function halfDates() {
   }
 }
 
+/** The real sheet of the running bill, while prices change and the phone gets locked. */
+async function openBill() {
+  const c = stockCopy.en;
+  const world = stockWorld("shop");
+  const farah = id(21);
+  world.people = [{ id: farah, name: "Farah", phone: null, archived_at: null, tab_id: null }];
+  const inventory = stockOf(world, [oil]);
+  const { ui, load } = stockApp("en", world, inventory, {
+    "components/BillPicker": { BillPicker: "BillPicker" },
+    "components/CurrencySelector": { CurrencySelector: "CurrencySelector" },
+    "components/RateField": { RateField: "RateField" },
+  });
+  const { BillSheet } = load("components/inventory/BillSheet");
+  const { useSale } = load("lib/use-sale");
+  let sale!: Sale;
+  let open = true;
+  const saved: string[] = [];
+  const close = () => void (open = false);
+  function Screen() {
+    sale = useSale(inventory, "owner");
+    if (!open || !sale.sale.items.length) return null;
+    const rest = { onAnother: close, onEmpty: close, onSaved: (one: string) => saved.push(one) };
+    return element(BillSheet, { sale, inventory, close, ...rest });
+  }
+  ui.render(() => element(Screen, {}));
+  const all = () => nodes(ui.tree) as { type: unknown; props: Record<string, any> }[];
+  const says = (text: string) => linesIn(ui.tree).some((line) => plain(line) === text);
+  const sheet = () => all().find(({ type }) => type === "ProtectedModal")!.props;
+  const button = (label: string) =>
+    all().find(({ type, props }) => type === "Button" && props.label === label)?.props;
+  const tap = async (props: Record<string, any> | undefined, what: string) => {
+    assert.ok(props && !props.disabled, what + " can be tapped");
+    props.onPress();
+    await settleUI();
+    ui.render();
+  };
+  const field = (label: string) =>
+    all().find(({ props }) => props.onChangeText && String(props.label).startsWith(label))?.props;
+  const stock = (...rows: Product[]) => {
+    Object.assign(inventory, inventoryView(rows as InventoryRow[], []));
+    ui.render();
+  };
+
+  // Another phone changes the price while the bill lies open. It says so, once.
+  sale.put(oil);
+  ui.render();
+  const dearer = { ...oil, revision: 4, price_minor: 15000 };
+  const shownTotal = () => sale.totals.totalMinor;
+  assert.equal(shownTotal(), 12000);
+  stock(dearer);
+  assert.equal(shownTotal(), 15000, "The open bill has the price of today");
+  const news = say("en", "priceChanged", { name: oil.name });
+  assert.ok(says(plain(news)), "Whoever counts the money hears that it changed");
+  open = false;
+  ui.render();
+  open = true;
+  ui.render();
+  assert.ok(!says(plain(news)), "Once is enough");
+
+  // It moves while the finger comes down: the sum on the screen is never another one
+  // than the sum that is saved.
+  const underTheFinger = button(c.cashTaken);
+  const dearest = { ...oil, revision: 5, price_minor: 20000 };
+  stock(dearest);
+  await tap(underTheFinger, "Cash");
+  assert.deepEqual(world.calls, [], "Nobody counted this money");
+  assert.ok(says(plain(say("en", "totalChanged", {}))));
+  await tap(button(c.cashTaken), "Cash, seen again");
+  assert.equal((world.calls[0]?.[1] as TransactionInput | undefined)?.amount_minor, 20000);
+  world.calls.length = saved.length = 0;
+
+  // On account: what was paid now stays through the app lock, and so does how.
+  sale.put(dearest);
+  sale.set({ customer: "Farah", customerId: farah });
+  ui.render();
+  await settleUI();
+  ui.render();
+  await tap(button(c.onAccount), "On account");
+  field(c.paidNow)!.onChangeText("50");
+  ui.render();
+  const online = all().find(
+    ({ props }) =>
+      props.accessibilityRole === "radio" && linesIn(props.children).includes(c.online),
+  )!.props;
+  online.onPress();
+  ui.render();
+  assert.equal(sheet().sheet, "guarded", "A swipe leads back to the bill, so the sheet stays up");
+  world.locked = true;
+  ui.render();
+  assert.equal(field(c.paidNow), undefined, "Behind the lock nothing can be seen");
+  world.locked = false;
+  ui.render();
+  assert.equal(field(c.paidNow)?.value, "50");
+  sheet().onRequestClose();
+  ui.render();
+  assert.ok(open && button(c.cashTaken), "Closing it goes back to the bill");
+  assert.equal(sheet().sheet, "dismissible");
+  await tap(button(c.onAccount), "On account again");
+  assert.equal(field(c.paidNow)?.value, "50");
+  await tap(button("Save"), "Save");
+  const input = world.calls[0][1] as TransactionInput;
+  assert.deepEqual(
+    [input.amount_minor, input.bill?.paid_minor, input.payment_method, input.bill?.customer_id],
+    [20000, 5000, "bank", farah],
+  );
+  assert.deepEqual(saved, ["saved"]);
+  assert.equal(sale.sale.items.length, 0);
+
+  // A line without a price is not the fault of the discount.
+  open = true;
+  sale.put({ ...dearest, price_minor: 0 });
+  sale.set({ percent: true, discount: "10" });
+  ui.render();
+  await tap(
+    all().find(({ props }) => props.onPress && linesIn(props.children).includes(c.discount))?.props,
+    "Discount",
+  );
+  const discount = () =>
+    all().find(({ props }) => props.accessibilityLabel === "Percent" && props.onChangeText)?.props;
+  assert.ok(discount());
+  assert.equal(discount()!.error, undefined);
+  sale.set({ discount: "100" });
+  ui.render();
+  assert.ok(discount()!.error, "All of it is no discount");
+  ui.unmount();
+}
+
 async function main() {
   await trade();
+  await openBill();
   await correct();
   await halfDates();
   console.log(
-    "PASS buying and correcting: sizes, sums, reasons, stale products and one save; no sheet drops half a typed date",
+    "PASS buying and correcting: sizes, sums, reasons, stale products and one save; the open bill follows the prices and keeps what was paid; no sheet drops half a typed date",
   );
 }
 void main().catch((error) => {

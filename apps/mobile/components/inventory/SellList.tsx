@@ -13,8 +13,9 @@ import { colors } from "../../lib/colors";
 import { getCurrencyLabel } from "../../lib/currency";
 import { parseQuantity, type Product } from "../../lib/inventory-model";
 import { sizeFields, stockKey, suggestPriceMinor } from "../../lib/inventory-units";
+import { stockLevel, stockProblem } from "../../lib/inventory-view";
 import { usePrimary } from "../../lib/primary-theme";
-import { countDigits, countOf, moneyText, say } from "../../lib/stock-text";
+import { countDigits, countOf, moneyText, say, stockText } from "../../lib/stock-text";
 import { radius, space, TOUCH_MIN, typography } from "../../lib/tokens";
 import {
   p,
@@ -33,6 +34,9 @@ export type BillSoFar = { items: number; totalMinor: number | null; currency: st
 
 type SellListProps = {
   products: readonly Product[];
+  /** Products that don't fit on a bill, for when there is nothing else to show. */
+  elsewhere: readonly Product[];
+  onElsewhere: (product: Product) => void;
   pins: ReadonlySet<string>;
   chosen: Chosen;
   /** The product whose sizes are open. A search that finds one opens it. */
@@ -71,6 +75,8 @@ const BILL_BAR = 56;
 /** Tap a product and it is on the bill. One with sizes opens them first. */
 export function SellList({
   products,
+  elsewhere,
+  onElsewhere,
   query,
   onQuery,
   scanner,
@@ -104,7 +110,8 @@ export function SellList({
   const billBar = bill && (
     <BillBar bill={bill} onPress={onBill} bottom={bottomClearance + space.sm} />
   );
-  if (nothing && !query)
+  const others = nothing && elsewhere.length > 0;
+  if (nothing && !others && !query)
     return (
       <View style={p.grow}>
         <ScrollView
@@ -127,7 +134,7 @@ export function SellList({
       <FlatList
         {...scrolling}
         style={p.grow}
-        data={products}
+        data={others ? elsewhere : products}
         keyExtractor={(product) => product.id}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
@@ -146,11 +153,64 @@ export function SellList({
             {both}
           </View>
         }
-        ListFooterComponent={nothing ? undefined : <View style={s.last}>{amountOnly}</View>}
-        renderItem={({ item }) => <SellRow {...rows} product={item} />}
+        ListFooterComponent={
+          nothing && !others ? undefined : <View style={s.last}>{amountOnly}</View>
+        }
+        renderItem={({ item }) =>
+          others ? (
+            <ElsewhereRow
+              product={item}
+              pictureOf={rows.pictureOf}
+              onPress={() => onElsewhere(item)}
+              onLongPress={() => rows.onMenu(item)}
+            />
+          ) : (
+            <SellRow {...rows} product={item} />
+          )
+        }
       />
       {billBar}
     </View>
+  );
+}
+
+/** It is in the shop, but not for a bill. The page of the product has the way on. */
+function ElsewhereRow({
+  product,
+  pictureOf,
+  onPress,
+  onLongPress,
+}: {
+  product: Product;
+  pictureOf: PictureOf;
+  onPress: () => void;
+  onLongPress: () => void;
+}) {
+  const { c, row, rtl, dir } = useLocaleText();
+  const why = product.archived ? c.removed : stockProblem(product) ? c.reviewFirst : c.metalAlone;
+  return (
+    <Pressable
+      testID={"sell-elsewhere-" + product.id}
+      accessibilityRole="button"
+      accessibilityLabel={product.name}
+      accessibilityValue={{ text: why }}
+      onPress={onPress}
+      onLongPress={onLongPress}
+      style={({ pressed }) => [s.product, s.row, row, pressed && p.pressed]}
+    >
+      {pictureOf(product)}
+      <View style={[p.grow, s.words]}>
+        <Text numberOfLines={2} style={[p.title, dir]}>
+          {product.name}
+        </Text>
+        <Text style={[p.hint, dir]}>{why}</Text>
+      </View>
+      <Ionicons
+        name={rtl ? "chevron-back" : "chevron-forward"}
+        size={20}
+        color={colors.textSubtle}
+      />
+    </Pressable>
   );
 }
 
@@ -183,12 +243,26 @@ function SellRow({
     })
     .join(locale === "en" ? ", " : "، ");
   const pinned = pins.has(product.id);
+  const priced = (minor: number) =>
+    minor ? moneyText(minor, getCurrencyLabel(product.currency)) : c.noPrice;
+  // The label takes the place of everything on the row, so this says the rest.
+  const said = [
+    priced(product.price_minor) +
+      (product.price_minor ? " " + say(locale, "per", { unit: product.unit }) : ""),
+    stockLevel(product) === "out"
+      ? c.out
+      : `${c.left}: ${stockText(locale, product, product.on_hand_milli)}`,
+    onBill && say(locale, "inBill", { count: onBill }),
+  ]
+    .filter(Boolean)
+    .join(". ");
   return (
     <View style={[s.product, isOpen && s.productOpen]}>
       <Pressable
         testID={"sell-row-" + product.id}
         accessibilityRole="button"
         accessibilityLabel={sized ? product.name : `${c.add} · ${product.name}`}
+        accessibilityValue={{ text: said }}
         accessibilityState={sized ? { expanded: isOpen } : undefined}
         accessibilityHint={pinned ? c.pinned : undefined}
         onPress={() => (sized ? onOpen(isOpen ? null : product.id) : onStep(product, undefined, 1))}
@@ -240,14 +314,13 @@ function SellRow({
                 key={size.id}
                 accessibilityRole="button"
                 accessibilityLabel={`${c.add} · ${product.name} · ${size.name}`}
+                accessibilityValue={{ text: priced(price) }}
                 onPress={() => onStep(product, size.id, 1)}
                 style={({ pressed }) => [s.size, row, pressed && p.pressed]}
               >
                 <View style={p.grow}>
                   <Text style={[p.title, dir]}>{size.name}</Text>
-                  <Text style={[p.amount, dir]}>
-                    {price ? moneyText(price, getCurrencyLabel(product.currency)) : c.noPrice}
-                  </Text>
+                  <Text style={[p.amount, dir]}>{priced(price)}</Text>
                 </View>
                 <Stepper
                   whole

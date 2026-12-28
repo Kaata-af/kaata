@@ -3,7 +3,7 @@ import { Keyboard } from "react-native";
 import { inventoryCopy, inventoryPreviewCopy } from "../../lib/inventory-copy";
 import type { Movement, Product } from "../../lib/inventory-model";
 import { orderCatalog, productSearch } from "../../lib/inventory-view";
-import { sameProductCode } from "../../lib/product-barcode";
+import { sameProductCode, soughtProduct } from "../../lib/product-barcode";
 import { onBill, saleFull } from "../../lib/sale-bill";
 import type { Sale } from "../../lib/use-sale";
 import type { DockScroll } from "../HomeTabBar";
@@ -29,7 +29,9 @@ export function SellPane({
   dockScroll,
   onBill: openBill,
   onAdd,
+  added,
   onAmountOnly,
+  onOpen: openProduct,
   onMenu,
   onLocked,
   onReview,
@@ -47,8 +49,12 @@ export function SellPane({
   bottomClearance: number;
   dockScroll?: DockScroll;
   onBill: () => void;
-  onAdd?: () => void;
+  /** With what was looked for and is not in the list yet. */
+  onAdd?: (sought: { name?: string; sku?: string }) => void;
+  /** The product that was added last. */
+  added?: string;
   onAmountOnly: () => void;
+  onOpen: (product: Product) => void;
   onMenu: (product: Product) => void;
   onLocked: () => void;
   onReview: () => void;
@@ -62,6 +68,15 @@ export function SellPane({
     [products, movements, pins],
   );
   const shown = useMemo(() => productSearch(goods, query), [goods, query]);
+  // What the shop does have but can't put on a bill. Without it, somebody would read that
+  // it is missing and add it a second time.
+  const elsewhere = useMemo(() => {
+    if (shown.length) return [];
+    const others = products.filter((product) => !onBill(product));
+    return query.trim()
+      ? productSearch(others, query)
+      : others.filter((product) => !product.archived);
+  }, [products, shown, query]);
   // A search that finds one product has found what will be sold.
   const only =
     query.trim() && shown.length === 1 && sizesOf(shown[0]).length > 1 ? shown[0].id : null;
@@ -72,20 +87,30 @@ export function SellPane({
     setOpen(null);
     setFolded(null);
   }, [sale.sold]);
+  const [scanned, setScanned] = useState<string>();
+  // A new product that the search doesn't find stands in the whole list.
+  const arrived = products.some((product) => product.id === added) ? added : undefined;
+  const found = shown.length + elsewhere.length > 0;
+  useEffect(() => {
+    if (arrived && !found) setQuery("");
+    // Only once, when it has come: what is typed after that is a new search.
+  }, [arrived]);
   const unfolded = open ?? (only !== folded ? only : null);
   const step = (product: Product, sizeId: string | undefined, by: 1 | -1) =>
     locked ? onLocked() : sale.stepProduct(product, sizeId, by);
   const find = (code: string) => {
+    const known = [...goods, ...products];
     const match =
-      goods.find((product) => product.sku === code) ??
-      goods.find((product) => sameProductCode(product.sku, code));
+      known.find((product) => product.sku === code) ??
+      known.find((product) => sameProductCode(product.sku, code));
     // One size is on the bill at once, and the next barcode can follow.
-    if (match && sizesOf(match).length < 2) {
+    if (match && onBill(match) && sizesOf(match).length < 2) {
       setQuery("");
       return step(match, undefined, 1);
     }
     setFolded(null);
     setQuery(match?.sku ?? code);
+    setScanned(match ? undefined : code);
     setOpen(match?.id ?? null);
   };
   const { items } = sale.sale;
@@ -97,6 +122,8 @@ export function SellPane({
         onRefresh: inventory?.refresh,
       }}
       products={shown}
+      elsewhere={elsewhere}
+      onElsewhere={openProduct}
       pins={pins}
       chosen={sale.chosen}
       open={unfolded}
@@ -127,7 +154,7 @@ export function SellPane({
         Keyboard.dismiss();
         openBill();
       }}
-      onAddProduct={onAdd}
+      onAddProduct={onAdd && (() => onAdd(soughtProduct(query, scanned)))}
       onAmountOnly={() => {
         Keyboard.dismiss();
         onAmountOnly();

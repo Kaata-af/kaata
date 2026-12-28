@@ -8,6 +8,7 @@ import { compileUI, type UINode } from "./ui-fixture";
 type Slot = { value?: any; deps?: unknown[]; cleanup?: void | (() => void) };
 type Instance = { slots: Slot[]; alive: boolean };
 type Element = UINode & { key?: unknown };
+type Context = { values: unknown[]; Provider?: { context: Context } };
 
 const same = (a: unknown[] | undefined, b: unknown[] | undefined) =>
   !!a && !!b && a.length === b.length && a.every((value, at) => Object.is(value, b[at]));
@@ -34,6 +35,7 @@ export function uiTree() {
   };
   const react = {
     Activity: "Activity",
+    Fragment: "Fragment",
     useState(initial: any) {
       const owner = current!;
       const state = slot(() => ({ value: typeof initial === "function" ? initial() : initial }));
@@ -51,6 +53,17 @@ export function uiTree() {
       const memo = slot(() => ({}));
       if (!same(memo.deps, deps)) Object.assign(memo, { value: make(), deps });
       return memo.value;
+    },
+    createContext(value: unknown) {
+      const context: Context = { values: [value] };
+      context.Provider = { context };
+      return context;
+    },
+    useContext: (context: Context) => context.values.at(-1),
+    useSyncExternalStore(subscribe: (listener: () => void) => () => void, read: () => unknown) {
+      const [, again] = react.useState(0);
+      react.useEffect(() => subscribe(() => again((n: number) => n + 1)), [subscribe]);
+      return read();
     },
     useCallback: (run: unknown, deps: unknown[]): any => react.useMemo(() => run, deps),
     useEffect(run: () => void | (() => void), deps?: unknown[]) {
@@ -75,6 +88,14 @@ export function uiTree() {
       return node.map((child, at) => draw(child, `${path}/${child?.key ?? at}`, seen));
     if (!node?.props) return node;
     const { type, props, key } = node as Element;
+    if (!type) throw new Error("This test does not play a part of " + path);
+    const { context } = type as { context?: Context };
+    if (context) {
+      context.values.push(props.value);
+      const drawn = draw(props.children, `${path}/Provider`, seen);
+      context.values.pop();
+      return drawn;
+    }
     if (typeof type === "function") {
       const id = `${path}<${type.name} ${key ?? ""}>`;
       const own = instances.get(id) ?? { slots: [], alive: true };

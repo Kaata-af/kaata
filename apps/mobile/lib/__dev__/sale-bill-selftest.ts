@@ -218,4 +218,46 @@ assert.deepEqual(
   [carton, 12, 12],
 );
 
+// The price in the list changes while the bill is open. The line follows it, also what
+// was sold costs the shop, and only a price that was written by hand stays.
+const dearer = { ...oil, price_minor: 60000, cost_minor: 50000 };
+const followed = settleSale(sale, [dearer, eggs]);
+assert.deepEqual(followed.repriced, ["روغن"]);
+assert.equal(lineOf(followed.sale, dearer)?.price, "600");
+assert.equal(lineOf(followed.sale, dearer)?.catalogCost?.minor, 50000);
+assert.equal(saleTotals(followed.sale).totalMinor, 2 * 60000 + 2 * 180000 + 1100);
+assert.equal(settleSale(followed.sale, [dearer, eggs]).sale, followed.sale, "and then it rests");
+const byHand = settleSale(writePrice(sale, oilLine.key, "555"), [dearer, eggs]);
+assert.deepEqual([byHand.repriced, lineOf(byHand.sale, dearer)?.price], [[], "555"]);
+assert.equal(lineOf(byHand.sale, dearer)?.catalogCost?.minor, 50000, "the cost follows anyway");
+// A field that is being written in is not filled behind somebody's back.
+const empty = writePrice(sale, oilLine.key, "");
+assert.equal(lineOf(settleSale(empty, goods).sale, oil)?.price, "");
+// A price in dollars that changed is no price in afghanis.
+const dollars = writePrice(mixed, lineOf(mixed, radio)!.key, "1650");
+assert.equal(
+  lineOf(settleSale(dollars, [...goods, { ...radio, price_minor: 3000 }]).sale, radio)?.price,
+  "1650",
+);
+
+// Sizes come while the product is on the bill, and somebody taps it once more: that is
+// one line with two, not two lines that can't be saved.
+let twice = putOnBill(emptySale(), oil, undefined, "AFN");
+twice = putOnBill(settleSale(twice, [sized]).sale, sized, undefined, "AFN");
+assert.deepEqual(
+  twice.items.map((line) => [line.size_id, line.quantity]),
+  [[carton, "2"]],
+);
+// A bill from before that has both already is put in order.
+let both = putOnBill(emptySale(), oil, undefined, "AFN");
+both = { ...both, items: [...both.items, ...putOnBill(emptySale(), sized, carton, "AFN").items] };
+both.items[1] = { ...both.items[1], key: 7 };
+const joined = settleSale(both, [sized]);
+assert.deepEqual(
+  joined.sale.items.map((line) => [line.key, line.size_id, line.quantity]),
+  [[0, carton, "2"]],
+);
+assert.equal(saleTotals(joined.sale).totalMinor, 2 * 54000);
+assert.ok("input" in prepareBill({ ...joined.sale, number: "9", payment: "cash" }));
+
 console.log("sale bill: ok");

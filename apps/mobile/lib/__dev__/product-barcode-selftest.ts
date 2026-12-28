@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { inventoryCopy } from "../inventory-copy";
-import { sameProductCode, scannedProductCode } from "../product-barcode";
+import { sameProductCode, scannedProductCode, soughtProduct } from "../product-barcode";
 import type { Inventory } from "../../components/InventoryControls";
 import { stockCopy } from "../stock-copy";
 import { productFormIn } from "./product-form-fixture";
@@ -12,6 +12,13 @@ assert.ok(sameProductCode(upc, ean) && sameProductCode(ean, upc));
 assert.ok(sameProductCode("Tea-1 ", "tea-1"));
 assert.ok(!sameProductCode("000001", "1"));
 assert.ok(!sameProductCode("036000291453", "0036000291453"), "invalid GTIN checksum");
+// What was looked for in vain begins the new product.
+assert.deepEqual(soughtProduct("  "), {});
+assert.deepEqual(soughtProduct(" Green tea "), { name: "Green tea" });
+assert.deepEqual(soughtProduct("AB-12", "AB-12"), { sku: "AB-12" }, "A scanned code is a code");
+assert.deepEqual(soughtProduct("AB-1", "AB-12"), { name: "AB-1" }, "Typed over, it is a name");
+assert.deepEqual(soughtProduct("۰۳۶۰۰۰۲۹۱۴۵۲"), { sku: upc }, "A code read off the pack");
+assert.deepEqual(soughtProduct("۵۰۰"), { name: "۵۰۰" });
 for (const [type, value] of [
   ["ean13", ean],
   ["ean8", "00012345"],

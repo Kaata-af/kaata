@@ -39,6 +39,13 @@ export function stockWorld(vault: string) {
     focused: true,
     /** How large the phone writes. */
     fontScale: 1,
+    /** The app lock covers everything: a window has no contents until it is opened. */
+    locked: false,
+    /** Nobody is signed in any more. */
+    ended: false,
+    signedOut: new Set<() => void>(),
+    /** The customers of this kaata. */
+    people: [] as unknown[],
     gold: { ready: true, account: "owner" as string | null, active: true, unavailable: false },
     /** How often the shop's own stock was read. */
     reads: 0,
@@ -166,6 +173,7 @@ export function stockApp(
       "lib/db": {
         getAppMeta: async (key: string) => world.meta.get(key) ?? null,
         setAppMeta,
+        listAllPeopleForSearch: async () => world.people,
         unarchivePerson: async (...args: unknown[]) => {
           world.calls.push(["customer back", ...args]);
           await world.bringCustomerBack();
@@ -175,6 +183,21 @@ export function stockApp(
         getAccountIdSync: () => world.open.account,
         getActiveVaultIdSyncMaybe: () => world.open.vault,
         getAppMetaSync: (key: string) => world.meta.get(key) ?? null,
+        getDb: async () => ({
+          runAsync: async (_delete: string, key: string) => void world.meta.delete(key),
+          getAllAsync: async (sql: string) =>
+            sql.includes("app_meta")
+              ? [...world.meta.keys()]
+                  .filter((key) => key.startsWith("running_bill_v1:"))
+                  .map((key) => ({ key }))
+              : [{ id: world.open.vault }],
+        }),
+        setAppMetaInTx: async (_db: unknown, key: string, value: string) =>
+          void world.meta.set(key, value),
+        isSessionEnded: () => world.ended,
+        onAccountIdentityChanged: (listener: () => void) => world.signedOut.add(listener),
+        onBookContextChanged: () => () => {},
+        getLimitedState: () => ({ books: [] }),
       },
       "lib/deletions": { sayDeleted: (message: Said) => world.said.push(message) },
       "lib/edit-text": words,
@@ -239,7 +262,6 @@ export function stockApp(
         "LoadingIndicator",
         "LoadingSkeleton",
         "ProductBarcodeScanner",
-        "ProtectedModal",
         "RecordQuestion",
         "SheetSurface",
         "TransactionDates",
@@ -248,6 +270,15 @@ export function stockApp(
       "components/BookLine": {
         BookLine: ({ details, children, ...line }: Record<string, unknown>) =>
           element("BookLine", { ...line, details, children: [children, details] }),
+      },
+      // What opens over it stands beside its contents, not among them.
+      "components/ProtectedModal": {
+        ProtectedModal: ({ over, children, ...modal }: Record<string, unknown>) =>
+          element("ProtectedModal", {
+            ...modal,
+            visible: modal.visible !== false && !world.locked,
+            children: [world.locked ? null : children, over],
+          }),
       },
       "components/BottomSheet": {
         BottomSheet: ({ visible, ...sheet }: Record<string, unknown>) =>
@@ -271,7 +302,7 @@ export function stockApp(
       "components/inventory/LivePicture": { livePictures: () => () => null },
       ...more,
     },
-    /^(app|components)\/|^lib\/(customer-reference|direction|fonts|inventory-pins|product-list|tokens|use-[a-z-]+)$/,
+    /^(app|components)\/|^lib\/(customer-reference|direction|fonts|inventory-pins|product-list|running-bill|tokens|use-[a-z-]+)$/,
     {
       setTimeout: (run: () => void) => {
         const timer = {};

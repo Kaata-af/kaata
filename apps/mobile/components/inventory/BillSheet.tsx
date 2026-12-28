@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Keyboard, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { billBookCopy } from "../../lib/bill-book-copy";
 import { billCustomers, nextBillNumber } from "../../lib/bill-book";
-import type { BillCustomer } from "../../lib/bill-draft";
+import { wrongDiscount, type BillCustomer } from "../../lib/bill-draft";
 import { billRateCurrencies } from "../../lib/bill-rates";
 import { useCalendar } from "../../lib/calendar";
 import { colors } from "../../lib/colors";
@@ -15,7 +15,7 @@ import { t } from "../../lib/i18n";
 import { inventoryCopy } from "../../lib/inventory-copy";
 import { parsePrice } from "../../lib/inventory-view";
 import { useLedgerRefresh } from "../../lib/ledger-events";
-import { beyondStock } from "../../lib/sale-bill";
+import { beyondStock, onBill } from "../../lib/sale-bill";
 import { moneyText, say, stockText } from "../../lib/stock-text";
 import { radius, space, TOUCH_MIN, typography } from "../../lib/tokens";
 import { transactionDay, transactionTime } from "../../lib/transaction-date";
@@ -126,7 +126,7 @@ export function BillSheet({
       priceMinor: value.unit_minor,
       totalMinor: Number.isFinite(amount) ? amount : null,
       warning:
-        item.productId && !product
+        item.productId && !(product && onBill(product))
           ? inventoryCopy[locale].missing
           : short
             ? short.on_hand_milli > 0
@@ -182,14 +182,26 @@ export function BillSheet({
     if (picking?.due) setStep("account");
     setPicking(null);
   };
+  const onAccount = step === "account" && totals.totalMinor !== null;
   const back = () => {
     if (saving) return;
     Keyboard.dismiss();
-    if (step === "account") {
+    if (onAccount) {
       sale.setProblem(undefined);
       setStep("bill");
     } else close();
   };
+  // Said once: until this bill is closed.
+  const { repriced, priceSeen } = sale;
+  const seen = useRef(priceSeen);
+  seen.current = priceSeen;
+  useEffect(() => () => seen.current(), []);
+  const news =
+    problem?.text ??
+    repriced
+      .slice(0, 3)
+      .map((name) => say(locale, "priceChanged", { name }))
+      .join("\n");
   const today = priced.date === transactionDay(Date.now());
   const foreign = billRateCurrencies(priced);
   // A rate is only asked for in a kaata that uses exchange rates. Without them the
@@ -198,23 +210,43 @@ export function BillSheet({
   const choice = !!sale.choices && hasCurrencyChoice(priced.currency, sale.choices);
   return (
     <ProtectedModal
-      sheet={saving ? "locked" : "dismissible"}
+      // From "On account" it goes back to the bill, so this sheet stays where it is.
+      sheet={saving ? "locked" : onAccount ? "guarded" : "dismissible"}
       visible
       animationType={reduced ? "none" : "slide"}
       onRequestClose={back}
+      over={
+        picking &&
+        people && (
+          <BillPicker
+            mode="customer"
+            vault={vault}
+            customers={people}
+            initialCustomerName={bill.customerId ? undefined : bill.customer}
+            balanceCurrency={priced.currency}
+            due={picking.due}
+            select={choose}
+            close={() => setPicking(null)}
+          />
+        )
+      }
     >
       <SheetSurface fullScreen style={p.page}>
         <SheetKeyboardAvoidingView
           style={p.grow}
           behavior={Platform.OS === "ios" ? "padding" : "height"}
         >
-          {step === "account" && totals.totalMinor !== null ? (
+          {onAccount ? (
             <AccountStep
               name={bill.customer}
               reference={customer && customerReference(customer)}
               currency={priced.currency}
-              totalMinor={totals.totalMinor}
-              problem={problem?.text}
+              totalMinor={totals.totalMinor!}
+              paid={bill.paid ?? ""}
+              by={bill.payment === "bank" ? "bank" : "cash"}
+              onPaid={(paid) => sale.set({ paid })}
+              onBy={(payment) => sale.set({ payment })}
+              problem={news}
               saving={!!saving}
               onBack={back}
               onCustomer={() => setPicking({ due: true })}
@@ -231,7 +263,7 @@ export function BillSheet({
               currency={priced.currency}
               totalMinor={totals.totalMinor}
               discountMinor={totals.totalMinor === null ? null : totals.discount}
-              problem={problem?.text}
+              problem={news}
               saving={saving}
               discountOpen={shown === "discount"}
               currencySwitch={
@@ -319,12 +351,7 @@ export function BillSheet({
                   percent={bill.percent}
                   value={bill.discount}
                   currency={priced.currency}
-                  error={
-                    totals.discount === null ||
-                    (totals.subtotal > 0 && totals.discount >= totals.subtotal)
-                      ? words.invalidDiscount
-                      : undefined
-                  }
+                  error={wrongDiscount(totals) ? words.invalidDiscount : undefined}
                   onChange={sale.set}
                 />
               )}
@@ -393,18 +420,6 @@ export function BillSheet({
               onPress={() => setRound((n) => n + 1)}
             />
           </View>
-        )}
-        {picking && people && (
-          <BillPicker
-            mode="customer"
-            vault={vault}
-            customers={people}
-            initialCustomerName={bill.customerId ? undefined : bill.customer}
-            balanceCurrency={priced.currency}
-            due={picking.due}
-            select={choose}
-            close={() => setPicking(null)}
-          />
         )}
       </SheetSurface>
     </ProtectedModal>
@@ -481,6 +496,10 @@ function AccountStep({
   reference,
   currency,
   totalMinor,
+  paid,
+  by,
+  onPaid,
+  onBy,
   problem,
   saving,
   onBack,
@@ -491,6 +510,11 @@ function AccountStep({
   reference?: string;
   currency: string;
   totalMinor: number;
+  /** Kept with the bill, so a phone call or the app lock doesn't empty it. */
+  paid: string;
+  by: "cash" | "bank";
+  onPaid: (paid: string) => void;
+  onBy: (by: "cash" | "bank") => void;
   problem?: string;
   saving: boolean;
   onBack: () => void;
@@ -499,8 +523,6 @@ function AccountStep({
 }) {
   const { c, rtl, row, dir, locale } = useLocaleText();
   const words = billBookCopy[locale];
-  const [paid, setPaid] = useState("");
-  const [by, setBy] = useState<"cash" | "bank">("cash");
   const now = paid.trim() ? parsePrice(paid) : 0;
   const due = now !== null && now <= totalMinor ? totalMinor - now : null;
   const label = getCurrencyLabel(currency);
@@ -540,7 +562,7 @@ function AccountStep({
           selectTextOnFocus
           style={LTR_INPUT}
           error={due === null ? words.invalidPaid : undefined}
-          onChangeText={setPaid}
+          onChangeText={onPaid}
         />
         {!!now && (
           <View accessibilityRole="radiogroup" style={[s.kinds, row]}>
@@ -549,7 +571,7 @@ function AccountStep({
                 key={way}
                 accessibilityRole="radio"
                 accessibilityState={{ checked: by === way }}
-                onPress={() => setBy(way)}
+                onPress={() => onBy(way)}
                 style={[s.kind, p.grow, by === way && s.kindChosen]}
               >
                 <Text style={s.kindText}>{way === "cash" ? c.cash : c.online}</Text>

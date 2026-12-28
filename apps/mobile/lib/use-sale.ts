@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { Inventory } from "../components/InventoryControls";
 import { changeBillCurrency, prepareBill, setBillRate, type BillCustomer } from "./bill-draft";
 import { billFailure, duplicateBillNumber, nextBillNumber } from "./bill-book";
@@ -14,6 +14,7 @@ import type { Product } from "./inventory-model";
 import { ratesCopy } from "./rates-copy";
 import { saleBoard } from "./rates-model";
 import { isMetal } from "./receipt-method";
+import { keepRunningBill, onRunningBill, runningBill, runningBillKey } from "./running-bill";
 import {
   addAmount,
   changeSize,
@@ -43,22 +44,39 @@ export type SaleProblem = {
   place?: "customer" | "discount" | "more" | "rate";
 };
 const money = (codes: string[] | null) => codes && codes.filter((code) => !isMetal(code));
+const nothing: readonly Product[] = [];
 
-/** The one running bill of the Sell tab. It stays while somebody looks something up,
- *  and it is saved like any other bill, also without internet. */
-export function useSale(inventory?: Inventory) {
+/** The one running bill of the Sell tab. It stays while somebody looks something up, also
+ *  when the phone closes the app, and it is saved like any other bill, also without
+ *  internet. What stands on it always has the products as they are now. */
+export function useSale(inventory?: Inventory, account: string | null = null) {
   const vault = inventory?.vaultId;
-  const [sale, setSale] = useState<SaleBill>(() => emptySale());
-  const latest = useRef(sale);
+  const key = runningBillKey(account, vault ?? "");
+  const running = useSyncExternalStore(onRunningBill, () => runningBill(key));
   const writing = useRef(false);
   const [saving, setSaving] = useState<Paid>();
   const [sold, setSold] = useState(0);
   const [open, setOpen] = useState<number | null>(null);
   const [problem, setProblem] = useState<SaleProblem>();
+  const products = inventory?.products ?? nothing;
+  const newest = useRef(products);
+  newest.current = products;
+  // While a bill is being saved its goods already leave the stock. It rests until then.
+  const settled = useMemo(
+    () => (saving ? undefined : settleSale(running.sale, products)),
+    [saving, running, products],
+  );
+  const sale = settled?.sale ?? running.sale;
+  useEffect(() => {
+    if (!settled || settled.sale === running.sale || writing.current) return;
+    if (runningBill(key) !== running) return;
+    keepRunningBill(key, settled.sale, [...new Set([...running.repriced, ...settled.repriced])]);
+  }, [settled, running, key]);
+  /** The bill as it is at this moment. A tap can come before the next frame. */
+  const latest = () => settleSale(runningBill(key).sale, newest.current).sale;
   const update = (next: SaleBill) => {
     if (writing.current) return;
-    latest.current = next;
-    setSale(next);
+    keepRunningBill(key, next, next.items.length ? runningBill(key).repriced : []);
     setProblem(undefined);
   };
 
@@ -114,7 +132,7 @@ export function useSale(inventory?: Inventory) {
     const locale = getLocale();
     const c = billBookCopy[locale];
     const { book } = inventory;
-    const settled = settleSale(latest.current, inventory.products);
+    const settled = settleSale(runningBill(key).sale, newest.current);
     if (settled.gone)
       return void stop({
         text: `${inventoryCopy[locale].missing}: ${settled.gone.name}`,
@@ -123,7 +141,7 @@ export function useSale(inventory?: Inventory) {
     const draft = price(settled.sale);
     if (billRateCurrencies(draft).some((code) => badRate(draft.rates?.[code])))
       return void stop({ text: ratesCopy[locale].badRate, place: "rate" });
-    const { unfinished } = saleTotals(draft);
+    const { unfinished, totalMinor } = saleTotals(draft);
     if (unfinished)
       return void stop({
         text: say(locale, unfinished.price.trim() ? "writeQuantity" : "writePrice", {
@@ -131,6 +149,9 @@ export function useSale(inventory?: Inventory) {
         }),
         line: unfinished.key,
       });
+    // The money was counted by the total that stood there when the button was pressed.
+    if (totalMinor !== totals.totalMinor)
+      return void stop({ text: say(locale, "totalChanged", {}) });
     const number = settled.sale.numbered ? settled.sale.number : nextBillNumber(book.rows);
     const prepared = prepareBill(
       {
@@ -185,8 +206,7 @@ export function useSale(inventory?: Inventory) {
       }
       const id = await inventory.book.save(input, undefined, []);
       board.current = null;
-      latest.current = emptySale();
-      setSale(latest.current);
+      keepRunningBill(key, emptySale());
       setOpen(null);
       setSold((n) => n + 1);
       return id;
@@ -213,6 +233,12 @@ export function useSale(inventory?: Inventory) {
     saving,
     problem,
     setProblem,
+    /** What costs something else than when it was put on the bill, until that was seen. */
+    repriced: running.repriced,
+    priceSeen() {
+      const now = runningBill(key);
+      if (now.repriced.length) keepRunningBill(key, now.sale);
+    },
     ratesOn,
     /** How many bills were saved here. The list starts fresh after each. */
     sold,
@@ -220,59 +246,68 @@ export function useSale(inventory?: Inventory) {
     /** Whether it could be saved now. What is missing is said. */
     check: (people?: readonly BillCustomer[]) => !!prepare("cash", people),
     /** What the bill has besides its lines: customer, day, discount, number, note. */
-    set: (change: Partial<SaleBill>) => update({ ...latest.current, ...change }),
+    set: (change: Partial<SaleBill>) => update({ ...latest(), ...change }),
     put(product: Product, sizeId?: string) {
       if (!onBill(product)) return;
-      const next = putOnBill(latest.current, product, sizeId, currencyFor(product));
+      const next = putOnBill(latest(), product, sizeId, currencyFor(product));
       update(next);
       return lineOf(next, product, sizeId)?.key;
     },
     /** Selling from the product's own page or menu: its line, opened. */
     begin(product: Product) {
-      const key = lineOf(latest.current, product)?.key ?? this.put(product);
-      if (key !== undefined) setOpen(key);
-      return key !== undefined;
+      const line = lineOf(latest(), product)?.key ?? this.put(product);
+      if (line !== undefined) setOpen(line);
+      return line !== undefined;
     },
     /** From the list, where a line is known by its product and size. */
     stepProduct(product: Product, sizeId: string | undefined, by: 1 | -1) {
-      const line = lineOf(latest.current, product, sizeId);
+      const now = latest();
+      const line = lineOf(now, product, sizeId);
       if (by > 0) this.put(product, sizeId);
-      else if (line) update(stepLine(latest.current, line.key, -1));
+      else if (line) update(stepLine(now, line.key, -1));
     },
     writeProduct(product: Product, sizeId: string | undefined, value: string) {
-      const line = lineOf(latest.current, product, sizeId);
-      if (line) update(writeQuantity(latest.current, line.key, value));
+      const now = latest();
+      const line = lineOf(now, product, sizeId);
+      if (line) update(writeQuantity(now, line.key, value));
     },
     amount(name: string) {
-      const next = addAmount(latest.current, name, currencyFor());
+      const next = addAmount(latest(), name, currencyFor());
       update(next.sale);
       if (next.key !== null) setOpen(next.key);
     },
-    step: (key: number, by: 1 | -1) => update(stepLine(latest.current, key, by)),
-    quantity: (key: number, value: string) => update(writeQuantity(latest.current, key, value)),
-    price: (key: number, value: string) => update(writePrice(latest.current, key, value)),
-    name: (key: number, name: string) =>
+    step: (line: number, by: 1 | -1) => update(stepLine(latest(), line, by)),
+    /** In the open bill the last one goes with "Remove from bill", so a number that was
+     *  only cleared leaves the line as it was. */
+    quantity(line: number, value: string) {
+      if (Number(value)) update(writeQuantity(latest(), line, value));
+    },
+    price: (line: number, value: string) => update(writePrice(latest(), line, value)),
+    name(line: number, name: string) {
+      const now = latest();
       update({
-        ...latest.current,
-        items: latest.current.items.map((line) =>
-          line.key === key ? { ...line, name, amountOnly: false } : line,
+        ...now,
+        items: now.items.map((item) =>
+          item.key === line ? { ...item, name, amountOnly: false } : item,
         ),
-      }),
-    size(key: number, product: Product, sizeId: string) {
-      const next = changeSize(latest.current, key, product, sizeId);
+      });
+    },
+    size(line: number, product: Product, sizeId: string) {
+      const next = changeSize(latest(), line, product, sizeId);
       update(next.sale);
       setOpen(next.key);
     },
-    remove: (key: number) => update(removeLine(latest.current, key)),
-    currency: (code: string) => update(changeBillCurrency(latest.current, code)),
-    rate: (code: string, rate: string) => update(setBillRate(latest.current, code, rate)),
+    remove: (line: number) => update(removeLine(latest(), line)),
+    currency: (code: string) => update(changeBillCurrency(latest(), code)),
+    rate: (code: string, rate: string) => update(setBillRate(latest(), code, rate)),
     /** Empties the bill and says how to take that back. */
     empty() {
-      const before = latest.current;
+      const before = latest();
       update(emptySale());
       setOpen(null);
       return () => {
-        if (!latest.current.items.length) update(before);
+        // The message can outlive the kaata it is about.
+        if (inventory?.isCurrent() && !runningBill(key).sale.items.length) update(before);
       };
     },
   };
