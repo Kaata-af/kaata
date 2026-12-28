@@ -9,10 +9,12 @@ import {
 } from "../inventory-model";
 import {
   validateSizes,
+  validateSizeChange,
   splitQuantity,
   stockLineForSize,
   convertMilli,
   suggestPriceMinor,
+  stockInCurrentUnits,
   inventoryDevices,
 } from "../inventory-units";
 import { profitOf } from "../profit";
@@ -43,7 +45,31 @@ const eggs: Product = {
   ],
 };
 assert.ok(validateSizes(eggs));
+const edit = { ...eggs, sizes: eggs.sizes!.filter((s) => s.id !== tray) };
+assert.equal(validateSizeChange(eggs, edit, []), true);
+assert.equal(validateSizeChange(eggs, edit, [{ size_id: tray, milli: 1000 }]), false);
+assert.equal(
+  validateSizeChange(
+    eggs,
+    {
+      ...eggs,
+      sizes: [
+        ...edit.sizes.slice(0, 1),
+        { id: randomUUID(), name: "tray", factor: 20 },
+        edit.sizes[1],
+        { ...eggs.sizes![1], retired: true },
+      ],
+    },
+    [{ size_id: tray, milli: 1000 }],
+  ),
+  true,
+);
+assert.equal(validateSizeChange({ ...eggs, sizes: undefined }, eggs, [{ milli: 1 }]), false);
 assert.equal(suggestPriceMinor(eggs, tray), 3000);
+assert.equal(
+  suggestPriceMinor({ ...eggs, unit: "piece", price_minor: 999_999_999_999 }, carton),
+  0,
+);
 assert.equal(suggestPriceMinor(eggs, piece), 120);
 assert.equal(suggestPriceMinor(eggs, piece, "purchase"), 56);
 assert.throws(() => convertMilli(1000, 1, 30));
@@ -108,6 +134,19 @@ assert.equal(
   inventoryView([eggs, tally], [], { [eggs.id]: -213000 }).products[0].on_hand_milli,
   360000,
 );
+assert.equal(stockInCurrentUnits([eggs], { [eggs.id]: -1000 })?.[eggs.id], -180000);
+assert.equal(
+  stockInCurrentUnits([eggs], { [eggs.id]: -183000 }, { [eggs.id]: 180 })?.[eggs.id],
+  -183000,
+);
+const disputed = {
+  ...eggs,
+  sizes: eggs.sizes!.map((s) => (s.name === "carton" ? { ...s, factor: 150 } : s)),
+  status: "conflict" as const,
+  server: eggs,
+};
+assert.equal(inventoryView([disputed], [old]).products[0].on_hand_milli, 360000);
+assert.equal(stockInCurrentUnits([disputed], { [eggs.id]: -1000 })?.[eggs.id], -180000);
 const many = Array.from({ length: 60 }, () => sale([pieces]));
 assert.equal(profitOf(many).cost, 10001n);
 const prior = profitOf(many.slice(0, 17));

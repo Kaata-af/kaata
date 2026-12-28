@@ -82,6 +82,7 @@ async function request(
       method: body ? "PUT" : "GET",
       headers: {
         ...billHeaders,
+        "X-Kaata-Inventory-Units": "1",
         Authorization: "Bearer " + session.jwt,
         "Cache-Control": "no-store",
         ...(body ? { "Content-Type": "application/json" } : {}),
@@ -97,6 +98,14 @@ async function request(
   } finally {
     clearTimeout(timer);
   }
+}
+
+export async function checkInventoryDevices(vault: string) {
+  const { inventoryDevices } = await import("./inventory-units");
+  const session = await captureCurrentSession();
+  const devices = await request(session, vault, "?unit_check=1", undefined, "inventory");
+  await applyForCurrentSession(session, async () => {});
+  return inventoryDevices(devices);
 }
 
 export function requestAdjustmentUndo(
@@ -259,7 +268,13 @@ async function pullInventory(session: SessionSnapshot, vault: string) {
       supportsUndo && (!refreshing || undoRefresh?.complete === true), undoRefresh,
     );
     if (!page.has_more) {
-      await saveTransactionStock(session, vault, page.transaction_stock_milli, page.permissions);
+      await saveTransactionStock(
+        session,
+        vault,
+        page.transaction_stock_milli,
+        page.permissions,
+        page.transaction_stock_factors,
+      );
     }
     if (!page.has_more) return;
   }

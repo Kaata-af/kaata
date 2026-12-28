@@ -1,3 +1,11 @@
+import {
+  originalFactor,
+  readSizeFields,
+  sizeFields,
+  stockKey,
+  suggestPriceMinor,
+  type SizeFields,
+} from "./inventory-units";
 import { toAsciiDigits } from "./digits";
 import { catalogPriceMinor, catalogPriceText, type CatalogPrice } from "./exchange-rate";
 import { formatQuantity, parseQuantity, type Product, type StockLine } from "./inventory-model";
@@ -27,7 +35,8 @@ export type BillCustomer = {
   shared: boolean;
   balances: { currency: string; minor: number }[];
 };
-export type DraftLine = {
+export type DraftLine = SizeFields & {
+  costFactor?: number;
   key: number;
   name: string;
   quantity: string;
@@ -71,8 +80,8 @@ export function hasBillDebt(row?: Pick<BookTransaction, "bill" | "amount_minor">
 }
 
 export function billStock(items: readonly BillItem[]): StockLine[] {
-  return items.flatMap(({ product_id, qty_milli, unit_minor }) =>
-    product_id ? [{ product_id, qty_milli, unit_minor }] : [],
+  return items.flatMap(({ product_id, qty_milli, unit_minor, ...fields }) =>
+    product_id ? [{ product_id, qty_milli, unit_minor, ...readSizeFields(fields, qty_milli) }] : [],
   );
 }
 
@@ -83,9 +92,14 @@ export function billStockMatches(row: BillRow): boolean {
 }
 
 export function availableBillProducts(products: readonly Product[], items: readonly DraftLine[]) {
-  const chosen = new Set(items.map((item) => item.productId));
+  const chosen = new Set(items.map((item) => item.productId + (item.size_id ?? "")));
   return products.filter(
-    (product) => !product.archived && !stockProblem(product) && !chosen.has(product.id),
+    (product) =>
+      !product.archived &&
+      !stockProblem(product) &&
+      (product.sizes
+        ? product.sizes.some((s) => !s.retired && !chosen.has(product.id + s.id))
+        : !chosen.has(product.id)),
   );
 }
 
@@ -117,8 +131,17 @@ export function changeBillCurrency(draft: BillDraft, currency: string): BillDraf
   };
 }
 
-export function addBillProduct(draft: BillDraft, product: Product, key: number, quantity = "1") {
+export function addBillProduct(
+  draft: BillDraft,
+  product: Product,
+  key: number,
+  quantity = "1",
+  sizeId?: string,
+) {
   if (!availableBillProducts([product], draft.items).length) return draft.items;
+  const fields = sizeFields(product, sizeId);
+  if (draft.items.some((l) => l.productId === product.id && l.size_id === fields.size_id))
+    return draft.items;
   // A blank placeholder is replaced, never overwrite a partially typed line.
   const last = draft.items.at(-1);
   const keep =
@@ -133,9 +156,11 @@ export function addBillProduct(draft: BillDraft, product: Product, key: number, 
   const line: DraftLine = {
     ...blankLine(key),
     productId: product.id,
+    ...fields,
+    ...(fields.size_id && { costFactor: originalFactor(product) }),
     name: product.name,
     quantity,
-    catalog: { currency: product.currency, minor: product.price_minor },
+    catalog: { currency: product.currency, minor: suggestPriceMinor(product, sizeId) },
     catalogCost: { currency: product.currency, minor: product.cost_minor },
   };
   return [
@@ -172,6 +197,12 @@ export function startBill(
         : {}),
       name: item.name,
       productId: item.product_id,
+      ...readSizeFields(item, item.qty_milli),
+      ...(item.size_id && {
+        costFactor: row?.stock?.find(
+          (l) => l.product_id === item.product_id && l.size_id === item.size_id,
+        )?.cost_factor,
+      }),
       quantity: formatQuantity(item.qty_milli),
       price: String(fromMinorUnits(item.unit_minor)),
     })) ?? [blankLine(0, amountLabel)],
@@ -200,6 +231,7 @@ export function readBillLine(line: DraftLine): BillItem {
   return {
     name: line.name.trim(),
     ...(line.productId ? { product_id: line.productId } : {}),
+    ...(line.size_id && { size_id: line.size_id, size: line.size, size_factor: line.size_factor }),
     qty_milli: parseQuantity(line.quantity) ?? 0,
     unit_minor: parsePrice(line.price) ?? 0,
   };
@@ -251,7 +283,11 @@ export function prepareBill(
   if (Array.from(customer).length > 100) return { error: "invalidCustomer" };
   const invalid = items.findIndex(
     (item) =>
-      !item.name || Array.from(item.name).length > 100 || !item.qty_milli || !item.unit_minor,
+      !!(item.size_id && item.qty_milli % 1000) ||
+      !item.name ||
+      Array.from(item.name).length > 100 ||
+      !item.qty_milli ||
+      !item.unit_minor,
   );
   if (invalid >= 0)
     return draft.items[invalid].amountOnly
@@ -276,17 +312,26 @@ export function prepareBill(
   if (original && !billStockMatches(original)) return { error: "unmatchedStock" };
   const newCosts = new Map(
     draft.items.flatMap((line) =>
-      line.productId && line.catalogCost ? [[line.productId, line.catalogCost] as const] : [],
+      line.productId && line.catalogCost
+        ? [[line.productId + (line.size_id ?? ""), line] as const]
+        : [],
     ),
   );
-  const previousStock = new Map(original?.stock?.map((line) => [line.product_id, line]));
+  const previousStock = new Map(original?.stock?.map((line) => [stockKey(line), line]));
   const stock = billStock(items).map((line) => {
-    const previous = original?.currency === draft.currency && previousStock.get(line.product_id);
-    const cost = newCosts.get(line.product_id);
+    const previous = original?.currency === draft.currency && previousStock.get(stockKey(line));
+    const source = newCosts.get(stockKey(line));
+    const cost = source?.catalogCost;
     const unitCost = previous
       ? previous.unit_cost_minor
       : catalogPriceMinor(cost, draft.currency, cost && draft.rates?.[cost.currency]);
-    return { ...line, ...(unitCost !== undefined && { unit_cost_minor: unitCost }) };
+    return {
+      ...line,
+      ...(unitCost !== undefined && {
+        unit_cost_minor: unitCost,
+        ...(line.size_id && { cost_factor: previous ? previous.cost_factor : source?.costFactor }),
+      }),
+    };
   });
   try {
     return {

@@ -858,6 +858,10 @@ async function main() {
     name: "Tea",
     sku: "T",
     unit: "kg",
+    sizes: [
+      { id: VAULT, name: "kg", factor: 1 },
+      { id: TARGET, name: "bag", factor: 10 },
+    ],
     category: "Food",
     currency: "AFN",
     price_minor: 1900,

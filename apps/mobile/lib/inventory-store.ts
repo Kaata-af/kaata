@@ -1,3 +1,10 @@
+import {
+  originalFactor,
+  readSizeFields,
+  stockKey,
+  validateSizeChange,
+  type SizeUse,
+} from "./inventory-units";
 import { randomUUID } from "expo-crypto";
 import { captureCurrentSession, type SessionSnapshot } from "./auth";
 import {
@@ -103,10 +110,10 @@ export async function readTallyStock(vault: string, kind: "private" | "shared", 
         visibleInventory(decodeInventory(product), caps.owner),
       ]),
     );
-    return record.stock.flatMap(({ product_id, qty_milli }) => {
+    return record.stock.flatMap(({ product_id, qty_milli, size }) => {
       const product = catalog.get(product_id);
       return product?.kind === "product"
-        ? [{ name: product.name, unit: product.unit, qty_milli }]
+        ? [{ name: product.name, unit: size ?? product.unit, qty_milli }]
         : [];
     });
   });
@@ -130,17 +137,60 @@ export async function requireProducts(
   lines: readonly StockLine[],
   previous: readonly StockLine[] = [],
 ) {
+  const seen = new Set<string>();
   for (const line of lines) {
     const product = visibleInventory(await find(db, vault, "product", line.product_id), owner);
-    const prior = previous.find((old) => old.product_id === line.product_id);
+    const prior = previous.find((old) => stockKey(old) === stockKey(line));
     if (
       !product ||
       product.kind !== "product" ||
+      (line.size_id
+        ? !product.sizes?.some(
+            (s) =>
+              s.id === line.size_id &&
+              s.factor === line.size_factor &&
+              (!s.retired || (prior && line.qty_milli === prior.qty_milli)),
+          )
+        : product.sizes && (line.qty_milli * originalFactor(product)) % 1000 !== 0) ||
+      (line.cost_factor !== undefined && line.cost_factor !== originalFactor(product)) ||
       (product.archived && (!prior || line.qty_milli !== prior.qty_milli)) ||
       ((product.status === "blocked" || product.status === "conflict") && !prior)
     )
       throw new Error("Product unavailable");
+    const key =
+      line.product_id +
+      (line.size_id ?? product.sizes?.find((s) => !s.retired && s.name === product.unit)?.id ?? "");
+    if (seen.has(key)) throw new Error("Repeated product size");
+    seen.add(key);
   }
+}
+
+// Check accepted and unsent movements, even a pending edit that hides a
+// prior sale. This query only runs when a product conversion changes.
+async function sizeUses(db: SQLiteTx, vault: string, id: string) {
+  return db.getAllAsync<SizeUse>(
+    `WITH records AS (
+      SELECT confirmed AS data FROM book_inventory WHERE vault_id=? AND kind<>'product'
+      UNION ALL SELECT pending FROM book_inventory WHERE vault_id=? AND kind<>'product'
+      UNION ALL SELECT sending FROM book_inventory WHERE vault_id=? AND kind<>'product'
+      UNION ALL SELECT confirmed FROM book_transactions WHERE vault_id=?
+      UNION ALL SELECT pending FROM book_transactions WHERE vault_id=?
+      UNION ALL SELECT sending FROM book_transactions WHERE vault_id=?
+    ), lines AS (
+      SELECT data AS line FROM records WHERE json_extract(data,'$.kind')='adjustment'
+      UNION ALL SELECT l.value FROM records r JOIN json_each(r.data,'$.stock') l
+    )
+    SELECT DISTINCT json_extract(line,'$.size_id') AS size_id,
+      COALESCE(json_extract(line,'$.qty_milli'),json_extract(line,'$.delta_milli')) AS milli
+    FROM lines WHERE json_extract(line,'$.product_id')=?`,
+    vault,
+    vault,
+    vault,
+    vault,
+    vault,
+    vault,
+    id,
+  );
 }
 
 async function saveInTx(
@@ -163,12 +213,26 @@ async function saveInTx(
   );
   if (next.kind === "product") {
     if (!caps.canManageInventory) throw new Error("Cannot manage the catalog");
-    const old = state.confirmed ?? state.pending;
+    const old = state.pending ?? state.confirmed;
     if (
       old &&
-      (old.kind !== "product" || old.unit !== next.unit || old.opening_milli !== next.opening_milli)
+      (old.kind !== "product" ||
+        old.unit !== next.unit ||
+        (old.sizes && !next.sizes) ||
+        old.opening_milli !== next.opening_milli)
     )
       throw new Error("Cannot change unit or opening stock");
+    if (next.sizes && (!old || old.kind === "product")) {
+      const changed =
+        old &&
+        (!old.sizes ||
+          originalFactor(old) !== originalFactor(next) ||
+          old.sizes.find((s) => !s.retired && s.name === old.unit)?.id !==
+            next.sizes.find((s) => !s.retired && s.name === next.unit)?.id ||
+          old.sizes.some((s) => !next.sizes!.some((n) => n.id === s.id && n.factor === s.factor)));
+      if (!validateSizeChange(old ?? undefined, next, changed ? await sizeUses(db, vault, id) : []))
+        throw new Error("Cannot change a size used in stock history");
+    }
     if (next.sku.trim()) {
       const existing = await db.getAllAsync<StoredInventory>(
         "SELECT * FROM book_inventory WHERE vault_id=? AND kind='product' AND id<>?",
@@ -187,7 +251,12 @@ async function saveInTx(
   } else if (next.kind === "adjustment") {
     if (!caps.canManageInventory || original) throw new Error("Cannot adjust");
     await requireProducts(db, vault, caps.owner, [
-      { product_id: next.product_id, qty_milli: Math.abs(next.delta_milli), unit_minor: 0 },
+      {
+        ...readSizeFields(next, next.delta_milli),
+        product_id: next.product_id,
+        qty_milli: Math.abs(next.delta_milli),
+        unit_minor: 0,
+      },
     ]);
   } else {
     if (next.voided || (state.confirmed && "voided" in state.confirmed && state.confirmed.voided))
@@ -397,6 +466,17 @@ export function resolveInventory(
       await put(db, vault, row.kind, row.id, { ...state, problem: null, account_id: caps.owner });
     }
     await markBackupChange(db);
+  });
+}
+
+export function hasInventorySizes(session: SessionSnapshot, vault: string) {
+  return withBookStore(session, vault, "read", async (db, caps) => {
+    if (!caps.canReadInventory) throw new Error("Inventory unavailable");
+    return !!(await db.getFirstAsync(
+      `SELECT 1 FROM book_inventory WHERE vault_id=? AND kind='product'
+        AND json_type(confirmed,'$.sizes')='array' LIMIT 1`,
+      vault,
+    ));
   });
 }
 

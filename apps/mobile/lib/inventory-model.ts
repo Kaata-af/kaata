@@ -1,4 +1,5 @@
 import {
+  countedCatalog,
   convertMilli,
   originalFactor,
   readSizeFields,
@@ -315,7 +316,10 @@ export function inventoryView(
   }
   for (const r of rows)
     if (r.kind === "product") {
-      catalog.set(r.id, { ...r, on_hand_milli: transactionStockMilli?.[r.id] ?? 0 });
+      catalog.set(r.id, {
+        ...countedCatalog(r),
+        on_hand_milli: transactionStockMilli?.[r.id] ?? 0,
+      });
       if (r.opening_milli)
         add({
           kind: "opening",

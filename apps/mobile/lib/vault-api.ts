@@ -91,6 +91,7 @@ async function httpThrowing(
           headers: {
             "Content-Type": "application/json",
             Authorization: `Bearer ${jwt}`,
+            ...(path === "/v1/vaults" && { "X-Kaata-Inventory-Units": "1" }),
           },
           body: body == null ? undefined : JSON.stringify(body),
           signal: controller.signal,

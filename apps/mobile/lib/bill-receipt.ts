@@ -36,7 +36,7 @@ export function billDocument(row: BillRow, shop: string) {
     customer: bill.customer || c.walkIn,
     columns: [c.item, c.quantity, c.price, c.lineTotal],
     items: bill.items.map((item) => ({
-      name: item.name,
+      name: item.size ? item.name + " (" + item.size + ")" : item.name,
       quantity: formatQuantity(item.qty_milli),
       price: money(item.unit_minor),
       amount: money(billSubtotal([item])),

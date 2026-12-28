@@ -1,3 +1,4 @@
+import { baseUnit, originalFactor, suggestPriceMinor } from "./inventory-units";
 import { addCatalogCost } from "./business-summary";
 import type { Calendar } from "./calendar";
 import type { LocaleCode } from "./i18n";
@@ -25,9 +26,15 @@ type Total = { currency: string; known: bigint | null; incomplete: boolean };
 
 // Keep each priced line's half-up rounding identical to the dashboard. A known
 // subtotal can be useful even when a second product still needs its cost.
-function addLine(totals: Map<string, Total>, currency: string, qty: number, rate?: number) {
+function addLine(
+  totals: Map<string, Total>,
+  currency: string,
+  qty: number,
+  rate?: number,
+  factor = 1,
+) {
   const total = totals.get(currency) ?? { currency, known: null, incomplete: false };
-  const line = addCatalogCost(0n, qty, rate);
+  const line = addCatalogCost(0n, qty, rate, factor);
   if (line === null) total.incomplete = true;
   else if (qty > 0) total.known = (total.known ?? 0n) + line;
   totals.set(currency, total);
@@ -47,7 +54,7 @@ function grouped(totals: Map<string, Total>) {
 export function inventoryValues(products: readonly Product[]) {
   const totals = new Map<string, Total>();
   for (const p of products) {
-    if (!p.archived) addLine(totals, p.currency, p.on_hand_milli, p.cost_minor);
+    if (!p.archived) addLine(totals, p.currency, p.on_hand_milli, p.cost_minor, originalFactor(p));
   }
   return grouped(totals).map(({ currency, value, incomplete }) => {
     // The catalog API uses numbers. Never round an overflowing balance to fit it.
@@ -59,7 +66,7 @@ export function inventoryValues(products: readonly Product[]) {
 
 const name = (p: Product) => (p.sku ? p.name + " / " + p.sku : p.name);
 const units = (qty: number, p: Product) =>
-  formatQuantity(qty) + " " + p.unit.trim().replace(/\s+/g, " ");
+  formatQuantity(qty) + " " + baseUnit(p).trim().replace(/\s+/g, " ");
 const compare = (a: Product, b: Product) =>
   a.name.localeCompare(b.name) || a.sku.localeCompare(b.sku);
 
@@ -103,7 +110,18 @@ export function buildInventoryReport({
       rows: selected
         .filter((p) => !stockProblem(p))
         .sort(compare)
-        .map((p) => [p.name, p.sku, p.unit, money(p.price_minor || null, p.currency)]),
+        .flatMap((p) =>
+          p.sizes
+            ? p.sizes
+                .filter((s) => !s.retired)
+                .map((s) => [
+                  p.name,
+                  p.sku,
+                  s.name,
+                  money(suggestPriceMinor(p, s.id) || null, p.currency),
+                ])
+            : [[p.name, p.sku, p.unit, money(p.price_minor || null, p.currency)]],
+        ),
       totals: [],
     };
   }
@@ -118,11 +136,11 @@ export function buildInventoryReport({
     columns = [c.product, stock.qty, stock.costPrice, c.value];
     notes.push(c.active + suffix);
     for (const p of selected.sort(compare)) {
-      const value = addLine(sums, p.currency, p.on_hand_milli, p.cost_minor);
+      const value = addLine(sums, p.currency, p.on_hand_milli, p.cost_minor, originalFactor(p));
       rows.push([
         name(p),
         units(p.on_hand_milli, p),
-        money(p.cost_minor || null, p.currency),
+        money(p.cost_minor || null, p.currency) + (p.sizes ? " / " + p.unit : ""),
         money(value, p.currency),
       ]);
     }
@@ -162,14 +180,17 @@ export function buildInventoryReport({
       const qty = Math.abs(m.delta_milli);
       if (selected.length === 1) quantity += qty;
       // Today's catalog prices and currency cannot price a historic adjustment.
-      const value = m.currency ? addLine(sums, m.currency, qty, m.unit_minor) : null;
+      const sourceQty = Math.abs(m.source_milli ?? m.delta_milli);
+      const value = m.currency ? addLine(sums, m.currency, sourceQty, m.unit_minor) : null;
       if (value === null) missingRate = true;
       const source = m.kind === "sale" || m.kind === "purchase" ? tx[m.kind] : stock[m.kind];
       rows.push([
         name(p),
         formatCalendarDate(transactionTime(m.date), locale, calendar),
         source,
-        units(qty, p),
+        m.source_milli !== undefined
+          ? formatQuantity(sourceQty) + " " + (m.size ?? p.unit)
+          : units(qty, p),
         m.currency ? money(m.unit_minor || null, m.currency) : "—",
         m.currency ? money(value, m.currency) : "—",
       ]);

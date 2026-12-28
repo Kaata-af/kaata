@@ -1,3 +1,4 @@
+import { lineMilli, originalFactor } from "./inventory-units";
 import { normalizeAmountInput, parseAmountInput, toMinorUnits } from "./money";
 import {
   stockTotal,
@@ -111,7 +112,7 @@ export function stockLevel(item: Product) {
   if (item.archived) return "archived";
   if (item.on_hand_milli < 0) return "below";
   if (item.on_hand_milli === 0) return "out";
-  if (item.on_hand_milli <= item.low_milli) return "low";
+  if (item.on_hand_milli <= item.low_milli * originalFactor(item)) return "low";
   return "onHand";
 }
 
@@ -135,6 +136,9 @@ export function sameStock(left: readonly StockLine[], right: readonly StockLine[
     left.every(
       (line, index) =>
         line.product_id === right[index].product_id &&
+        line.size_id === right[index].size_id &&
+        line.size_factor === right[index].size_factor &&
+        line.size === right[index].size &&
         line.qty_milli === right[index].qty_milli &&
         line.unit_minor === right[index].unit_minor,
     )
@@ -148,11 +152,20 @@ export type PreviousStock = { lines: readonly StockLine[]; direction: Direction 
 export function projectedStock(
   product: Product,
   previous: PreviousStock | undefined,
-  next: StockLine | undefined,
+  next: StockLine | StockLine[] | undefined,
   direction: Direction,
 ) {
-  const original = previous?.lines.find((line) => line.product_id === product.id);
-  const before =
-    product.on_hand_milli - (previous?.direction === "in" ? 1 : -1) * (original?.qty_milli ?? 0);
-  return before + (direction === "in" ? 1 : -1) * (next?.qty_milli ?? 0);
+  const original = previous?.lines
+    .filter((line) => line.product_id === product.id)
+    .reduce((sum, line) => sum + lineMilli(product, line), 0);
+  const before = product.on_hand_milli - (previous?.direction === "in" ? 1 : -1) * (original ?? 0);
+  const selected = Array.isArray(next)
+    ? next.filter((line) => line.product_id === product.id)
+    : next
+      ? [next]
+      : [];
+  return (
+    before +
+    (direction === "in" ? 1 : -1) * selected.reduce((n, line) => n + lineMilli(product, line), 0)
+  );
 }

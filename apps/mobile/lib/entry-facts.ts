@@ -185,10 +185,10 @@ async function readStock(
   for (const { key, stock } of linked)
     lines.set(
       key,
-      stock.flatMap(({ product_id, qty_milli }) => {
+      stock.flatMap(({ product_id, qty_milli, size }) => {
         const product = catalog.get(product_id);
         return product?.kind === "product"
-          ? [{ name: product.name, unit: product.unit, qty_milli }]
+          ? [{ name: product.name, unit: size ?? product.unit, qty_milli }]
           : [];
       }),
     );

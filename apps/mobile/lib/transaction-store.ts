@@ -65,7 +65,10 @@ const stateColumns = "id,account_id,confirmed,pending,sending,problem";
 const cursorKey = (vault: string) => "book_transactions_cursor:" + vault;
 const replacementsCursorKey = (vault: string) => "book_replacements_cursor:" + vault;
 const costsCursorKey = (vault: string, owner: string) => "book_costs_cursor:" + vault + ":" + owner;
-const costVisibilityKey = (vault: string, owner: string) => "book_transaction_costs:" + vault + ":" + owner;
+const costVisibilityKey = (vault: string, owner: string) =>
+  "book_transaction_costs:" + vault + ":" + owner;
+const stockFactorKey = (vault: string, account: string) =>
+  "transaction_stock_factors:" + vault + ":" + account;
 const stockKey = (vault: string, account: string) => "transaction_stock:" + vault + ":" + account;
 const stockPermissionsKey = (vault: string, account: string) =>
   "inventory_permissions:" + vault + ":" + account;
@@ -285,6 +288,16 @@ export function readTransactions(
           require("./inventory-store") as typeof import("./inventory-store")
         ).readInventoryRows(db, vault, caps.owner)
       : [];
+    if (transactionStockMilli) {
+      const factors = await getAppMetaInTx(db, stockFactorKey(vault, caps.owner));
+      const { stockInCurrentUnits } =
+        require("./inventory-units") as typeof import("./inventory-units");
+      transactionStockMilli = stockInCurrentUnits(
+        inventory,
+        transactionStockMilli,
+        factors ? parseTransactionStock(JSON.parse(factors)) : {},
+      );
+    }
     // Only the books show what the shop earned.
     let costs: CostCatalog | null = null;
     let commissions: Commission[] = [];
@@ -302,6 +315,7 @@ export function saveTransactionStock(
   vault: string,
   value: unknown,
   permissions: unknown,
+  factors?: unknown,
 ) {
   const stock = value === undefined ? undefined : parseTransactionStock(value);
   if (!Array.isArray(permissions) || !permissions.every((p) => typeof p === "string"))
@@ -315,8 +329,14 @@ export function saveTransactionStock(
     "inventory.manage",
   ].filter((p) => permissions.includes(p));
   return store(session, vault, "sync", async (db, caps) => {
-    if (stock !== undefined)
+    if (stock !== undefined) {
       await setAppMetaInTx(db, stockKey(vault, caps.owner), JSON.stringify(stock));
+      await setAppMetaInTx(
+        db,
+        stockFactorKey(vault, caps.owner),
+        JSON.stringify(factors === undefined ? {} : parseTransactionStock(factors)),
+      );
+    }
     await setAppMetaInTx(db, stockPermissionsKey(vault, caps.owner), limits.join(","));
     await db.runAsync("DELETE FROM app_meta WHERE key=?", stockDeniedKey(vault, caps.owner));
     const grant = getInventoryAccess(session, vault, caps.isOwner);
@@ -725,7 +745,7 @@ export function nextTransaction(
           JOIN book_inventory product ON product.vault_id=book_transactions.vault_id
             AND product.kind='product' AND product.id=json_extract(line.value,'$.product_id')
           WHERE product.pending IS NOT NULL AND product.problem IS NULL AND product.account_id IN ('',?)
-            AND (product.confirmed IS NULL OR (json_extract(product.confirmed,'$.archived')=1
+            AND (product.confirmed IS NULL OR json_extract(product.pending,'$.sizes') IS NOT json_extract(product.confirmed,'$.sizes') OR (json_extract(product.confirmed,'$.archived')=1
               AND json_extract(product.pending,'$.archived')=0)))
         AND (?=1 OR (json_type(COALESCE(sending,pending),'$.bill') IS NULL
           AND json_type(COALESCE(sending,pending),'$.payment_method') IS NULL))

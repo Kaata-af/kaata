@@ -1,4 +1,4 @@
-import type { ProductInput, StockLine } from "./inventory-model";
+import type { ProductInput, StockLine, InventoryRecord } from "./inventory-model";
 
 export type InventorySize = {
   id: string;
@@ -31,7 +31,7 @@ const validPrice = (n: number) => Number.isSafeInteger(n) && n >= 0 && n <= 999_
 export function validateSizes(product: Catalog & { opening_milli?: number }): boolean {
   const { sizes, unit } = product;
   if (sizes === undefined) return true;
-  if (!Array.isArray(sizes) || sizes.length < 2 || sizes.length > 12) return false;
+  if (!Array.isArray(sizes) || sizes.length < 1 || sizes.length > 12) return false;
   const ids = new Set<string>(),
     names = new Set<string>();
   let last = 0,
@@ -71,6 +71,30 @@ export function validateSizes(product: Catalog & { opening_milli?: number }): bo
     }
   }
   return original;
+}
+
+export type SizeUse = { size_id?: string | null; milli: number };
+
+// The phone checks its known history before queuing an edit. The server
+// checks every revision under the book lock, including other devices.
+export function validateSizeChange(
+  before: ProductInput | undefined,
+  after: ProductInput,
+  uses: readonly SizeUse[],
+) {
+  if (!validateSizes(after)) return false;
+  if (!after.sizes) return !before?.sizes;
+  if (!before?.sizes && (!after.sizes[1] || after.sizes[1].retired)) return false;
+  const original = after.sizes.find((s) => s.name === after.unit && !s.retired)!;
+  if (before?.sizes && (before.opening_milli || uses.length)) {
+    const prior = before.sizes.find((s) => s.name === before.unit && !s.retired);
+    if (prior?.id !== original.id || prior.factor !== original.factor) return false;
+  }
+  return uses.every(({ size_id, milli }) => {
+    if (!size_id) return (milli * original.factor) % 1000 === 0;
+    const previous = before?.sizes?.find((s) => s.id === size_id);
+    return !!previous && after.sizes!.some((s) => s.id === size_id && s.factor === previous.factor);
+  });
 }
 
 export const originalFactor = (p: Catalog) =>
@@ -130,8 +154,8 @@ export function suggestPriceMinor(p: Priced, sizeId?: string, kind: "sale" | "pu
   const denominator = BigInt(originalFactor(p));
   const n = BigInt(kind === "sale" ? p.price_minor : p.cost_minor) * BigInt(size_factor);
   const price = Number((n + denominator / 2n) / denominator);
-  if (!validPrice(price)) throw new Error("Price out of range");
-  return price;
+  // An oversized automatic quote is unpriced until the shop supplies one.
+  return validPrice(price) ? price : 0;
 }
 
 export function stockLineForSize(
@@ -172,6 +196,39 @@ export const stockKey = (line: Pick<StockLine, "product_id" | "size_id">) =>
   line.product_id + (line.size_id ?? "");
 export const lineMilli = (p: Catalog, line: SizeFields & { qty_milli: number }) =>
   convertMilli(line.qty_milli, line.size_factor ?? originalFactor(p));
+
+// Never count accepted movements against a proposed conversion that lost a
+// conflict. The editor still has the proposed sizes on the raw inventory row.
+export function countedCatalog<T extends Catalog & { server?: InventoryRecord; status?: string }>(
+  p: T,
+) {
+  const saved = p.server;
+  if ((p.status === "conflict" || p.status === "blocked") && saved?.kind === "product") {
+    return { ...p, sizes: saved.sizes };
+  }
+  return p;
+}
+
+// Stock-only seats cache net quantities. When the first size is added
+// offline their last total is still in the original unit. A fresh snapshot
+// identifies its basis explicitly, so retries cannot multiply it twice.
+export function stockInCurrentUnits(
+  products: Iterable<(ProductInput & { id: string }) | { kind: string }>,
+  totals?: Record<string, number>,
+  factors: Record<string, number> = {},
+) {
+  if (!totals) return;
+  const result = { ...totals };
+  for (const p of products) {
+    if (!("unit" in p) || !result[p.id]) continue;
+    result[p.id] = convertMilli(
+      result[p.id],
+      originalFactor(countedCatalog(p)),
+      factors[p.id] ?? 1,
+    );
+  }
+  return result;
+}
 
 export type UnitDevice = { account_id: string; platform: string; version: string };
 export function inventoryDevices(value: unknown) {

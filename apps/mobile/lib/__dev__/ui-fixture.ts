@@ -86,6 +86,7 @@ export function compileUI(
           !!scope && JSON.stringify(scope)===JSON.stringify(customerScope());
         return {customerScope,currentAmounts,belongsToOpenKaata:currentAmounts};
       }
+      if (name === "./inventory-units" && !(name in mocks)) return require("../inventory-units");
       if (name === "./vault-preferences-model") return require("../vault-preferences-model");
       if (name.endsWith("/lib/primary-theme") && !(name in mocks))
         return { usePrimary: () => standardPrimary };

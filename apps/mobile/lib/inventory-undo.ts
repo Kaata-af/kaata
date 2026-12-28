@@ -184,6 +184,9 @@ export async function undoInventoryAdjustment(
       saved.mutation_id !== reservation.mutation_id ||
       saved.product_id !== original.product_id ||
       saved.delta_milli !== -original.delta_milli ||
+      saved.size_id !== original.size_id ||
+      saved.size_factor !== original.size_factor ||
+      saved.size !== original.size ||
       saved.date !== original.date
     )
       return { ok: false, reason: "pending" };

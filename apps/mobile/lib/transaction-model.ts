@@ -177,9 +177,9 @@ function saleBill(bill: Bill, amount: number, stock?: StockLine[]): Bill {
     billSubtotal(bill.items) - bill.discount_minor !== amount
   )
     throw new Error("Invalid bill");
-  const items = bill.items.map(({ name, qty_milli, unit_minor, product_id,...fields }) => {
-    const size=readSizeFields(fields,qty_milli);
-    if(size.size_id&&!product_id)throw new Error("Missing product");
+  const items = bill.items.map(({ name, qty_milli, unit_minor, product_id, ...fields }) => {
+    const size = readSizeFields(fields, qty_milli);
+    if (size.size_id && !product_id) throw new Error("Missing product");
     if (!text(name, 100) || !name.trim()) throw new Error("Invalid bill item");
     if (
       product_id !== undefined &&
@@ -195,7 +195,10 @@ function saleBill(bill: Bill, amount: number, stock?: StockLine[]): Bill {
       const product = stock?.[index];
       return (
         !product ||
-        line.product_id !== product.product_id || line.size_id!==product.size_id || line.size_factor!==product.size_factor || line.size!==product.size ||
+        line.product_id !== product.product_id ||
+        line.size_id !== product.size_id ||
+        line.size_factor !== product.size_factor ||
+        line.size !== product.size ||
         line.qty_milli !== product.qty_milli ||
         line.unit_minor !== product.unit_minor
       );

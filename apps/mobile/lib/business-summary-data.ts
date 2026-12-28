@@ -8,6 +8,7 @@ import { getEnabledCurrencies } from "./currency";
 import { effectiveEntryCurrencySql } from "./currency-scope";
 import { listActiveVaults, listCustomerBalances, listLedgerCurrencies } from "./db";
 import type { SQLiteTx } from "./db-tx";
+import { originalFactor } from "./inventory-units";
 import { inventoryView } from "./inventory-model";
 import { readInventoryRows } from "./inventory-store";
 import { sumAmounts } from "./money";
@@ -275,18 +276,20 @@ export function readBusinessSummary(
           };
           for (const product of products) {
             stock.products.set(product.id, product.name);
-            stock.costs.set(product.id, {
-              currency: product.currency,
-              cost_minor: product.cost_minor,
-            });
+            stock.costs.set(product.id, product);
             // Archiving a product or selling it in another currency must not
             // erase its identity from historical sales.
             if (product.currency !== currency || product.archived) continue;
-            stock.onHand = addCatalogCost(stock.onHand, product.on_hand_milli, product.cost_minor);
+            stock.onHand = addCatalogCost(
+              stock.onHand,
+              product.on_hand_milli,
+              product.cost_minor,
+              originalFactor(product),
+            );
             if (product.on_hand_milli <= 0) stock.out++;
             else {
               stock.available++;
-              if (product.on_hand_milli <= product.low_milli) stock.low++;
+              if (product.on_hand_milli <= product.low_milli * originalFactor(product)) stock.low++;
             }
           }
         }

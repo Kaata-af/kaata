@@ -5,7 +5,7 @@ import { toMinorUnits } from "./money";
 import { isMetal, type ReceiptMethod } from "./receipt-method";
 import { profitOf, type Profit, type ProfitRow } from "./profit";
 import type { Commission } from "./profit-data";
-import { saleCost, type CostCatalog } from "./sale-cost";
+import { CostRemainder, saleCost, type CostCatalog } from "./sale-cost";
 import {
   calendarDay,
   datePresetRange,
@@ -128,11 +128,17 @@ function trendDays(range: SummaryRange) {
 
 // Match inventory's half-up rounding per line. A blank unit cost is stored
 // as zero, so unknown inventory must not silently produce a partial value.
-export function addCatalogCost(total: bigint | null, quantityMilli: number, unitMinor?: number) {
+export function addCatalogCost(
+  total: bigint | null,
+  quantityMilli: number,
+  unitMinor?: number,
+  factor = 1,
+) {
   if (total === null || quantityMilli < 0) return null;
   if (!quantityMilli) return total;
   if (!unitMinor || unitMinor < 0) return null;
-  return total + (BigInt(quantityMilli) * BigInt(unitMinor) + 500n) / 1000n;
+  const divisor = 1000n * BigInt(factor);
+  return total + (BigInt(quantityMilli) * BigInt(unitMinor) + divisor / 2n) / divisor;
 }
 
 export function monthlyPoints(points: TrendPoint[], calendar: Calendar) {
@@ -207,6 +213,7 @@ export function businessSummary(
     books: 0,
     review: false,
   };
+  const stockRemainder = new CostRemainder();
   const stock = {
     available: 0,
     low: 0,
@@ -344,7 +351,11 @@ export function businessSummary(
         if (row.stockOnly) stock.sales += value;
         stock.soldLines += row.stock.length;
         if (stock.soldCost !== null) {
-          const cost = saleCost({ currency: row.currency, stock: row.stock }, inventory.costs);
+          const cost = saleCost(
+            { currency: row.currency, stock: row.stock },
+            inventory.costs,
+            stockRemainder,
+          );
           stock.soldCost = cost.cost === null ? null : stock.soldCost + cost.cost;
           stock.soldCostEstimated ||= cost.estimated;
         }

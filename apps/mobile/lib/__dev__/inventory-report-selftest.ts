@@ -60,6 +60,27 @@ const input = {
   calendar: "gregorian",
   range: null,
 } as const;
+const carton = {
+  ...product,
+  unit: "carton",
+  on_hand_milli: 357000,
+  sizes: [
+    { id: "piece", name: "piece", factor: 1, price_minor: 200 },
+    { id: "carton", name: "carton", factor: 180 },
+  ],
+};
+assert.deepEqual(inventoryValues([carton]), [
+  { currency: "AFN", valueMinor: 35700, incomplete: false },
+]);
+assert.deepEqual(
+  buildInventoryReport({ ...input, kind: "prices", products: [carton] }).rows.map((row) =>
+    row.slice(2),
+  ),
+  [
+    ["piece", "2 AFN"],
+    ["carton", "300 AFN"],
+  ],
+);
 const values = buildInventoryReport({
   ...input,
   kind: "value",

@@ -51,7 +51,9 @@ export const canRecordAgain = (bill: BillRow) => !isMetal(bill.currency) && bill
 /** What the form holds, as a bill of its own: another number, and the cost of the
  *  products as the old bill had written them down. */
 export function againDraft(from: BillDraft, bill: BillRow, number: string): BillDraft {
-  const costs = new Map(bill.stock?.map((line) => [line.product_id, line.unit_cost_minor]));
+  const costs = new Map(
+    bill.stock?.map((line) => [line.product_id + (line.size_id ?? ""), line.unit_cost_minor]),
+  );
   return {
     ...from,
     number,
@@ -59,7 +61,10 @@ export function againDraft(from: BillDraft, bill: BillRow, number: string): Bill
       from.payment ??
       (!bill.bill.paid_minor ? "unpaid" : bill.payment_method === "bank" ? "bank" : "cash"),
     items: from.items.map((line) => {
-      const minor = line.productId && !line.catalogCost ? costs.get(line.productId) : undefined;
+      const minor =
+        line.productId && !line.catalogCost
+          ? costs.get(line.productId + (line.size_id ?? ""))
+          : undefined;
       return minor === undefined
         ? line
         : { ...line, catalogCost: { currency: bill.currency, minor } };
