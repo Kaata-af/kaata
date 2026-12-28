@@ -150,6 +150,20 @@ func checkSizeChange(ctx context.Context, tx pgx.Tx, vault, id string, old, next
 	return nil
 }
 
+// The first size in a book can't be taken back and closes Inventory on every
+// member's older phone, so only the owner may add it. After that, anyone who
+// manages the goods may. The caller holds the book lock.
+func checkSizesAllowed(ctx context.Context, tx pgx.Tx, vault, account string) error {
+	var allowed bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM inventory_records WHERE vault_id=$1 AND is_current AND kind='product' AND data ? 'sizes')
+ OR EXISTS(SELECT 1 FROM vault_members WHERE vault_id=$1 AND account_id=$2 AND role='owner' AND accepted_at IS NOT NULL AND revoked_at IS NULL)`,
+		vault, account).Scan(&allowed)
+	if err == nil && !allowed {
+		return errInventoryConflict
+	}
+	return err
+}
+
 type legacyUnitsKey struct{}
 type legacyWriteKey struct{}
 

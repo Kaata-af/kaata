@@ -194,6 +194,11 @@ func (s *Service) inventory(ctx context.Context, vault, account, device, kind, i
 		if !canSave {
 			return nil, errInventoryDenied
 		}
+		if in.inventoryProduct != nil && in.Sizes != nil {
+			if err := checkSizesAllowed(ctx, tx, vault, account); err != nil {
+				return nil, err
+			}
+		}
 		var saved inventoryRecord
 		saved, changed, err = saveInventory(ctx, tx, vault, account, kind, id, *in, canEdit)
 		if err != nil {

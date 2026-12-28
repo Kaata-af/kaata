@@ -89,7 +89,30 @@ func TestInventorySizesAcrossVersions(t *testing.T) {
 	tray := inventorySize{ID: uuid.NewString(), Name: "tray", Factor: 20}
 	carton := inventorySize{ID: uuid.NewString(), Name: "carton", Factor: 180}
 	p.Sizes = []inventorySize{piece, tray, carton}
+	// Whoever manages the goods can add sizes, but not the first in the book.
+	manager := f.seedAccount(t, "goods@example.test")
+	setGold(t, f, manager, true)
+	if _, err := f.pool.Exec(ctx, `INSERT INTO vault_members(vault_id,account_id,role,invited_by,accepted_at,inventory_access)
+ VALUES ($1,$2,'editor',$3,NOW(),'manage')`, book, manager, owner); err != nil {
+		t.Fatal(err)
+	}
+	managerSaves := func(want error) {
+		t.Helper()
+		q := sampleProduct()
+		q.SKU, q.Unit, q.MutationID = "", "carton", uuid.NewString()
+		q.Sizes = []inventorySize{{ID: uuid.NewString(), Name: "piece", Factor: 1}, {ID: uuid.NewString(), Name: "carton", Factor: 12}}
+		raw, _ := json.Marshal(q)
+		parsed, valid := parseInventory("product", raw)
+		if !valid {
+			t.Fatalf("invalid product %s", raw)
+		}
+		if _, err := f.svc.inventory(ctx, book, manager, device, "product", uuid.NewString(), 0, &parsed); !errors.Is(err, want) {
+			t.Fatalf("manager: got %v want %v", err, want)
+		}
+	}
+	managerSaves(errInventoryConflict)
 	saveProduct(nil)
+	managerSaves(nil)
 	for _, r := range []struct{ path, code string }{{"inventory", "inventory_forbidden"}, {"transactions", "visibility_restricted"}} {
 		if !bytes.Contains(get(owner, r.path, false, 403), []byte(r.code)) {
 			t.Fatal("old phone did not get access denial")

@@ -24,7 +24,7 @@ Phone and web share `apps/mobile/lib/inventory-units.ts` through web `mobile-dom
 
 ## Before the first size
 
-On mobile check `hasInventorySizes(session, vault)`. On web check all confirmed products, including archived ones. For the first activation ask the owner to run `checkInventoryDevices(vault)` on mobile or `checkInventoryDevices(ctx)` on web. Match each `account_id` with the member list. Show the platform and last reported version. Flag `older === true` for update and `older === null` for manual checking. The list cannot verify that a phone synced or that every offline device reported its version. A failed check gives no assurance. Suggested copy follows.
+On mobile check `hasInventorySizes(session, vault)`. On web check all confirmed products, including archived ones. Only the owner may add the first size in a kaata, because it can’t be taken back and closes Inventory on every member’s older phone. The server answers anyone else with a conflict. After that, everyone who manages the goods may add sizes. For the first activation ask the owner to run `checkInventoryDevices(vault)` on mobile or `checkInventoryDevices(ctx)` on web. Match each `account_id` with the member list. Show the platform and last reported version. Flag `older === true` for update and `older === null` for manual checking. The list cannot verify that a phone synced or that every offline device reported its version. A failed check gives no assurance. Suggested copy follows.
 
 > **Turn on sizes for this kaata?**
 >
