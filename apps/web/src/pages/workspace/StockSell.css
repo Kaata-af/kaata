@@ -481,10 +481,25 @@
   height: 18px;
 }
 @media (max-width: 759px) {
+  /* A long number takes a line of its own before it squeezes the name. */
   .stock-sell-row {
-    grid-template-columns: 44px minmax(0, 1fr) auto;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
     gap: 10px 12px;
     padding: 10px 12px;
+  }
+  .stock-sell-row > :first-child {
+    flex: 0 0 44px;
+  }
+  .stock-sell-row > .stock-name {
+    flex: 1 1 64px;
+  }
+  .stock-sell-row > .stock-unfold {
+    flex: 0 0 100%;
+  }
+  .stock-sell-row :is(.pos-stepper, .stock-round) {
+    flex: none;
   }
   .stock-sell > .stock-goods > .workspace-button {
     justify-self: stretch;
@@ -523,13 +538,16 @@
 }
 .stock-unfold > li {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: 12px;
   padding-block: 7px;
 }
 .stock-unfold > li > span {
   display: grid;
+  flex: 1 1 64px;
+  justify-items: start;
   min-width: 0;
   font-size: 14px;
   font-weight: 600;
