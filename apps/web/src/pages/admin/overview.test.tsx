@@ -7,6 +7,7 @@ import {
   AdminTokenContext,
   dayComparisonQuery,
   fetchAdmin,
+  pastDaysQuery,
   retryAdminRead,
 } from "./api";
 import { comparisonSelection } from "./DayComparison";
@@ -121,6 +122,64 @@ test("Daily and saved Compare reuse independent cache entries when switching", a
   } finally {
     globalThis.fetch = original;
     client.clear();
+  }
+});
+
+// A finished day on which nine tenths had come by 14:30 in Kabul.
+function finishedDay(date: string) {
+  const points = Array.from({ length: 25 }, (_, hour) => ({
+    hour,
+    active: hour < 14 ? 0 : hour < 24 ? 900 : 1000,
+  }));
+  return { date, completed_hours: 24, activity_available: true, points };
+}
+const THURSDAYS = ["2026-12-10", "2026-12-03", "2026-11-26", "2026-11-19"];
+
+test("the daily chart adds an estimate for the whole day beside what is counted so far", () => {
+  const daily = activityData();
+  daily.series[29].active = 819;
+  daily.series[28].active = 930;
+  const draw = (generated_at: string, past?: unknown) => {
+    const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+    client.setQueryData(activityQuery("test", 30, "day").queryKey, { ...daily, generated_at });
+    if (past) client.setQueryData(pastDaysQuery("test", "2026-12-17").queryKey, past as never);
+    return render("activity", client).html;
+  };
+  const days = [{ days: THURSDAYS.map(finishedDay) }];
+  const html = draw("2026-12-17T10:00:00Z", days);
+  assert.match(html, /Estimate for today: about 910, based on the last 4 Thursdays at this time\./);
+  assert.match(html, /Whole day, estimated/);
+  assert.match(html, /<text class="ka-estimate"[^>]*>≈ 910<\/text>/);
+  // What has been counted stays in the chart and in its table.
+  assert.match(html, />819<\/text>/);
+  assert.match(html, /Dec 17<\/th><td>819<\/td>/);
+  // Early in the morning, without past days and with an older chart.
+  for (const other of [
+    draw("2026-12-17T01:00:00Z", days),
+    draw("2026-12-17T10:00:00Z"),
+    draw("2026-12-17T10:00:00Z", [null, null]),
+    draw("2026-12-18T10:00:00Z", days),
+  ]) {
+    assert.doesNotMatch(other, /[Ee]stimated?\b(?! appears)|≈/);
+    assert.match(other, /Dec 17<\/th><td>819<\/td>/);
+  }
+});
+
+test("past days come from the same weekday, and from last week only when those are too few", async () => {
+  const original = globalThis.fetch;
+  const asked: (string | null)[] = [];
+  let weekdays = THURSDAYS.map(finishedDay);
+  try {
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      asked.push(new URL(String(input), "https://example.test").searchParams.get("preset"));
+      return Response.json({ days: weekdays });
+    }) as typeof fetch;
+    assert.equal((await pastDaysQuery("test", "2026-12-17").queryFn({})).length, 1);
+    weekdays = weekdays.slice(0, 2);
+    assert.equal((await pastDaysQuery("test", "2026-12-17").queryFn({})).length, 2);
+    assert.deepEqual(asked, ["same-weekday", "same-weekday", "last7-complete"]);
+  } finally {
+    globalThis.fetch = original;
   }
 });
 

@@ -782,6 +782,10 @@ html:has(.ka-dialog[open]) {
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
+.ka-chart text.ka-estimate {
+  fill: var(--neutral-900);
+  font-weight: 600;
+}
 .ka-tip {
   position: absolute;
   inset-block-start: 0;
@@ -828,6 +832,14 @@ html:has(.ka-dialog[open]) {
   border: 0;
   border-radius: 3px;
   background: var(--tone);
+}
+.ka-key[data-ring] {
+  box-sizing: border-box;
+  width: 10px;
+  height: 10px;
+  margin-inline: 1px;
+  border: 2px solid var(--tone);
+  border-radius: 50%;
 }
 .ka-legend {
   display: flex;

@@ -154,6 +154,14 @@ a reserved slot beside the chart description, keeping the view and range
 controls stationary. Switching granularity cannot temporarily label cached
 daily points as hourly points; query keys and placeholder data include the bucket.
 
+The daily chart keeps today's count so far (dotted line, filled dot) and adds an
+estimate for the whole day (dashed line, hollow ring). `day-projection.ts`
+divides the count by the share of a usual day that had passed at this Kabul
+time: the median over the last four same weekdays or, with fewer than three
+usable ones, over the last seven days. Both come from `/v1/admin/day-comparison`
+and are read once per Kabul day. There is no estimate below ten installs, before
+a quarter of a usual day has passed, or for first recognized devices.
+
 **Busy hours** shows a typical day's 24 clock hours over the last 7 or 30 days.
 Each value is the mean of the recorded completed hours for that hour of day,
 including genuine zero counts. Activity uses only hours whose starts are at or

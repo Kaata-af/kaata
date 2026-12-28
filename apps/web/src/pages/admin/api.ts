@@ -16,6 +16,7 @@ import { useQuery } from "@tanstack/react-query";
 import { createContext, useContext } from "react";
 import { BACKEND_URL } from "../../env";
 import type { Lang } from "../../lib/language";
+import { enoughDays } from "./day-projection";
 import { withOutreachDefaults } from "./outreach-model";
 
 // Key name is load-bearing: existing operator browsers already hold the admin
@@ -722,6 +723,28 @@ export function useDayComparison(selection: DayComparisonSelection) {
   const token = useAdminToken();
   // Different dates never borrow the previous pair's totals or curves.
   return useQuery({ ...dayComparisonQuery(token, selection), enabled: !!token });
+}
+
+/** Finished days to measure today against: the same weekday of the last four
+ * weeks or, where Kaata doesn't know enough of those, the last seven days. */
+export function pastDaysQuery(token: string, today: string) {
+  return {
+    queryKey: ["admin", "day-projection", token, today] as const,
+    queryFn: async (options: ReadOptions) => {
+      const weekdays = await dayComparisonQuery(token, { preset: "same-weekday" }).queryFn(options);
+      if (enoughDays(weekdays, today)) return [weekdays];
+      const week = await dayComparisonQuery(token, { preset: "last7-complete" }).queryFn(options);
+      return [weekdays, week];
+    },
+    // Finished days don't change, so one read lasts until Kabul midnight.
+    staleTime: Infinity,
+    refetchInterval: false as const,
+  };
+}
+
+export function usePastDays(today: string) {
+  const token = useAdminToken();
+  return useQuery({ ...pastDaysQuery(token, today), enabled: !!token && !!today });
 }
 
 export function useUsers() {

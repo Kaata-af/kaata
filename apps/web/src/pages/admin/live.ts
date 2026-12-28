@@ -49,6 +49,8 @@ const TOPICS: Record<string, readonly string[]> = {
   stats: ["people", "links", "ledger"],
   activity: ["people"],
   "day-comparison": ["people"],
+  // Only finished days, which a check-in cannot change any more.
+  "day-projection": [],
   growth: ["people"],
   users: ["people", "ledger", "money"],
   directory: ["people", "ledger", "outreach"],

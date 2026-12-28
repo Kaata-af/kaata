@@ -67,6 +67,7 @@ export function TimeChart({
   axis = (value) => (value >= 10_000 ? `${value / 1000}K` : value.toLocaleString("en-US")),
   height = 240,
   partial = false,
+  estimate,
 }: {
   /** What the chart shows, for somebody who cannot see it. */
   label: string;
@@ -82,6 +83,8 @@ export function TimeChart({
   height?: number;
   /** The last point is still being counted, so it is drawn as unfinished. */
   partial?: boolean;
+  /** Where the first line is expected to end once its last point is complete. */
+  estimate?: { label: string; value: number };
 }) {
   const [box, width] = useWidth();
   const [at, setAt] = useState<number | null>(null);
@@ -92,10 +95,13 @@ export function TimeChart({
       ? series.reduce((sum, { values }) => sum + (values[i] ?? 0), 0)
       : Math.max(0, ...series.map(({ values }) => values[i] ?? 0)),
   );
-  const ticks = ticksFor(Math.max(0, ...totals));
+  const ticks = ticksFor(Math.max(0, estimate?.value ?? 0, ...totals));
   const top = ticks.at(-1)!;
   const left = Math.max(...ticks.map((tick) => axis(tick).length)) * 7 + 12;
-  const right = 6;
+  const expected = estimate && "≈ " + format(estimate.value);
+  const counted = series[0]?.values[n - 1];
+  // The estimate is written beside its ring, where no line can cross it.
+  const right = expected ? expected.length * 7 + 14 : 6;
   const plot = Math.max(1, width - left - right);
   const base = height - 26;
   const y = (value: number) => base - (value / top) * (base - 8);
@@ -223,6 +229,33 @@ export function TimeChart({
                 );
               })
               .reverse()}
+        {estimate && n > 1 && (
+          <g pointerEvents="none" stroke={TONES[series[0].tone ?? "ink"]} strokeWidth={2}>
+            {series[0].values[n - 2] != null && (
+              <path
+                fill="none"
+                strokeDasharray="3 3"
+                d={linePath([
+                  [x(n - 2), y(series[0].values[n - 2]!)],
+                  [x(n - 1), y(estimate.value)],
+                ])}
+              />
+            )}
+            {/* Filled is counted, hollow is expected. */}
+            {counted != null && (
+              <circle cx={x(n - 1)} cy={y(counted)} r={2} fill={TONES[series[0].tone ?? "ink"]} />
+            )}
+            {counted != null && y(counted) - y(estimate.value) >= 16 && (
+              <text stroke="none" x={x(n - 1) + 10} y={y(counted) + 4}>
+                {format(counted)}
+              </text>
+            )}
+            <circle cx={x(n - 1)} cy={y(estimate.value)} r={4} fill="var(--neutral-0)" />
+            <text className="ka-estimate" stroke="none" x={x(n - 1) + 10} y={y(estimate.value) + 4}>
+              {expected}
+            </text>
+          </g>
+        )}
         {shown !== null && kind === "line" && (
           <g pointerEvents="none">
             <line x1={x(shown)} x2={x(shown)} y1={8} y2={base} stroke="var(--neutral-300)" />
@@ -263,9 +296,16 @@ export function TimeChart({
               <strong>{values[shown] == null ? "—" : format(values[shown]!)}</strong>
             </div>
           ))}
+          {estimate && shown === n - 1 && (
+            <div className="ka-tip-row">
+              <ChartKey tone={series[0].tone ?? "ink"} ring />
+              {estimate.label}
+              <strong>{expected}</strong>
+            </div>
+          )}
         </div>
       )}
-      {series.length > 1 && (
+      {(series.length > 1 || estimate) && (
         <div className="ka-legend">
           {series.map(({ label: name, tone = "ink", dashed }) => (
             <span key={name}>
@@ -273,6 +313,12 @@ export function TimeChart({
               {name}
             </span>
           ))}
+          {estimate && (
+            <span>
+              <ChartKey tone={series[0].tone ?? "ink"} ring />
+              {estimate.label}
+            </span>
+          )}
         </div>
       )}
       <div className="sr-only">
@@ -297,6 +343,14 @@ export function TimeChart({
                 ))}
               </tr>
             ))}
+            {estimate && (
+              <tr>
+                <th scope="row">
+                  {titles[n - 1]}, {estimate.label}
+                </th>
+                <td>{expected}</td>
+              </tr>
+            )}
           </tbody>
         </table>
       </div>
@@ -304,12 +358,23 @@ export function TimeChart({
   );
 }
 
-function ChartKey({ tone, dashed, bar }: { tone: ChartTone; dashed?: boolean; bar?: boolean }) {
+function ChartKey({
+  tone,
+  dashed,
+  bar,
+  ring,
+}: {
+  tone: ChartTone;
+  dashed?: boolean;
+  bar?: boolean;
+  ring?: boolean;
+}) {
   return (
     <span
       className="ka-key"
       data-dashed={dashed || undefined}
       data-bar={bar || undefined}
+      data-ring={ring || undefined}
       style={{ "--tone": TONES[tone] } as CSSProperties}
     />
   );

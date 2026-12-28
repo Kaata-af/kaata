@@ -11,11 +11,14 @@ import {
   useActivityStats,
   useAdminToken,
   useGrowth,
+  usePastDays,
   useStats,
   type ActivityStats,
   type Growth,
   type Stats,
 } from "./api";
+import { reportingDay } from "./dates";
+import { projectDay } from "./day-projection";
 import { Card, ErrorCard, SkeletonCard, fmtInt, fmtPct } from "./ui";
 import { DashboardHighlights } from "./DashboardHighlights";
 import { WeeklyGrowthCard } from "./WeeklyGrowthCard";
@@ -146,6 +149,7 @@ const ActivityReport = memo(function ActivityReport() {
             <ActivityChart
               series={stats.data.series}
               points={stats.data.points}
+              generated_at={stats.data.generated_at}
               activity_timezone_since={stats.data.activity_timezone_since}
             />
           ) : null
@@ -268,8 +272,15 @@ function dateLabel(iso: string): string {
 }
 
 const ActivityChart = memo(function ActivityChart(
-  s: Pick<ActivityStats, "series" | "points" | "activity_timezone_since">,
+  s: Pick<ActivityStats, "series" | "points" | "generated_at" | "activity_timezone_since">,
 ) {
+  const today = reportingDay(s.generated_at);
+  const past = usePastDays(today);
+  const last = s.series.at(-1);
+  const projection =
+    last?.t.slice(0, 10) === today && past.data
+      ? projectDay(last.active, s.generated_at, past.data)
+      : null;
   const showRecognizedDevices = hasRecognizedDeviceCounts(s.series);
   const acquisition = showRecognizedDevices ? "First recognized devices" : "App setups";
   const hasData = s.series.some(
@@ -303,11 +314,21 @@ const ActivityChart = memo(function ActivityChart(
             },
           ]}
           partial
+          estimate={
+            projection ? { label: "Whole day, estimated", value: projection.value } : undefined
+          }
         />
+      )}
+      {projection && (
+        <p className="mt-2 text-xs text-brand-sub">
+          Estimate for today: about {fmtInt(projection.value)}, based on the last{" "}
+          {projection.days.length}{" "}
+          {projection.sameWeekday ? format(parseISO(today), "EEEE") + "s" : "days"} at this time.
+        </p>
       )}
       <ReportHelp title="How app installs are counted">
         Today is still in progress. Each install counts once per day, even if it checks in multiple
-        times.
+        times. The estimate appears once about a quarter of a usual day has happened.
         {showRecognizedDevices
           ? " First recognized devices count once, on the Kabul date their earliest identified setup reached the server."
           : " App setups include reinstalls and resets."}
