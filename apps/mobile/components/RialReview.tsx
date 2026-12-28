@@ -143,16 +143,25 @@ export function RialReview({ vault }: { vault: string }) {
       };
     }, [read]),
   );
-  if (!data || (!data.status && !data.notice && !data.waiting.length && !data.answered.length))
+  if (
+    !data ||
+    (!data.status &&
+      !data.held.length &&
+      !data.notice &&
+      !data.waiting.length &&
+      !data.answered.length)
+  )
     return null;
   const previous = data.notice?.split(":")[1];
   const info = data.status
     ? c.hold
-    : data.waiting.length
-      ? c.waiting
-      : previous
-        ? c.changed + " " + ltrIsolate(previous + " → " + otherUnit(previous))
-        : c.answered;
+    : data.held.length
+      ? c.help
+      : data.waiting.length
+        ? c.waiting
+        : previous
+          ? c.changed + " " + ltrIsolate(previous + " → " + otherUnit(previous))
+          : c.answered;
   const close = () => {
     if (busy) return;
     setOpen(false);
@@ -179,7 +188,7 @@ export function RialReview({ vault }: { vault: string }) {
     <View style={styles.card} testID="rial-review">
       <Text style={[styles.title, dir]}>{info}</Text>
       {paused && <Text style={[styles.text, dir]}>{c.paused}</Text>}
-      {data.status || data.waiting.length || data.answered.length ? (
+      {data.status || data.held.length || data.waiting.length || data.answered.length ? (
         <Button size="pill" variant="muted" label={c.review} onPress={() => setOpen(true)} />
       ) : (
         <Button size="pill" variant="muted" label={c.done} onPress={close} />

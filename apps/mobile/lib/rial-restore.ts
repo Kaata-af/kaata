@@ -38,7 +38,7 @@ export function assertRialSnapshot(s: Snapshot, minimum = 0) {
 }
 
 export async function hasWaitingReview(db:SQLiteTx,v:string){
-  return !!await db.getFirstAsync("SELECT 1 FROM app_meta WHERE key GLOB ? AND json_extract(value,'$.answered')=0","rial_review:"+v+":*");
+  return !!await db.getFirstAsync("SELECT 1 FROM app_meta WHERE key GLOB ? AND CASE WHEN json_valid(value) THEN json_type(value,'$.answered') IS NOT 'true' ELSE 1 END","rial_review:"+v+":*");
 }
 
 export async function hasRialWork(db: SQLiteTx, v: string, through=Number.MAX_SAFE_INTEGER) {

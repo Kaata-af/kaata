@@ -2,7 +2,8 @@
 // and native boundaries use stand-ins. Each child boots a real SQLite file.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { spawnSync } from "node:child_process";
+import { transformSync } from "esbuild";
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -12,8 +13,50 @@ const read = (stage: string) =>
   JSON.parse(fs.readFileSync(path.join(process.env.KAATA_RIAL_FIXTURES!, stage + ".json"), "utf8"));
 const mode = process.argv[2];
 const released = process.env.RIAL_RELEASE_PROBE === "1";
+// The same native adapter across a real 2.3.6 restore and an upgrade on disk.
+async function legacyBoot(dir: string) {
+  const compile = require.extensions[".ts"]!;
+  require.extensions[".ts"] = (module, file) => {
+    const name = path.relative(path.resolve(__dirname, "../.."), file).replaceAll("\\", "/");
+    if (
+      !/^lib\/(db|db-tx|event-log|shared-tab-bindings-migration|customer-reminders|hawala-recovery|restore)\.ts$/.test(
+        name,
+      )
+    )
+      return compile(module, file);
+    const source = execFileSync("git", ["show", "d6153bdb:apps/mobile/" + name], {
+      cwd: __dirname,
+      encoding: "utf8",
+      maxBuffer: 2000000,
+    });
+    const { code } = transformSync(source, {
+      loader: "ts",
+      format: "cjs",
+      target: "node22",
+      supported: { "dynamic-import": false },
+    });
+    (module as any)._compile(code, file);
+  };
+  phone.dir = dir;
+  fs.mkdirSync(dir, { recursive: true });
+  const tx = lib("db-tx"),
+    db = lib("db");
+  const installId = await lib("install-id").ensureInstallId();
+  tx.setInstallIdCache(installId);
+  await db.initDb({ installId });
+  await tx.primeActiveVaultId();
+  assert.equal(
+    sql
+      .prepare("SELECT MAX(CAST(substr(name,1,3) AS INTEGER)) n FROM schema_migrations")
+      .pluck()
+      .get(),
+    55,
+  );
+  return { installId };
+}
 async function exercise() {
-  const { installId } = await startApp(process.argv[3]);
+  const { installId } =
+    mode === "legacy" ? await legacyBoot(process.argv[3]) : await startApp(process.argv[3]);
   const prefix = mode === "long" ? "long-" : "";
   let page = read(prefix + "initial");
   let delaying = false;
@@ -74,6 +117,22 @@ async function exercise() {
     if (p.endsWith("/hawala-settings")) return { revision: 0 };
     return page[p];
   };
+  if (mode === "upgrade" || mode === "reopen") {
+    assert.equal(tx.getActiveVaultIdSync(), v);
+    assert.equal(current(), "IRR");
+    assert.equal(one("SELECT amount_afn FROM entries WHERE is_deleted=0").amount_afn, 125);
+    if (mode === "upgrade") {
+      assert.equal(one("SELECT count(*) n FROM event_log WHERE payload_json='null'").n, 1);
+      page = read("switched");
+      await assert.rejects(pull(), /rial_local_work_pending/);
+    }
+    const report = await lib("rial-review").readRialReview(v);
+    assert.ok(report.status);
+    assert.ok(report.held.some((r: any) => r.kind === "other"));
+    assert.equal(one("SELECT COUNT(*) n FROM entries WHERE is_deleted=0").n, 2);
+    assert.equal(one("SELECT value FROM app_meta WHERE key=?", "vault_restore:" + v), undefined);
+    return;
+  }
   if (mode !== "resume") {
     const self = randomUUID();
     sql
@@ -109,6 +168,13 @@ async function exercise() {
       );
     sql.exec("UPDATE relationships SET default_entry_currency='IRR',note='fixture'");
     await tx.setActiveVaultId(v);
+    if (mode === "legacy") {
+      await form();
+      sql.exec(
+        "UPDATE event_log SET payload_json='null' WHERE origin='local' AND server_acked_at IS NULL",
+      );
+      return;
+    }
     await secondary();
     await lib("recurring-store").saveRecurringPlan(
       v,
@@ -126,7 +192,7 @@ async function exercise() {
       .prepare("INSERT INTO customer_reminders VALUES(?,?,?,?,?,'{}',123,1,1,'UTC')")
       .run(randomUUID(), page.account, installId, v, person);
   }
-  if (mode === "reissue" || mode === "fraction" || mode === "twice") {
+  if (mode === "reissue" || mode === "fraction" || mode === "twice" || mode === "damaged") {
     await form();
     if (mode === "fraction")
       await lib("db").createEntryDetailed(person, "debt", 1.23, null, {
@@ -135,6 +201,10 @@ async function exercise() {
         currency: "IRR",
       });
     else await form();
+    if (mode === "damaged")
+      sql.exec(
+        "UPDATE event_log SET event_sig_b64='invalid' WHERE origin='local' AND server_acked_at IS NULL",
+      );
     const signed = () =>
       sql
         .prepare(
@@ -281,7 +351,12 @@ async function exercise() {
     delaying = true;
     sql.exec("DELETE FROM app_meta WHERE key GLOB 'book_*cursor:*'");
     const before = secondary();
-    await Promise.race([sending,before.then(()=>{ throw Error("no delayed request") })]);
+    await Promise.race([
+      sending,
+      before.then(() => {
+        throw Error("no delayed request");
+      }),
+    ]);
     page = read("switched");
     await pull();
     release();
@@ -306,7 +381,7 @@ async function exercise() {
   for (const stage of ["switched", "undo", "again", "reverse"]) {
     if (mode === "long" && stage !== "switched") break;
     page = read(prefix + stage);
-    if (mode === "long") assert.equal(page.web.entries.length,302);
+    if (mode === "long") assert.equal(page.web.entries.length, 302);
     if (stage === "switched" && mode === "online" && released) {
       await secondary();
       assert.equal(current(), "IRR");
@@ -409,11 +484,33 @@ function suite() {
       "peer",
       "kill",
       "resume",
-      ...(released ? [] : ["receipt", "conflict", "reissue", "fraction", "twice", "delayed", "long"]),
+      ...(released
+        ? []
+        : [
+            "receipt",
+            "conflict",
+            "reissue",
+            "fraction",
+            "twice",
+            "damaged",
+            "delayed",
+            "long",
+            "legacy",
+            "upgrade",
+            "reopen",
+          ]),
     ]) {
       const child = spawnSync(
         process.execPath,
-        [...process.execArgv, __filename, name, path.join(base, name === "resume" ? "kill" : name)],
+        [
+          ...process.execArgv,
+          __filename,
+          name,
+          path.join(
+            base,
+            name === "resume" ? "kill" : ["upgrade", "reopen"].includes(name) ? "legacy" : name,
+          ),
+        ],
         { encoding: "utf8", timeout: 30000 },
       );
       if (child.status !== (name === "kill" ? 77 : 0)) {

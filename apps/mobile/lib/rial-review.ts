@@ -9,6 +9,8 @@ import {
   setAppMetaInTx,
   type SQLiteTx,
 } from "./db-tx";
+import { verifyEventSignature } from "./event-sig";
+import { getDevicePubkey } from "./mesh/device-key";
 import { isRecurringTallyId } from "./entry-correction-ids";
 import { readCurrentTallyNoteRole } from "./tally-note-policy";
 import { isValidEntryDate } from "./entry-date";
@@ -40,8 +42,12 @@ type Source = {
   payload_json: string;
   name: string;
   person: string;
-  recorded: number;
+  hlc_physical_ms: number;
+  hlc_logical: number;
+  hlc_device_id: string;
+  payload_schema: number;
   event_sig_b64: string;
+  signer_device_pubkey: string;
 };
 const prefix = (v: string, account: string) =>
   "rial_review:" + v + ":" + account + ":" + getInstallIdSync() + ":";
@@ -50,6 +56,18 @@ const replacement = (id: string) => ({
   eventId: uuidv5(id, "rial:event"),
 });
 const hold = () => new Error("rial_local_work_pending");
+
+// json_valid permits null and primitives. Never let one malformed local
+// payload prevent the review from listing the other rows in this book.
+function readRecord(raw: string) {
+  try {
+    const row = JSON.parse(raw);
+    if (row && typeof row === "object" && !Array.isArray(row)) return row;
+  } catch {
+    /* keep the unreadable bytes in their source table */
+  }
+  return null;
+}
 
 // Called only inside the seed transaction. If any other work remains, the
 // caller rolls everything back, including the archived original and review.
@@ -69,13 +87,16 @@ export async function stageRialReview(db: SQLiteTx, s: Snapshot, previous: numbe
     return;
   const drafts = await db.getAllAsync<Source>(
     `SELECT e.event_id,e.target_id,e.relationship_id,e.payload_json,u.display_name name,
-            u.id person,e.hlc_physical_ms recorded,e.event_sig_b64
+            u.id person,e.hlc_physical_ms,e.hlc_logical,e.hlc_device_id,e.payload_schema,
+            e.event_sig_b64,e.signer_device_pubkey
        FROM event_log e JOIN entries t ON t.vault_id=e.vault_id AND t.id=e.target_id AND t.current_event_id=e.event_id
        JOIN relationships rel ON rel.id=e.relationship_id AND rel.vault_id=e.vault_id
        JOIN users u ON u.id=rel.user_b_id
       WHERE e.vault_id=? AND e.actor_account_id=? AND e.device_id=? AND e.origin='local'
        AND e.event_type='entry_created' AND e.applied_at IS NOT NULL AND e.rejected_at IS NULL
        AND e.server_acked_at IS NULL AND e.event_sig_b64 IS NOT NULL AND e.signer_device_pubkey IS NOT NULL
+       AND t.relationship_id=e.relationship_id AND t.disputed_at IS NULL AND t.is_settled=0
+       AND t.amount_afn=json_extract(e.payload_json,'$.amount_afn') AND t.type=json_extract(e.payload_json,'$.type')
        AND t.is_deleted=0 AND t.deleted_at IS NULL AND t.currency=? AND rel.archived_at IS NULL
        AND NOT EXISTS (SELECT 1 FROM tally_media_outbox WHERE vault_id=e.vault_id AND entry_id=t.id)
        AND NOT EXISTS (SELECT 1 FROM credit_admission_intents WHERE event_id=e.event_id)
@@ -91,7 +112,28 @@ export async function stageRialReview(db: SQLiteTx, s: Snapshot, previous: numbe
   const known = new Set(s.entries.map((e) => e.id));
   const people = new Map(s.relationships.map((p) => [p.id, p]));
   for (const row of drafts) {
-    const p = JSON.parse(row.payload_json);
+    const p = readRecord(row.payload_json);
+    if (
+      !p ||
+      row.signer_device_pubkey !== getDevicePubkey() ||
+      !verifyEventSignature(
+        {
+          event_id: row.event_id,
+          event_type: "entry_created",
+          vault_id: v,
+          target_id: row.target_id,
+          relationship_id: row.relationship_id,
+          device_id: getInstallIdSync(),
+          actor_account_id: account,
+          payload_schema: row.payload_schema,
+          payload: p,
+          hlc: { pms: row.hlc_physical_ms, l: row.hlc_logical, did: row.hlc_device_id },
+        },
+        row.event_sig_b64,
+        row.signer_device_pubkey,
+      ).valid
+    )
+      throw hold();
     const rel = people.get(row.relationship_id);
     const next = replacement(row.event_id);
     // Never infer non-acceptance from an amount. A deleted or amended row,
@@ -205,15 +247,25 @@ async function heldItems(db: SQLiteTx, v: string, account: string): Promise<Held
     account,
   );
   for (const e of events) {
-    const data = JSON.parse(e.payload);
-    if (e.kind === "entry_created" && typeof data.amount_afn === "number")
-      lines.push({
-        kind: "tally",
-        name: e.name ?? "",
-        unit: data.currency,
-        minor: toMinorUnits(data.amount_afn),
-      });
-    else lines.push({ kind: "other", name: e.name ?? "" });
+    const data = readRecord(e.payload);
+    if (
+      e.kind === "entry_created" &&
+      typeof data?.amount_afn === "number" &&
+      typeof data.currency === "string"
+    ) {
+      try {
+        lines.push({
+          kind: "tally",
+          name: e.name ?? "",
+          unit: data.currency,
+          minor: toMinorUnits(data.amount_afn),
+        });
+        continue;
+      } catch {
+        /* Invalid money needs review, never an estimated amount. */
+      }
+    }
+    lines.push({ kind: "other", name: e.name ?? "" });
   }
   const stores = await db.getAllAsync<{ kind: HeldItem["kind"]; data: string }>(
     `SELECT 'bill' kind,pending data FROM book_transactions WHERE vault_id=? AND account_id=? AND pending IS NOT NULL
@@ -230,18 +282,23 @@ async function heldItems(db: SQLiteTx, v: string, account: string): Promise<Held
     account,
   );
   for (const { kind, data } of stores) {
-    const row = JSON.parse(data);
-    const day = kind === "cash" && row.kind === "day";
+    const row = readRecord(data);
+    if (!row) {
+      lines.push({ kind, name: "" });
+      continue;
+    }
+    const day = kind === "cash" && row.kind === "day" && typeof row.id === "string";
     const name = day
       ? row.id.slice(4)
       : row.bill?.customer ||
         row.name ||
         row.category ||
         (row.number ? "#" + row.number + " · " + (row.recipient?.name ?? "") : "");
+    const unit = day ? row.id.slice(0, 3) : (row.currency ?? row.from_currency);
     lines.push({
       kind,
-      name,
-      unit: day ? row.id.slice(0, 3) : (row.currency ?? row.from_currency),
+      name: typeof name === "string" ? name : "",
+      unit: typeof unit === "string" ? unit : undefined,
       minor: day
         ? (row.counted_minor ?? row.opening_minor)
         : (row.amount_minor ?? row.price_minor ?? row.from_minor),
@@ -273,10 +330,30 @@ export async function readRialReview(v: string) {
       "SELECT value FROM app_meta WHERE key GLOB ? ORDER BY key",
       prefix(v, session.accountId) + "*",
     );
-    const drafts: Draft[] = rows.map((row) => JSON.parse(row.value));
+    const drafts: Draft[] = [];
+    let unreadable = 0;
+    for (const row of rows) {
+      const d = readRecord(row.value);
+      if (
+        !d ||
+        typeof d.answered !== "boolean" ||
+        typeof d.id !== "string" ||
+        typeof d.name !== "string" ||
+        !otherUnit(d.from) ||
+        !["debt", "payment"].includes(d.direction) ||
+        (d.note !== null && typeof d.note !== "string") ||
+        !Number.isSafeInteger(d.minor) ||
+        !Number.isSafeInteger(d.converted)
+      ) {
+        unreadable++;
+        continue;
+      }
+      drafts.push(d);
+    }
     const status = await getAppMetaInTx(db, "rial_hold:" + v);
     const notice = await getAppMetaInTx(db, "rial_notice:" + v);
     const held = status ? await heldItems(db, v, session.accountId) : [];
+    for (let i = 0; i < unreadable; i++) held.push({ kind: "other", name: "" });
     const version = await getAppMetaInTx(db, "rial_version:" + v);
     return {
       status,
