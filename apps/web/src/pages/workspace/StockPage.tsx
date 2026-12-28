@@ -34,15 +34,16 @@ import { inventoryChange } from "../../lib/web-inventory";
 import { undoInventoryAdjustment } from "../../lib/web-inventory-undo";
 import { saveStock } from "../../lib/web-record-saves";
 import { WEB_ROUTES, WORKSPACE_PATHS } from "../../lib/web-routes";
+import type { WebVaultMember } from "../../lib/web-vault-settings";
 import { useBackLayer } from "./back-stack";
 import { removeProductQuestion, undoAdjustQuestion } from "./book-questions";
 import { workspaceCopy } from "./copy";
 import { Inventory } from "./Inventory";
-import { InventoryDialog, type ProductEditor } from "./InventoryDialog";
 import { inventoryCopy } from "./inventory-copy";
 import { ActionMenu, MenuChoices } from "./MenuSheet";
 import { ReportLoading } from "./ReportControls";
 import { saveFailure } from "./stock-save";
+import { StockEditor, type StockTask } from "./StockEditor";
 import { StockGoods } from "./StockGoods";
 import { StockCorrect, StockTrade } from "./StockMove";
 import { StockQuestion } from "./StockParts";
@@ -57,9 +58,12 @@ import { WorkspaceHeader } from "./WorkspaceHeader";
 import { inventorySections } from "./workspace-navigation";
 import { Empty, Icon, Notice } from "./WorkspaceUI";
 
-type Props = ComponentProps<typeof Inventory>;
-/** What one page asks of the other: sell this product, open it, or add a new one. */
-export type Handed = { sell: string } | { open: string } | { add: true };
+type Props = ComponentProps<typeof Inventory> & {
+  /** Who else is in this kaata, for the phones that have to be ready for sizes. */
+  members?: readonly WebVaultMember[] | null;
+};
+/** What one page asks of the other: sell this product, or open it. */
+export type Handed = { sell: string } | { open: string };
 
 /** The new Inventory: selling, and the shop's products. */
 export function StockPage(props: Props) {
@@ -101,6 +105,7 @@ type Question =
 
 function Goods({
   ledger,
+  members,
   refreshVersion,
   online,
   canWrite,
@@ -123,9 +128,7 @@ function Goods({
   const [order, setOrder] = useState<CatalogOrder>("nameAsc");
   const [openID, setOpenID] = useState(handed && "open" in handed ? handed.open : undefined);
   const [rows, setRows] = useState<string[]>([]);
-  const [editor, setEditor] = useState<ProductEditor | null>(
-    handed && "add" in handed ? { action: "create", product: null } : null,
-  );
+  const [task, setTask] = useState<StockTask>();
   useEffect(onTaken, [onTaken]);
   const [move, setMove] = useState<{ verb: ProductVerb; product: Product }>();
   const [question, setQuestion] = useState<Question>();
@@ -309,7 +312,7 @@ function Goods({
       type="button"
       className="workspace-button primary"
       disabled={!canManage && !locked.manage}
-      onClick={manage(() => setEditor({ action: "create", product: null }))}
+      onClick={manage(() => setTask({ kind: "add" }))}
     >
       <Icon name="plus" />
       {c.addProduct}
@@ -341,7 +344,6 @@ function Goods({
     : !inventory.canManage && (view || inventory.failed)
       ? t.readOnly
       : undefined;
-  const editing = editor?.product && products.find(({ id }) => id === editor.product!.id);
   const moving = move && (products.find(({ id }) => id === move.product.id) ?? move.product);
 
   return (
@@ -448,7 +450,14 @@ function Goods({
                 }
                 onVerb={start}
                 onEdit={
-                  rights.manage ? manage(() => setEditor({ action: "edit", product })) : undefined
+                  rights.manage
+                    ? manage(() => setTask({ kind: "edit", id: product.id }))
+                    : undefined
+                }
+                onSizes={
+                  rights.manage && !product.archived
+                    ? manage(() => setTask({ kind: "sizes", id: product.id }))
+                    : undefined
                 }
                 onPin={
                   pinScope && (!product.archived || pins.has(product.id))
@@ -508,33 +517,17 @@ function Goods({
           onClose={() => setMove(undefined)}
         />
       )}
-      {editor && session && view && (
-        <InventoryDialog
-          key={vaultID + editor.action + editor.product?.id}
-          editor={editor}
-          current={editing || undefined}
-          ledger={ledger}
-          session={session}
-          photoRow={editing ? photos.rows?.get(editing.id) : undefined}
-          photosFailed={photos.failed}
-          retryPhotos={photos.refresh}
-          online={online}
-          canWrite={canManage}
-          enabled={[...new Set([ledger.default_entry_currency, ...ledger.enabled_currencies])]}
-          movements={[]}
-          onClose={() => setEditor(null)}
-          onSaved={(record, photoPending, sent = true) => {
-            inventory.apply(record);
-            if (record.kind === "product") {
-              photos.refresh();
-              if (photoPending) return;
-              if (!editor.product) setOpenID(record.id);
-            }
-            inventory.refresh();
-            setEditor(null);
-            toast.push(sent ? w.saved : words.edit("savedLater"), "success");
+      {task && (
+        <StockEditor
+          task={task}
+          stock={stock}
+          {...{ ledger, members, online, photo }}
+          photoRow={"id" in task ? photos.rows?.get(task.id) : undefined}
+          onTask={setTask}
+          onSaved={(record, added) => {
+            photos.refresh();
+            if (added) setOpenID(record.id);
           }}
-          onRefresh={inventory.refresh}
         />
       )}
     </>

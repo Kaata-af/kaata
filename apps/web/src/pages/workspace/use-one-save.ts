@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useI18n } from "../../lib/i18n";
 import { getWebSession, isSameWebSession, WebApiError, type WebSession } from "../../lib/web-auth";
 import type { WebLedger } from "../../lib/web-ledger";
-import { saveFailure } from "./stock-save";
+import { PhotoNotSaved, saveFailure } from "./stock-save";
 import { refreshWebProDisplays } from "./WebPro";
 import { wasSaved } from "./use-transaction-removal";
 
@@ -57,7 +57,8 @@ export function useOneSave<
       const { text, unsure } = saveFailure(cause, lang);
       if (cause instanceof WebApiError && cause.code === "pro_required") refreshWebProDisplays();
       setError(text);
-      setAgain((before) => (unsure ? change : cause instanceof WebApiError ? undefined : before));
+      const known = cause instanceof WebApiError || cause instanceof PhotoNotSaved;
+      setAgain((before) => (unsure ? change : known ? undefined : before));
       onRefresh();
     } finally {
       sending.current = null;

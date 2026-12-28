@@ -1,0 +1,335 @@
+/* One product: its form, and the window for its sizes. */
+.stock-form.stock-form {
+  --dialog-width: 640px;
+}
+.stock-form > form > fieldset {
+  grid-template-columns: minmax(0, 1fr);
+}
+.stock-form h3,
+.stock-size-prices > h3,
+.stock-turn-on-body > h3 {
+  color: var(--neutral-550);
+  font-size: 13px;
+  font-weight: 500;
+}
+.stock-form h3 {
+  padding-block-start: 18px;
+  border-block-start: 1px solid var(--neutral-200);
+}
+.stock-form-first {
+  display: grid;
+  grid-template-columns: 112px minmax(0, 1fr);
+  gap: 16px 20px;
+}
+.stock-form-first > :not(.stock-form-photo) {
+  grid-column: 2;
+}
+.stock-form-photo {
+  display: grid;
+  grid-row: 1 / span 3;
+  align-content: start;
+  justify-items: center;
+  gap: 6px;
+}
+.stock-form-photo > input[hidden] {
+  display: none;
+}
+.stock-form-photo > button:not(.workspace-button) {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 6px;
+  width: 112px;
+  aspect-ratio: 1;
+  overflow: hidden;
+  border: 1px dashed var(--neutral-300);
+  border-radius: 12px;
+  color: var(--neutral-600);
+  background: var(--neutral-50);
+  font-size: 13px;
+}
+.stock-form-photo > button[data-picture] {
+  border-style: solid;
+}
+.stock-form-photo > button:disabled {
+  opacity: 0.6;
+}
+.stock-form-photo > button[data-picture]:disabled {
+  opacity: 1;
+}
+@media (hover: hover) {
+  .stock-form-photo > button:not(.workspace-button):hover:enabled {
+    border-color: var(--neutral-500);
+  }
+}
+.stock-form-photo svg {
+  width: 24px;
+  height: 24px;
+}
+.stock-form-photo .inventory-photo[data-thumbnail="true"] {
+  width: 110px;
+  border: 0;
+  border-radius: 0;
+}
+.stock-form-more {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: end;
+  gap: 16px;
+}
+.stock-form label > span:first-child {
+  overflow-wrap: anywhere;
+}
+.workspace-dialog label.stock-form-sizes {
+  display: flex;
+  align-items: start;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--neutral-200);
+  border-radius: 10px;
+  color: var(--neutral-900);
+  cursor: pointer;
+}
+.workspace-dialog label.stock-form-sizes > input {
+  flex: none;
+  width: 16px;
+  min-height: 16px;
+  height: 16px;
+  margin: 3px 0 0;
+  accent-color: var(--neutral-900);
+}
+.stock-form-sizes small {
+  display: block;
+  color: var(--neutral-550);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+/* «1 کارتن = 6 پتنوس», one line for each. */
+.stock-move-product small {
+  display: block;
+  color: var(--neutral-550);
+  font-size: 13px;
+}
+.stock-ladder {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+}
+.stock-ladder > p,
+.stock-size-prices > p {
+  color: var(--neutral-550);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.stock-step {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  width: 100%;
+}
+.stock-step > div:first-child {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  width: 100%;
+  min-height: 60px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: var(--neutral-100);
+}
+.stock-step > div:first-child > span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--neutral-900);
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+/* Two names and their crosses don't fit beside each other. */
+.stock-step > div[data-wide] > span {
+  flex-basis: 100%;
+}
+.stock-step b {
+  font-weight: 600;
+}
+.stock-step i {
+  margin-inline-end: 4px;
+  color: var(--neutral-500);
+  font-style: normal;
+}
+.stock-step > div:first-child input {
+  width: 116px;
+  min-height: 40px;
+  padding: 8px 12px;
+  border: 1px solid var(--neutral-300);
+  border-radius: 8px;
+  color: var(--neutral-900);
+  background: var(--neutral-0);
+  font-size: 15px;
+}
+.stock-step > div:first-child input[data-count] {
+  width: 76px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.stock-step .workspace-icon-button {
+  flex: none;
+}
+.stock-size-prices {
+  display: grid;
+  gap: 10px;
+}
+.stock-size-prices > label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 170px;
+  align-items: center;
+  min-height: 42px;
+  color: var(--neutral-900);
+  overflow-wrap: anywhere;
+}
+.stock-size-prices > label > span:not(.workspace-joined) {
+  padding-inline: 13px;
+  text-align: left;
+}
+.stock-after.stock-size-result {
+  align-self: start;
+}
+.stock-after > .stock-size-sentence {
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.7;
+}
+.stock-after > p {
+  font-size: 14px;
+  line-height: 1.7;
+}
+.stock-after > .stock-after-warning {
+  font-size: 13px;
+}
+.stock-after-warning > svg {
+  display: inline;
+  margin-inline-end: 6px;
+  color: inherit;
+  vertical-align: -2px;
+}
+
+/* The look at every phone before the first size. */
+.stock-turn-on-body {
+  display: grid;
+  gap: 18px;
+  font-size: 14px;
+  line-height: 1.7;
+}
+.stock-turn-on-body > ul {
+  display: grid;
+  gap: 12px;
+  color: var(--neutral-800);
+}
+.stock-turn-on-body > ul > li,
+.stock-phones-hint,
+.stock-phones-wait {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  gap: 12px;
+}
+.stock-turn-on-body svg {
+  width: 20px;
+  height: 20px;
+  margin-block-start: 2px;
+  color: var(--neutral-500);
+}
+.stock-turn-on-body > h3 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-block-end: -10px;
+}
+.stock-turn-on-body > h3 svg {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+}
+.stock-turn-on-body > [role="status"] {
+  display: grid;
+  gap: 12px;
+}
+.stock-phones-wait {
+  padding-block: 14px;
+  color: var(--neutral-600);
+}
+.stock-phones-hint {
+  padding: 12px 14px;
+  border: 1px solid var(--gold-line);
+  border-radius: 10px;
+  color: var(--gold-text);
+  background: var(--gold-surface);
+}
+.stock-phones > li {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  min-height: 58px;
+  padding-block: 8px;
+  border-block-end: 1px solid var(--neutral-200);
+}
+.stock-phones strong {
+  display: block;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.stock-phones small {
+  color: var(--neutral-550);
+  font-size: 13px;
+}
+.stock-phones > li > span {
+  color: var(--neutral-550);
+  font-size: 13px;
+}
+.stock-phones > li[data-act] > span,
+.stock-phones > li[data-act] > svg,
+.stock-phones-hint > svg {
+  color: var(--gold-text);
+}
+.stock-phones > li[data-act] > span {
+  font-weight: 500;
+}
+
+@media (max-width: 639px) {
+  /* That there is no way back stands there on a phone too. */
+  .stock-turn-on .tally-form-line.tally-form-line {
+    display: flex;
+  }
+  .stock-form-first {
+    grid-template-columns: 88px minmax(0, 1fr);
+    gap: 16px;
+  }
+  .stock-form-first > :not(.stock-form-photo) {
+    grid-column: 1 / -1;
+  }
+  .stock-form-first > .stock-form-photo {
+    grid-row: auto;
+  }
+  .stock-form-first > .stock-form-photo + label {
+    grid-column: 2;
+    align-self: center;
+  }
+  .stock-form-photo > button:not(.workspace-button) {
+    width: 88px;
+  }
+  .stock-form-photo .inventory-photo[data-thumbnail="true"] {
+    width: 86px;
+  }
+  .stock-step > div:first-child {
+    padding-inline: 10px;
+  }
+}
+@media (max-width: 379px) {
+  .stock-form-more {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

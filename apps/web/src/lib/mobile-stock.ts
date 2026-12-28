@@ -2,7 +2,15 @@
 // same way to say a quantity, the same sums and the same answer to who may do what.
 export { stockCopy, type StockWord } from "../../../mobile/lib/stock-copy";
 export * from "../../../mobile/lib/stock-text";
-export { catalogOrders, orderCatalog, stockLevel } from "../../../mobile/lib/inventory-view";
+export {
+  catalogOrders,
+  orderCatalog,
+  parsePrice,
+  productSuggestions,
+  stockLevel,
+} from "../../../mobile/lib/inventory-view";
+export { unitSuggestions } from "../../../mobile/lib/inventory-units";
+export * from "../../../mobile/lib/size-ladder";
 export { type CatalogOrder } from "../../../mobile/lib/inventory-view";
 export { stockValue, type StockValue } from "../../../mobile/lib/stock-value";
 export {

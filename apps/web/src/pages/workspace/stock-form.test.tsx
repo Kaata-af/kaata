@@ -1,0 +1,186 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { renderToStaticMarkup } from "react-dom/server";
+import { I18nProvider, type Lang } from "../../lib/i18n";
+import type { InventoryRecord, Movement, Product } from "../../lib/mobile-domain";
+import { stockCopy } from "../../lib/mobile-stock";
+import { WebApiError, type WebSession } from "../../lib/web-auth";
+import type { WebLedger } from "../../lib/web-ledger";
+import { inventoryCopy } from "./inventory-copy";
+import { PhotoNotSaved, saveFailure } from "./stock-save";
+import { StockForm } from "./StockForm";
+import { StockSizes } from "./StockSizes";
+
+const languages: Lang[] = ["en", "fa", "ps"];
+const id = () => crypto.randomUUID();
+const product = (name: string, more: Partial<Product> = {}): Product => ({
+  id: id(),
+  mutation_id: id(),
+  revision: 1,
+  kind: "product",
+  name,
+  currency: "AFN",
+  price_minor: 180_000,
+  cost_minor: 162_000,
+  sku: "101",
+  category: "Food",
+  unit: "carton",
+  opening_milli: 2_000,
+  on_hand_milli: 2_000,
+  low_milli: 1_000,
+  archived: false,
+  status: "saved",
+  ...more,
+});
+const plain = product("Eggs");
+const piece = { id: id(), name: "piece", factor: 1, price_minor: 1_100 };
+const tray = { id: id(), name: "tray", factor: 30 };
+const carton = { id: id(), name: "carton", factor: 180 };
+const sized = product("Eggs", { on_hand_milli: 360_000, sizes: [piece, tray, carton] });
+const rows = (...all: Product[]) =>
+  new Map(all.map((row) => [`product:${row.id}`, row as unknown as InventoryRecord]));
+const sold = (of: Product, size: typeof tray): Movement => ({
+  id: id(),
+  kind: "sale",
+  product_id: of.id,
+  delta_milli: -30_000,
+  source_milli: -1_000,
+  date: "2026-12-27",
+  note: "",
+  size_id: size.id,
+  size: size.name,
+  size_factor: size.factor,
+  status: "saved",
+});
+
+const ledger = (role: string, currencies = ["AFN"]) =>
+  ({
+    role,
+    default_entry_currency: "AFN",
+    enabled_currencies: currencies,
+  }) as unknown as WebLedger;
+const place = {
+  ledger: ledger("owner"),
+  session: {} as WebSession,
+  online: true,
+  canWrite: true,
+  onSaved: () => undefined,
+  onRefresh: () => undefined,
+  onClose: () => undefined,
+};
+const show = (lang: Lang, page: React.ReactNode) =>
+  renderToStaticMarkup(<I18nProvider initial={lang}>{page}</I18nProvider>);
+const form = (lang: Lang, more = {}) =>
+  show(lang, <StockForm {...place} products={[plain]} {...more} />);
+const sizes = (lang: Lang, of: Product, more = {}) =>
+  show(lang, <StockSizes {...place} photo={null} product={of} movements={[]} {...more} />);
+const read = (html: string) =>
+  html
+    .replace(/<[^>]+>/g, " ")
+    .replace(/[\u2066-\u2069\u200e\u200f]/g, "")
+    .replaceAll("&#x27;", "'")
+    .replace(/[\s\u00a0]+/g, " ")
+    .trim();
+const field = (html: string, name: string) =>
+  /value="([^"]*)"/.exec(
+    html.match(/<input[^>]*>/g)?.find((input) => input.includes(`data-field="${name}"`)) ?? "",
+  )?.[1];
+const saves = (html: string) => !/type="submit"[^>]* disabled/.test(html);
+
+test("a new product asks for a name and a price, and the rest can stay empty", () => {
+  for (const lang of languages) {
+    const c = stockCopy[lang];
+    const html = form(lang, { offerSizes: true });
+    const text = read(html);
+    for (const word of [c.name, c.sellingPrice, c.ifYouLike, c.stockNow, c.barcode, c.cartonPiece])
+      assert.ok(text.includes(word), `${lang}: ${word}`);
+    assert.equal(saves(html), false, "a product needs a name");
+  }
+  assert.ok(!read(form("en")).includes(stockCopy.en.sizesNext), "only where sizes can follow");
+});
+
+test("what was looked for in vain is already written", () => {
+  const named = form("en", { seed: { name: "Green pepper" } });
+  assert.equal(field(named, "name"), "Green pepper");
+  assert.equal(saves(named), true, "a name is enough");
+  const code = form("en", { seed: { sku: "8691234567890" } });
+  assert.equal(field(code, "sku"), "8691234567890");
+  assert.equal(field(code, "name"), "");
+});
+
+test("a code that another product has is said before saving", () => {
+  const html = form("en", { seed: { name: "Tea", sku: "101" } });
+  assert.match(read(html), /already in use/);
+  assert.equal(saves(html), false);
+});
+
+test("the unit and the first count of a saved product stay as they were", () => {
+  const html = form("en", { product: plain });
+  const text = read(html);
+  assert.equal(field(html, "price"), "1800");
+  assert.equal(field(html, "cost"), "1620");
+  assert.equal(field(html, "low"), "1");
+  assert.ok(text.includes("Selling price · per carton"));
+  assert.equal(field(html, "opening"), undefined);
+  assert.ok(!text.includes(stockCopy.en.otherUnit));
+  assert.equal(saves(html), false, "nothing was changed yet");
+});
+
+test("a photo that was not saved is sent again, unless somebody else changed it", () => {
+  const lost = saveFailure(new PhotoNotSaved(new TypeError("Failed to fetch")), "en");
+  assert.deepEqual(lost, { text: inventoryCopy.en.photoPartial, unsure: true });
+  const other = new WebApiError("no", 409, "product_photo_changed");
+  assert.deepEqual(saveFailure(new PhotoNotSaved(other), "en"), {
+    text: inventoryCopy.en.photoChanged,
+    unsure: false,
+  });
+});
+
+test("the sizes open with the question that is left, in every language", () => {
+  assert.match(read(sizes("en", plain)), /How many pieces are in 1 carton\?/);
+  for (const lang of languages) {
+    const html = sizes(lang, plain);
+    assert.match(html, /data-count/);
+    assert.equal(saves(html), false);
+    assert.doesNotMatch(read(html), /[۰-۹٠-٩]/, "all counts have English digits");
+  }
+});
+
+test("a size that was sold keeps its number, and the smallest can't go", () => {
+  const html = sizes("en", sized, { movements: [sold(sized, tray)] });
+  const text = read(html);
+  assert.match(text, /1 carton = 6 trays = 180 pieces/);
+  assert.match(text, /Your stock: 2 cartons/);
+  assert.ok(text.includes(stockCopy.en.counted));
+  assert.doesNotMatch(html, /data-count/, "no number can be typed");
+  assert.match(html, /aria-label="Remove [^"]*tray/);
+  assert.doesNotMatch(html, /aria-label="Remove [^"]*(piece|carton)/);
+});
+
+test("only the owner gives a kaata its first size", () => {
+  const staff = { ledger: ledger("manager"), members: [{ role: "owner", name: "Karim" }] };
+  const asked = read(sizes("en", plain, { ...staff, records: rows(plain) }));
+  assert.ok(asked.includes(stockCopy.en.askOwnerTitle));
+  assert.match(asked, /Ask Karim to set up/);
+  const later = sizes("en", plain, { ...staff, records: rows(plain, sized) });
+  assert.match(later, /data-count/, "after that everybody who manages goods can");
+});
+
+test("a change in a size that is gone is named instead of a save that fails", () => {
+  const adjustment = {
+    kind: "adjustment",
+    id: id(),
+    mutation_id: id(),
+    revision: 1,
+    product_id: plain.id,
+    delta_milli: 1_000,
+    date: "2026-12-27",
+    note: "",
+    size_id: id(),
+    size: "tray",
+    size_factor: 30,
+  } as unknown as InventoryRecord;
+  const html = sizes("en", plain, { records: new Map([["adjustment:x", adjustment]]) });
+  assert.match(read(html), /was written in a size that is gone/);
+  assert.equal(saves(html), false);
+});

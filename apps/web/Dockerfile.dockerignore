@@ -29,6 +29,7 @@
 !apps/mobile/lib/sale-bill.ts
 !apps/mobile/lib/inventory-trade.ts
 !apps/mobile/lib/stock-correct.ts
+!apps/mobile/lib/size-ladder.ts
 !apps/mobile/lib/stock-copy.ts
 !apps/mobile/lib/stock-text.ts
 !apps/mobile/lib/stock-value.ts

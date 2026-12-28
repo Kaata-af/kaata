@@ -1,6 +1,6 @@
 // The small pieces that every page of the new Inventory is made of.
 import { Minus, Plus } from "lucide-react";
-import { useLayoutEffect, useId, useRef, useState } from "react";
+import { useLayoutEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useI18n } from "../../lib/i18n";
 import {
   metalUnitLabel,
@@ -124,6 +124,87 @@ export function Stepper({
   );
 }
 
+/** One of a few words, or an own one that is typed below them. */
+export function Chips({
+  label,
+  options,
+  value,
+  other,
+  own,
+  onChoose,
+  children,
+}: {
+  label: string;
+  options: readonly string[];
+  value?: string;
+  /** The last chip, for a word that is not among them. */
+  other?: string;
+  own?: boolean;
+  /** Nothing for an own word. */
+  onChoose: (value: string | null) => void;
+  children?: ReactNode;
+}) {
+  const id = useId();
+  return (
+    <div className="word-chips" role="radiogroup" aria-labelledby={id}>
+      <span id={id}>{label}</span>
+      <div>
+        {options.map((option) => (
+          <label key={option} className="workspace-chip">
+            <input
+              type="radio"
+              name={id}
+              checked={!own && option === value}
+              onChange={() => onChoose(option)}
+            />
+            <bdi>{option}</bdi>
+          </label>
+        ))}
+        {other && (
+          <label className="workspace-chip">
+            <input type="radio" name={id} checked={!!own} onChange={() => onChoose(null)} />
+            {other}
+          </label>
+        )}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+/** A small window over the page. */
+export function StockDialog({
+  titleId,
+  busy,
+  onClose,
+  children,
+}: {
+  titleId: string;
+  busy?: boolean;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const element = dialog.current;
+    element?.showModal();
+    return () => element?.close();
+  }, []);
+  return (
+    <dialog
+      ref={dialog}
+      className="workspace-dialog"
+      aria-labelledby={titleId}
+      onCancel={(event) => {
+        event.preventDefault();
+        if (!busy) onClose();
+      }}
+    >
+      {children}
+    </dialog>
+  );
+}
+
 /** One question over the page. What went wrong is said in it, and it stays open. */
 export function StockQuestion({
   question,
@@ -139,34 +220,27 @@ export function StockQuestion({
 }) {
   const words = useTallyWords();
   const id = useId();
-  const dialog = useRef<HTMLDialogElement>(null);
+  const here = useRef(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   useLayoutEffect(() => {
-    const element = dialog.current;
-    element?.showModal();
-    return () => element?.close();
+    here.current = true;
+    return () => {
+      here.current = false;
+    };
   }, []);
   async function answer() {
     if (busy) return;
     setBusy(true);
     setError("");
     const refused = await onAnswer();
-    if (!dialog.current) return;
+    if (!here.current) return;
     if (refused === undefined) return onClose();
     setError(refused);
     setBusy(false);
   }
   return (
-    <dialog
-      ref={dialog}
-      className="workspace-dialog"
-      aria-labelledby={id}
-      onCancel={(event) => {
-        event.preventDefault();
-        if (!busy) onClose();
-      }}
-    >
+    <StockDialog titleId={id} busy={busy} onClose={onClose}>
       <QuestionStep
         titleId={id}
         question={question}
@@ -177,6 +251,6 @@ export function StockQuestion({
         onKeep={onClose}
         onConfirm={() => void answer()}
       />
-    </dialog>
+    </StockDialog>
   );
 }

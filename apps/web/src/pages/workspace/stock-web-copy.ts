@@ -15,6 +15,9 @@ const words = {
     "That is too much of this product for one bill.",
     "د دې توکي اندازه په بل کې ډېره زیاتېږي.",
   ],
+  you: ["شما", "You", "تاسو"],
+  member: ["عضو کاتا", "Kaata member", "د کاټې غړی"],
+  notNow: ["حالا نه", "Not now", "اوس نه"],
 } as const;
 
 type Copy = Record<keyof typeof words, string>;

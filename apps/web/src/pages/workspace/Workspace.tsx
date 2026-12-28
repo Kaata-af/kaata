@@ -1837,6 +1837,7 @@ export default function LedgerWorkspace({
               key={selectedScope + transactionAccessAllowed + inventorySeat}
               page={activeSection}
               ledger={ledger}
+              members={selectedVault?.members}
               online={online}
               canWrite={canRecord}
               refreshVersion={sharedRefreshVersion}

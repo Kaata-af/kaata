@@ -23,6 +23,7 @@ import {
   parseQuantity,
   productSearch,
   sameProductCode,
+  soughtProduct,
   stockProblem,
   suggestPriceMinor,
   type Product,
@@ -41,6 +42,7 @@ import { ReportLoading } from "./ReportControls";
 import { addToSale, typeQuantity, type WebSale } from "./stock-sale";
 import { stockWebCopy } from "./stock-web-copy";
 import { StockBill, StockBillSheet, type LineShown } from "./StockBill";
+import { StockEditor, type StockTask } from "./StockEditor";
 import type { StockPageProps } from "./StockPage";
 import { numberText, PriceTag, StockLeft, StockMoney, Stepper, useStockWords } from "./StockParts";
 import { useTallyWords } from "./tally-words";
@@ -155,6 +157,7 @@ function Selling({
   onCheckout,
   onDenied,
   handed,
+  members,
   onTaken,
   onHand,
   stock,
@@ -203,6 +206,7 @@ function Selling({
   const [unfolded, setUnfolded] = useState<string>();
   const [sheet, setSheet] = useState(false);
   const [line, setLine] = useState<LineShown>();
+  const [task, setTask] = useState<StockTask>();
 
   const goods = useMemo(
     () => orderCatalog(products.filter(onBill), inventory.view!.movements, "nameAsc", pins),
@@ -376,7 +380,9 @@ function Selling({
       type="button"
       className="workspace-button primary"
       disabled={!canManage && !locked.manage}
-      onClick={() => (locked.manage ? gold() : onHand({ add: true }))}
+      onClick={() =>
+        locked.manage ? gold() : setTask({ kind: "add", ...soughtProduct(query.trim()) })
+      }
     >
       <Icon name="plus" />
       {c.addProduct}
@@ -669,6 +675,19 @@ function Selling({
         >
           {billPane}
         </StockBillSheet>
+      )}
+      {task && (
+        <StockEditor
+          {...{ task, stock, ledger, members, online, photo }}
+          onTask={setTask}
+          onSaved={(record) => {
+            // It stands alone in the list now, so Enter sells it.
+            if (record.kind !== "product") return;
+            setCategory("");
+            setQuery(record.sku || record.name);
+            window.setTimeout(() => searchField()?.focus());
+          }}
+        />
       )}
     </>
   );

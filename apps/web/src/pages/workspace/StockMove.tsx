@@ -1,7 +1,7 @@
 // Buying more of one product, and putting its stock right. Both show beside the fields what
 // will be there afterwards, so nothing is asked about again.
 import { ArrowLeft, ArrowRight } from "lucide-react";
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   convertMilli,
   metalUnitLabel,
@@ -41,7 +41,7 @@ import { workspaceCopy } from "./copy";
 import { DateField } from "./DateField";
 import { priceText } from "./inventory-list";
 import { localDateValue } from "./model";
-import { numberText, StockLeft, StockMoney, Stepper, useStockWords } from "./StockParts";
+import { Chips, numberText, StockLeft, StockMoney, Stepper, useStockWords } from "./StockParts";
 import { TallyDialog, type FormLine } from "./TallyFields";
 import { useTallyWords } from "./tally-words";
 import { transactionsCopy } from "./transactions-copy";
@@ -248,7 +248,6 @@ export function StockCorrect({
   const { c, lang } = useStockWords();
   const w = workspaceCopy[lang];
   const copy = catalogCopy[lang];
-  const id = useId();
   const [today] = useState(localDateValue);
   const [way, setWay] = useState<CorrectWay>("count");
   // Until somebody writes, the count follows what Kaata has.
@@ -388,38 +387,18 @@ export function StockCorrect({
               focus
               onChange={clean(setQuantity)}
             />
-            <div className="stock-move-reasons" role="radiogroup" aria-labelledby={`${id}-reason`}>
-              <span id={`${id}-reason`}>{c.reason}</span>
-              <div>
-                {reasons[way].map((key) => (
-                  <label key={key} className="workspace-chip">
-                    <input
-                      type="radio"
-                      name={`${id}-reason`}
-                      checked={!own && reason === c[key]}
-                      onChange={() => {
-                        setError("");
-                        setOwn(false);
-                        setReason(c[key]);
-                      }}
-                    />
-                    {c[key]}
-                  </label>
-                ))}
-                <label className="workspace-chip">
-                  <input
-                    type="radio"
-                    name={`${id}-reason`}
-                    checked={own}
-                    onChange={() => {
-                      setError("");
-                      setOwn(true);
-                      setReason("");
-                    }}
-                  />
-                  {c.otherReason}
-                </label>
-              </div>
+            <Chips
+              label={c.reason}
+              options={reasons[way].map((key) => c[key])}
+              value={own ? undefined : reason}
+              other={c.otherReason}
+              own={own}
+              onChoose={(value) => {
+                setError("");
+                setOwn(value === null);
+                setReason(value ?? "");
+              }}
+            >
               {own && (
                 <input
                   autoFocus
@@ -432,7 +411,7 @@ export function StockCorrect({
                   onChange={(event) => clean(setReason)(event.currentTarget.value)}
                 />
               )}
-            </div>
+            </Chips>
           </>
         )}
         <div className="stock-move-pair">
@@ -448,16 +427,20 @@ export function StockCorrect({
   );
 }
 
-function Fields({
+/** One product at the top, and below it what can be filled in. */
+export function Fields({
   locked,
   product,
   photo,
+  about = <StockLeft product={product} />,
   children,
 }: {
   /** It may be saved already, so nothing of it can change any more. */
   locked: boolean;
   product: Product;
   photo: ReactNode;
+  /** The line below its name. */
+  about?: ReactNode;
   children: ReactNode;
 }) {
   return (
@@ -468,7 +451,7 @@ function Fields({
           <strong>
             <bdi>{product.name}</bdi>
           </strong>
-          <StockLeft product={product} />
+          {about}
         </div>
       </div>
       {children}
