@@ -1295,7 +1295,8 @@ async function main() {
     CREATE TABLE tab_links(tab_id,vault_id);
     CREATE TABLE tab_outbox(id,vault_id,op);
     CREATE TABLE tab_failed_ops(id,vault_id,op);`);
-  sql.exec("CREATE TABLE app_meta(key TEXT PRIMARY KEY,value TEXT)");
+  sql.exec(`CREATE TABLE app_meta(key TEXT PRIMARY KEY,value TEXT);
+    CREATE TABLE vaults(id TEXT PRIMARY KEY,legacy_currency TEXT);`);
   const db = {
     runAsync: async (query: string, ...args: SQLInputValue[]) => sql.prepare(query).run(...args),
     getFirstAsync: async (query: string, ...args: SQLInputValue[]) =>
@@ -1413,6 +1414,7 @@ async function main() {
     cursors: number[];
   } | undefined;
   const undoBodies: string[] = [];
+  const sentHeaders: Headers[] = [];
   const sync = compileUI(
     "../transaction-sync",
     {
@@ -1481,6 +1483,7 @@ async function main() {
         }
         const endpoint = "https://fixture.invalid/v1/vaults/" + vault + "/transactions";
         assert.ok(url.startsWith(endpoint));
+        sentHeaders.push(new Headers(init.headers));
         if (init.method === "GET") {
           if (edgeBlocked === "transactions") return new Response("Forbidden", { status: 403 });
           if (forbidden)
@@ -1528,9 +1531,17 @@ async function main() {
     await write(sale);
     stockDenied = true;
     await assert.rejects(sync.syncTransactions(vault), /lost reply/);
+    // Before recovery creates the book row, a request can still reach the
+    // server. Never guess a legacy currency or a reviewed switch version.
+    assert.equal(puts, 1);
+    assert.equal(sentHeaders.at(-1)?.get("X-Kaata-Rial-Toman"), "1");
+    assert.equal(sentHeaders.at(-1)?.has("X-Kaata-Legacy-Currency"), false);
+    assert.equal(sentHeaders.at(-1)?.has("X-Kaata-Book-Version"), false);
+    sql.prepare("INSERT INTO vaults VALUES (?,?)").run(vault, "AFN");
     stockDenied = false;
     await write({ ...sale, amount_minor: 60 }, (await rows())[0]);
     await sync.syncTransactions(vault);
+    assert.equal(sentHeaders.at(-1)?.get("X-Kaata-Legacy-Currency"), "AFN");
     const [saved] = await rows();
     assert.equal(puts, 2, "only create and its following edit are sent");
     assert.equal(saved.status, "saved");
