@@ -15,7 +15,12 @@ assert.ok(names.includes(note) && names.at(-1) !== note);
 let connection: unknown;
 const { initDb } = compile(source, (name) => {
   if (name === "./db-tx") return { changeDatabaseSchema: (work: (db: unknown) => Promise<void>) => work(connection) };
-  if (name === "./db-health") return health;
+  // This fixture provides just the columns used by the notes upgrade.
+  if (name === "./db-health") return {
+    ...health,
+    checkedMigrations: async (db: any) =>
+      new Set((await db.getAllAsync("SELECT name FROM schema_migrations")).map((row: { name: string }) => row.name)),
+  };
   if (name === "./deletion-undo-state") return require("../deletion-undo-state");
   if (name === "./tabs/history") return require("../tabs/history");
   if (name === "./tabs/direction") return require("../tabs/direction");

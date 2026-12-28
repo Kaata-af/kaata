@@ -27,27 +27,55 @@ import type { SQLiteDatabase } from "expo-sqlite";
 export const MIGRATION_001 = "001_v0_to_users_relationships";
 export class IncompleteSchemaError extends Error {}
 
-// A competing transaction could roll back all four CREATEs but let the
-// migration markers commit afterwards. A restored file has the same shape,
-// regardless of its install or sign-in. No repair for a partial ledger.
-export async function interruptedBootstrap(db: SQLiteDatabase): Promise<boolean> {
-  const schema = await db.getFirstAsync<{ core: number }>(
-    `SELECT (SELECT count(*) FROM sqlite_master WHERE type='table' AND
-        name IN ('users','shop_profile','relationships','entries')) AS core
-       FROM sqlite_master WHERE type='table' AND name='schema_migrations'`,
-  );
-  if (!schema || schema.core === 4) return false;
-  const marker = await db.getFirstAsync("SELECT 1 FROM schema_migrations WHERE name=?", MIGRATION_001);
-  if (!marker) return false;
-  const unsafe = new IncompleteSchemaError("Initial migration is recorded but ledger tables are missing");
-  if (schema.core !== 0) throw unsafe;
+// A failed BEGIN on the old shared connection could roll back part of any
+// migration and leave its stamp. Inspect the catalog before any boot writes.
+// Return the exact marker set for this migration run, or null for an empty
+// interrupted bootstrap. A database with any data must never enter recovery.
+export async function checkedMigrations(db: SQLiteDatabase): Promise<Set<string> | null> {
+  if (!(await db.getFirstAsync("SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_migrations'")))
+    return new Set();
+  const rows = await db.getAllAsync<{ name: string }>("SELECT name FROM schema_migrations");
+  const applied = new Set(rows.map((row) => row.name));
+  if (!applied.has(MIGRATION_001)) return applied;
+  const { missingSchemaObject } = require("./db-schema") as typeof import("./db-schema");
+  if (!(await missingSchemaObject(db, [...applied]))) return applied;
+  await emptyBootstrapTables(db);
+  return null;
+}
+
+const quoted = (name: string) => '"' + name.replace(/"/g, '""') + '"';
+
+async function emptyBootstrapTables(db: SQLiteDatabase) {
   const tables = await db.getAllAsync<{ name: string }>(
-    "SELECT name FROM sqlite_master WHERE type='table' AND name NOT IN ('app_meta','schema_migrations')",
+    `SELECT name FROM sqlite_master WHERE type='table' AND substr(name,1,7)<>'sqlite_'
+      AND name NOT IN ('app_meta','schema_migrations')`,
   );
+  // Even one row in a table unknown to this version vetoes the repair. On a
+  // blank phone 007 creates no vault, 006 no events and 018 writes only metadata.
   for (const { name } of tables) {
-    if (await db.getFirstAsync(`SELECT 1 FROM "${name.replace(/"/g, '""')}" LIMIT 1`)) throw unsafe;
+    if (await db.getFirstAsync(`SELECT 1 FROM ${quoted(name)} LIMIT 1`))
+      throw new IncompleteSchemaError("Recorded migration is missing database objects");
   }
-  return true;
+  return tables;
+}
+
+// Only the private migration connection can call this. Check the proof again
+// inside the transaction. A concurrent write invalidates our read snapshot.
+export async function rebuildEmptyBootstrap(db: SQLiteDatabase) {
+  // SQLite checks foreign keys even for DROP on an empty child whose
+  // parent is already missing. This connection is private to the rebuild.
+  await db.execAsync("PRAGMA foreign_keys=OFF");
+  try {
+    await db.withTransactionAsync(async () => {
+      const tables = await emptyBootstrapTables(db);
+      if ((await runQuickCheck(db)) !== "ok")
+        throw new IncompleteSchemaError("Database integrity check failed before rebuild");
+      for (const { name } of tables) await db.execAsync(`DROP TABLE ${quoted(name)}`);
+      await db.execAsync("DROP TABLE IF EXISTS schema_migrations");
+    });
+  } finally {
+    await db.execAsync("PRAGMA foreign_keys=ON");
+  }
 }
 
 /** Thrown when the database is damaged badly enough that the ledger can't be

@@ -41,7 +41,7 @@ import {
   type OccurrencePosting,
 } from "./event-log";
 import { requestImmediateCheckIn } from "./checkin-trigger";
-import { assertLedgerReadable, interruptedBootstrap, MIGRATION_001 } from "./db-health";
+import { assertLedgerReadable, checkedMigrations, MIGRATION_001, rebuildEmptyBootstrap } from "./db-health";
 import { deleteLocalBackups } from "./db-backup";
 import { resolveAccountIdCandidates } from "./effective-account";
 import { normalizePhone } from "./phone";
@@ -281,6 +281,21 @@ export function initDb(opts: { installId?: string } = {}): Promise<void> {
 // Every migration and helper must use this connection. Calling getDb() from
 // here would wait for our own schema barrier.
 async function migrateDatabase(db: SQLite.SQLiteDatabase, opts: { installId?: string }) {
+  // A missing dependency can also surface in a migration before it appears
+  // in the catalog contract. Attempt at most one rebuild per boot.
+  const applied = await checkedMigrations(db);
+  if (applied) {
+    try {
+      return await runMigrations(db, opts, applied);
+    } catch (error) {
+      if (!/no such (table|column|index|trigger):|has no column named /i.test(String(error))) throw error;
+    }
+  }
+  await rebuildEmptyBootstrap(db);
+  await runMigrations(db, opts, new Set());
+}
+
+async function runMigrations(db: SQLite.SQLiteDatabase, opts: { installId?: string }, applied: Set<string>) {
   // Connection PRAGMAs now live in getDb() so EVERY handle gets them, not just
   // the foreground boot's (see db-tx.ts CONNECTION_PRAGMAS).
   //
@@ -297,10 +312,8 @@ async function migrateDatabase(db: SQLite.SQLiteDatabase, opts: { installId?: st
   // safe because it is not the only detector: _layout.tsx reclassifies any
   // DB-stage boot failure that SQLite calls corruption into the same recovery
   // screen, so real damage still surfaces on the query that trips over it.
-  const interrupted = await interruptedBootstrap(db);
-  const integrityChecked = interrupted || await integrityCheckDue(db);
+  const integrityChecked = await integrityCheckDue(db);
   const integrityWarning = integrityChecked ? await assertLedgerReadable(db) : null;
-  if (interrupted && integrityWarning) throw new Error("Database integrity check failed before rebuild");
   if (integrityWarning) {
     console.warn("[init] database reports damage but the ledger reads:", integrityWarning);
     void import("./crash-report")
@@ -313,13 +326,6 @@ async function migrateDatabase(db: SQLite.SQLiteDatabase, opts: { installId?: st
         }),
       )
       .catch(() => {});
-  }
-  if (interrupted) {
-    // Recheck inside the transaction. A competing writer either wins before
-    // the check, or makes this transaction fail rather than erase its work.
-    await db.withTransactionAsync(async () => {
-      if (await interruptedBootstrap(db)) await db.runAsync("DELETE FROM schema_migrations");
-    });
   }
   await db.execAsync(`
     CREATE TABLE IF NOT EXISTS app_meta (
@@ -345,10 +351,6 @@ async function migrateDatabase(db: SQLite.SQLiteDatabase, opts: { installId?: st
       .catch(() => {});
   }
 
-  // Read exact names once so gaps in older backups still get their upgrades.
-  // Keep this snapshot local to each initDb call for resets, restores and retries.
-  const markers = await db.getAllAsync<{ name: string }>("SELECT name FROM schema_migrations");
-  const applied = new Set(markers.map((row) => row.name));
   if (!applied.has(MIGRATION_001)) {
     try {
       await runMigration001(db);

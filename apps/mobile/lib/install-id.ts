@@ -2,7 +2,7 @@ import * as Crypto from "expo-crypto";
 import type { SQLiteDatabase } from "expo-sqlite";
 import { getAppMeta } from "./db";
 import { getDb } from "./db-tx";
-import { interruptedBootstrap } from "./db-health";
+import { checkedMigrations } from "./db-health";
 
 // On a brand-new install the first time the app cold-starts, we mint the
 // install_id AND record the wall-clock install timestamp from the device.
@@ -29,21 +29,22 @@ export async function ensureInstallId(preallocatedId?: string): Promise<string> 
 
 // During a reset the schema owner already holds the migration connection.
 export async function ensureInstallIdOn(db: SQLiteDatabase, preallocatedId?: string): Promise<string> {
-  // This runs before initDb, including on a system-restored file with no
-  // install ID. Refuse a partial, populated ledger before even writing metadata.
-  await interruptedBootstrap(db);
+  const readInstallId = () =>
+    db.getFirstAsync<{ value: string }>("SELECT value FROM app_meta WHERE key = 'install_id'");
+  // Normal requests only read the ID. initDb checks the schema once at boot.
+  if (preallocatedId === undefined &&
+      await db.getFirstAsync("SELECT 1 FROM sqlite_master WHERE type='table' AND name='app_meta'")) {
+    const existing = await readInstallId();
+    if (existing?.value) return existing.value;
+  }
+  // A system-restored copy might have no ID. Check before writing metadata.
+  await checkedMigrations(db);
   await db.execAsync(`
     CREATE TABLE IF NOT EXISTS app_meta (
       key TEXT PRIMARY KEY,
       value TEXT NOT NULL
     );
   `);
-  const readInstallId = () =>
-    db.getFirstAsync<{ value: string }>("SELECT value FROM app_meta WHERE key = 'install_id'");
-  if (preallocatedId === undefined) {
-    const existing = await readInstallId();
-    if (existing?.value) return existing.value;
-  }
   const id = preallocatedId ?? newInstallId();
   // An ordinary boot and a background task can race to initialize app_meta.
   // Only the ID already authorized by the server can replace an existing one
