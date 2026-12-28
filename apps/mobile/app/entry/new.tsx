@@ -896,7 +896,7 @@ export default function EntryFormScreen() {
       // visible when the customer's page comes back, filters or not.
       if (saved.admission_status !== "refused" && isCurrent(attempt)) {
         setCurrentCurrency(currency);
-        await noteSavedEntry(attempt.personId, saved.entry_id, {
+        void noteSavedEntry(attempt.personId, saved.entry_id, {
           accountId: attempt.accountId,
           vaultId,
         });

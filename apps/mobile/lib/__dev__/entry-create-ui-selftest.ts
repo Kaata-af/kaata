@@ -4404,9 +4404,9 @@ async function main() {
     customerRead = deferred<void>();
     const saving = f.button().props.onPress();
     await f.flush();
-    assert.deepEqual(f.routes, [], "keep the form up until the customer's ledger is ready");
+    assert.deepEqual(f.routes, ["back"], "close after commit, even while the customer read is stalled");
     assert.deepEqual(f.writes[0][4].inventory, { stock: f.stockDraft.lines });
-    assert.equal(f.notices.length, 0, "no product toast on an unfinished page");
+    assert.deepEqual(f.notices, [["entry.saved", "success"]]);
     assert.deepEqual(savedNotes, [["customer", "entry"]]);
     customerRead.resolve();
     customerRead = undefined;

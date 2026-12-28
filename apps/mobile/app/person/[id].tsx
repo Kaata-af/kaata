@@ -712,7 +712,8 @@ export default function PersonDetailScreen() {
   // The row that was tapped, and what this page showed the last time while that row
   // still says the same. Both are only for the first frame; load() reads everything.
   const [first] = useState(() => {
-    const row = firstPerson(id);
+    const pending = activeVaultId && peekSavedEntry(id, { accountId: customerAccount, vaultId: activeVaultId });
+    const row = pending ? null : firstPerson(id);
     return { row, visit: lastVisit<CustomerPage>(flowScope, row) };
   });
   const [details, setDetails] = useState<CustomerDetails | null>(first.visit?.details ?? null);
@@ -1085,8 +1086,8 @@ export default function PersonDetailScreen() {
     : person
       ? personSharedAccountStatus(person, invitationNow)
       : "none";
-  // Reading the ledger only schedules React updates. The form must still
-  // cover this page until the new balances and rows have committed together.
+  // Edits and deletions on this page wait for the rows to commit together.
+  // A new entry on a separate route only invalidates the hidden page.
   const [commit, setCommit] = useState(0);
   const waitingForPage = useRef(new Map<number, () => void>());
   const nextCommit = useRef(0);
@@ -2607,7 +2608,6 @@ export default function PersonDetailScreen() {
       setLinkRelation(relationshipId);
       // Reveal a newly saved tally even if the previous filter would hide it. It is
       // drawn open, with Edit and Delete under it: this is when a mistake is noticed.
-      // The page can load while the form still covers it, and is ready when it leaves.
       const savedScope = vault ? { accountId: account, vaultId: vault } : undefined;
       const saved = peekSavedEntry(id, savedScope);
       const written = saved && list.find((entry) => entry.id === saved);
@@ -2753,7 +2753,16 @@ export default function PersonDetailScreen() {
   useEffect(() => {
     if (!id || !activeVaultId) return;
     const scope = { accountId: customerAccount, vaultId: activeVaultId };
-    return onCustomerSaved(id, scope, loadLatest);
+    return onCustomerSaved(id, scope, async () => {
+      if (focused.current) return loadLatest();
+      // Discard even a read that started before the commit. Until the focus
+      // read succeeds, show the loading state with no balance or row actions.
+      loadGeneration.current++;
+      setLoaded(false);
+      setLoadFailed(false);
+      setPerson(null);
+      setFlowHistory(null);
+    });
   }, [id, activeVaultId, customerAccount, loadLatest]);
 
   const focused = useRef(false);
@@ -2879,7 +2888,7 @@ export default function PersonDetailScreen() {
 
   // Live refresh: re-load when a sync applies events for the active vault, so a
   // remote entry/payment for this person appears without navigating away/back.
-  useLedgerRefresh(getActiveVaultIdSyncMaybe(), load);
+  useLedgerRefresh(getActiveVaultIdSyncMaybe(), load, pageFocused);
 
   function deleteSelectedTallies() {
     if (selectionBusyRef.current || !searchIsCurrent() || !selecting) return;

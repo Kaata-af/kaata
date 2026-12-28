@@ -14,7 +14,7 @@ const pages = new Map<() => Promise<unknown>, string>();
 const key = (personId: string, { accountId, vaultId }: Customer) =>
   JSON.stringify([accountId, vaultId, personId]);
 
-/** The form covers a mounted page. Read its actual ledger before uncovering it. */
+/** Hidden pages invalidate their snapshot. Visible edits can await their refresh. */
 export function onCustomerSaved(
   personId: string,
   scope: Customer,

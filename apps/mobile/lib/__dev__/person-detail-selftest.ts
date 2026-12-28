@@ -2071,7 +2071,7 @@ async function tallyButtonsTests() {
     entries = list;
   };
 
-  // The first tally must be visible before the covered page regains focus.
+  // A covered customer waits for focus. The stale rows must not be actionable.
   fixture();
   const written = entries.find((item) => item.id === "new-rice")!;
   entries = [];
@@ -2085,12 +2085,17 @@ async function tallyButtonsTests() {
   await flush();
   assert.equal(tallies().length, 0, "another kaata cannot refresh the page");
   justSaved = written.id;
-  const saving = recent.noteSavedEntry(params.id, written.id, { accountId, vaultId });
-  void ledgerRefresh();
+  const beforeSave = entryReads.length;
+  recent.noteSavedEntry(params.id, written.id, { accountId, vaultId });
   await flush();
-  await saving;
-  assert.ok(row(written.id)?.props.openRequestKey, "open before refocus");
-  assert.equal(justSaved, written.id, "the covered read leaves the offer for focus");
+  assert.equal(entryReads.length, beforeSave, "no reload behind the form");
+  assert.equal(find("CustomerBalanceCarousel"), undefined);
+  assert.equal(byTestId("customer-actions"), undefined);
+  refocus();
+  await flush();
+  assert.equal(entryReads.length, beforeSave + 1);
+  assert.ok(row(written.id)?.props.openRequestKey, "open on refocus");
+  assert.equal(justSaved, null);
   assert.equal(find("CustomerBalanceCarousel")!.props.saved.currency, "AFN");
   unmount();
   justSaved = null;
@@ -6717,6 +6722,9 @@ async function main() {
     .noteSavedEntry(params.id, "rice", { accountId, vaultId });
   await flush();
   await pageReady;
+  assert.equal(find("CustomerBalanceCarousel"), undefined);
+  refocus();
+  await flush();
   assert.equal(find("CustomerBalanceCarousel")!.props.saved.currency, "AFN");
   assert.ok(tallies().find((item) => item.props.entry.id === "rice")?.props.openRequestKey);
   assert.equal(find("CustomerBalanceCarousel")!.props.active, false);
