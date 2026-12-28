@@ -100,7 +100,8 @@ export function useMembersCount(vaultId: string | null, enabled = true): number 
         );
         if (!isCurrent()) return;
         // A closed Members page may not yet know about joins or departures.
-        const gone = confirmedGone(vaultId!);
+        const gone = await confirmedGone(vaultId!);
+        if (!isCurrent()) return;
         const present = rows.filter((row) => row.accepted_at !== gone[row.account_id]);
         setCount(Math.max(1, present.length));
       } catch {

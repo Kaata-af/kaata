@@ -13,6 +13,7 @@ function fixture() {
   const syncReads: string[] = [];
   let count = 3;
   const missing: Record<string, number> = {};
+  let readMissing = async () => missing;
   let timestamp = Date.now();
   let membersReply = async () => ({ n: count });
   const db = {
@@ -35,7 +36,7 @@ function fixture() {
     {
       react: hooks.react,
       "react-native": { AppState: appState },
-      "./members-store": { confirmedGone: () => missing },
+      "./members-store": { confirmedGone: () => readMissing() },
       "./db-tx": {
         getDb: () => {
           dbCalls++;
@@ -92,6 +93,14 @@ function fixture() {
       return () => {
         dbReply = async () => db;
         pending.resolve(db);
+      };
+    },
+    holdMissing() {
+      const pending = deferred<Record<string, number>>();
+      readMissing = () => pending.promise;
+      return () => {
+        readMissing = async () => missing;
+        pending.resolve({ "member-1": 2 });
       };
     },
     holdMembers() {
@@ -231,6 +240,15 @@ async function main() {
   finishOldVault(99);
   await settleUI();
   assert.equal(race.render().count, 8, "old vault replies never replace the current vault's count");
+  const finishMissing = race.holdMissing();
+  race.tick(15_000);
+  await settleUI();
+  race.changeState("background");
+  finishMissing();
+  await settleUI();
+  assert.equal(race.render().count, 8, "ignore saved omissions that arrived after backgrounding");
+  race.changeState("active");
+  await settleUI();
   const finishUnmounted = race.holdMembers();
   race.tick(15_000);
   await settleUI();

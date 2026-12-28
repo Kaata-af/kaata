@@ -198,11 +198,25 @@ export function listedMemberCount(vaultId: string): number | null {
 }
 
 /** Only these specific admissions were missing from the owner's server list. */
-export function confirmedGone(vaultId: string): Readonly<Record<string, number>> {
-  const page = peekMembers();
-  return page?.vaultId === vaultId && page.myRole === "owner" &&
-    raw?.accountId && getSessionAccountIdSync() === raw.accountId
-    ? raw.seen.missing : {};
+export async function confirmedGone(vaultId: string): Promise<Readonly<Record<string, number>>> {
+  const viewer = getSessionAccountIdSync();
+  if (!viewer || getActiveVaultIdSyncMaybe() !== vaultId) return {};
+  const identity = membersIdentity();
+  // Profile can open before Members has ever loaded in this process. Read
+  // just its saved list, without starting a roster refresh or loading profiles.
+  const cached = () => {
+    const page = peekMembers();
+    if (page?.vaultId !== vaultId || !raw) return null;
+    return page.myRole === "owner" && raw.accountId === viewer ? raw.seen.missing : {};
+  };
+  const known = cached();
+  if (known) return known;
+  const seen = parseSeen(await getAppMeta(seenKey(viewer, vaultId)));
+  if (!seen.missing || !Object.keys(seen.missing).length) return {};
+  const [account, role] = await Promise.all([getAppMeta("account_id"), readVaultRole(vaultId, viewer)]);
+  if (account !== viewer || role !== "owner" || membersIdentity() !== identity ||
+      getActiveVaultIdSyncMaybe() !== vaultId) return {};
+  return cached() ?? seen.missing;
 }
 
 export function clearMembers(): void {
