@@ -84,6 +84,8 @@ type Review = {
   to: TransferAccount;
   after: { from: number; to: number };
   warning: boolean;
+  /** The side whose balance goes to the other one. */
+  moved?: Side;
 };
 
 // Do not silently confirm a changed balance or a renamed customer. Activity
@@ -113,7 +115,7 @@ function CustomerTransfer() {
   // Again after an undone transfer, or the other way round: filled in once, and
   // from then on it is a draft like any other.
   const [filled] = useState(() => readTransferFill(params));
-  const { conversion } = filled;
+  const { conversion, moving } = filled;
   const toast = useToast();
   const locale = getLocale(),
     copy = transferCopy[locale];
@@ -171,9 +173,11 @@ function CustomerTransfer() {
       if (generation.current !== run) return;
       if (!current() || !canCreate) throw new TransferError("access");
       const currencies = conversion ? enabled.filter((code) => !isMetal(code)) : enabled;
+      const held = moving && accounts.find((a) => a.id === params.move)?.balances;
+      const codes = held ? currencies.filter((code) => held[code]) : currencies;
       const defaultCode =
-        [params.currency, getCurrentCurrencyCode()].find((c) => c && currencies.includes(c)) ??
-        currencies[0] ??
+        [params.currency, getCurrentCurrencyCode()].find((c) => c && codes.includes(c)) ??
+        codes[0] ??
         "";
       setFrom((prev) => (prev.currency ? prev : { ...prev, currency: defaultCode }));
       const targetCode = conversion
@@ -189,7 +193,7 @@ function CustomerTransfer() {
       setPicker(null);
       setFailure(e instanceof TransferError ? copy[e.code] : copy.failed);
     }
-  }, [vault, current, params.currency, copy, conversion]);
+  }, [vault, current, params.currency, params.move, copy, conversion, moving]);
 
   useLedgerRefresh(vault, () => {
     if (focused.current && !writing.current) void load();
@@ -259,6 +263,11 @@ function CustomerTransfer() {
   const source = book?.accounts.find((a) => a.id === from.id);
   const destination = book?.accounts.find((a) => a.id === to.id);
   const same = from.currency === to.currency;
+  const open = moving && source && book ? book.currencies.filter((c) => source.balances[c]) : [];
+  const sourceBalance = source?.balances[from.currency] ?? 0;
+  // A customer who owes the shop is relieved by a payment: the first customer
+  // then stands on the second side of the saved pair.
+  const sourceIsPayment = (conversion || moving) && sourceBalance > 0;
   const sent = parseAmountInput(from.text);
   const received = same ? sent : parseAmountInput(to.text);
   const stale = !!review && (!book || !unchanged(review, book));
@@ -276,7 +285,12 @@ function CustomerTransfer() {
 
   function changeCurrency(side: Side, currency: string) {
     setError("");
-    if (side === "from" && currency !== from.currency) {
+    if (moving) {
+      if (currency === from.currency) return;
+      // Both sides keep the same currency. Nothing is converted here.
+      setFrom({ ...from, currency, text: "", currencyChosen: true });
+      setTo({ ...to, currency });
+    } else if (side === "from" && currency !== from.currency) {
       setFrom({ ...from, currency, text: "", currencyChosen: true });
       if (currency === to.currency) setTo({ ...to, text: "" });
     } else if (side === "to" && currency !== to.currency) {
@@ -294,13 +308,13 @@ function CustomerTransfer() {
     if (!sent || !received) return fields.mark(!sent ? "fromAmount" : "toAmount", t("entry.invalidAmount"));
     if (disabledCode) return setError(t("entry.currency.disabled"));
     if (note.trim().length > 420) return setError(copy.noteLimit);
-    const sourceBalance = source.balances[from.currency] ?? 0;
     if (conversion && (same || Math.abs(sourceBalance) < sent)) return fields.mark("fromAmount", copy.convertAmount);
-    const sourceIsPayment = conversion && sourceBalance > 0;
+    if (moving && Math.abs(sourceBalance) < sent) return fields.mark("fromAmount", copy.moveAmount);
+    const [payer, payee] = sourceIsPayment ? [destination, source] : [source, destination];
     const draft: TransferDraft = review?.draft ?? {
       locale,
-      fromId: source.id,
-      toId: destination.id,
+      fromId: payer.id,
+      toId: payee.id,
       fromAmount: sourceIsPayment ? received : sent,
       toAmount: sourceIsPayment ? sent : received,
       fromCurrency: sourceIsPayment ? to.currency : from.currency,
@@ -313,8 +327,8 @@ function CustomerTransfer() {
     try {
       validateTransfer(draft, book.currencies);
       after = transferBalances(
-        source.balances[draft.fromCurrency] ?? 0,
-        destination.balances[draft.toCurrency] ?? 0,
+        payer.balances[draft.fromCurrency] ?? 0,
+        payee.balances[draft.toCurrency] ?? 0,
         draft.fromAmount,
         draft.toAmount,
       );
@@ -332,7 +346,14 @@ function CustomerTransfer() {
       const warning = await transferCreditWarning(session, vault, draft);
       if (!current()) throw new TransferError("access");
       if (!review) {
-        setReview({ draft, from: source, to: destination, after, warning });
+        setReview({
+          draft,
+          from: payer,
+          to: payee,
+          after,
+          warning,
+          ...(moving ? { moved: sourceIsPayment ? "to" : "from" } : {}),
+        });
         return;
       }
       // Re-read on confirmation even if a live refresh hasn't yet reached this screen.
@@ -398,19 +419,22 @@ function CustomerTransfer() {
       );
     }
     const title = outgoing ? copy.chooseFrom : copy.chooseTo;
-    const ink = outgoing ? colors.payText : colors.collectText;
+    // Red goes out and green comes in, also when a debt leaves the first customer.
+    const gives = outgoing !== sourceIsPayment;
+    const ink = gives ? colors.payText : colors.collectText;
+    const fixed = moving && outgoing;
     const reference = customer && customerReference(customer);
     return (
       <View ref={fields.anchor(side)} style={[s.account, !stackFields && row,
         !!fields.field(side).error && { borderWidth: 1, borderColor: colors.danger }]}>
         <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={title}
+          accessibilityRole={fixed ? undefined : "button"}
+          accessibilityLabel={fixed ? copy.from : title}
           accessibilityValue={
             customer ? { text: `${bidiIsolate(customer.name)} · ${reference}` } : undefined
           }
           testID={`transfer-${side}`}
-          disabled={busy}
+          disabled={busy || fixed}
           style={[s.choice, row, !stackFields && s.grow]}
           onPress={() => {
             Keyboard.dismiss();
@@ -420,7 +444,7 @@ function CustomerTransfer() {
           }}
         >
           <Ionicons
-            name={outgoing ? "arrow-up-circle-outline" : "arrow-down-circle-outline"}
+            name={gives ? "arrow-up-circle-outline" : "arrow-down-circle-outline"}
             size={24}
             color={ink}
           />
@@ -434,19 +458,22 @@ function CustomerTransfer() {
               </Text>
             )}
           </View>
-          <Ionicons
-            name={rtl ? "chevron-back" : "chevron-forward"}
-            size={16}
-            color={colors.textSubtle}
-          />
+          {!fixed && (
+            <Ionicons
+              name={rtl ? "chevron-back" : "chevron-forward"}
+              size={16}
+              color={colors.textSubtle}
+            />
+          )}
         </Pressable>
-        {book && hasCurrencyChoice(leg.currency, book.currencies) ? (
+        {book && (!moving || fixed) &&
+        hasCurrencyChoice(leg.currency, moving ? open : book.currencies) ? (
           <CurrencySelector
             value={leg.currency}
             label={`${copy[side]} · ${copy.currency}`}
             onChange={(code) => changeCurrency(side, code)}
             disabled={busy}
-            allowedCurrencies={book.currencies}
+            allowedCurrencies={moving ? open : book.currencies}
             onOpen={Keyboard.dismiss}
           />
         ) : null}
@@ -495,7 +522,7 @@ function CustomerTransfer() {
             ? side === data.draft.exchangeSource
               ? copy.convertFrom
               : copy.convertTo
-            : copy[side]}{" "}
+            : copy[data.moved ? (side === data.moved ? "from" : "to") : side]}{" "}
           · {bidiIsolate(customer.name)}
         </Text>
         <Text style={[s.body, dir]}>{customerReference(customer)}</Text>
@@ -528,9 +555,11 @@ function CustomerTransfer() {
       ? copy.review
       : conversion
         ? copy.convert
-        : copy.title;
-  // What is left to convert, however small.
-  const outstanding = Math.abs(source?.balances[from.currency] ?? 0);
+        : moving
+          ? copy.move
+          : copy.title;
+  // What is left to convert or to move, however small.
+  const outstanding = Math.abs(sourceBalance);
   const rate =
     !same && sent && received ? (
       <Text style={[s.label, dir]}>
@@ -580,6 +609,12 @@ function CustomerTransfer() {
           )
         ) : conversion && (!source || book.currencies.length < 2) ? (
           <EmptyState title={copy.convertUnavailable} isRTL={rtl} icon="swap-horizontal-outline" />
+        ) : moving && !open.length ? (
+          <EmptyState
+            title={source ? copy.moveNothing : copy.moveShared}
+            isRTL={rtl}
+            icon="swap-horizontal-outline"
+          />
         ) : !conversion && book.accounts.length < 2 ? (
           <EmptyState
             title={copy.noAccounts}
@@ -624,6 +659,7 @@ function CustomerTransfer() {
                 // Suggest the customer's default on first selection. Keep any
                 // explicit choice and never relabel an amount already entered.
                 const currency =
+                  !moving &&
                   !leg.currencyChosen &&
                   !leg.text &&
                   !leg.id &&
@@ -671,7 +707,9 @@ function CustomerTransfer() {
             >
               {review ? (
                 <>
-                  {transferSides(review.draft.exchangeSource).map((side) => reviewCard(review, side))}
+                  {transferSides(review.draft.exchangeSource ?? review.moved).map((side) =>
+                    reviewCard(review, side),
+                  )}
                   {rate}
                   <Text style={[s.body, dir]}>
                     {copy.date} · {formatDate(review.draft.occurredAtMs)}
@@ -687,37 +725,48 @@ function CustomerTransfer() {
               ) : (
                 <>
                   <Text style={[s.body, dir]}>
-                    {conversion ? copy.convertHint : copy.intro} {copy.recordOnly}
+                    {conversion
+                      ? copy.convertHint
+                      : moving
+                        ? sourceIsPayment
+                          ? copy.moveDebt
+                          : copy.moveCredit
+                        : copy.intro}{" "}
+                    {copy.recordOnly}
                   </Text>
                   <MoneyPaper tone="neutral" name={`${from.currency}${to.currency}`} style={s.card}>
                     {accountRow("from", from, source)}
                     <View style={[row, s.line]}>
                       <View style={s.divider} />
-                      <Pressable
-                        accessibilityRole="button"
-                        testID="transfer-swap"
-                        disabled={busy}
-                        style={({ pressed }) => [s.swap, row, pressed && s.pressed]}
-                        onPress={() => {
-                          Keyboard.dismiss();
-                          setFrom({ ...to, text: conversion ? "" : same ? from.text : to.text });
-                          setTo({ ...from, text: conversion || same ? "" : from.text });
-                          setError("");
-                        }}
-                      >
-                        <Ionicons
-                          name="swap-vertical-outline"
-                          size={18}
-                          color={colors.textEmphasis}
-                        />
-                        <Text style={s.label}>{conversion ? copy.swapCurrencies : copy.swap}</Text>
-                      </Pressable>
+                      {moving ? (
+                        <Ionicons name="arrow-down" size={18} color={colors.textSubtle} />
+                      ) : (
+                        <Pressable
+                          accessibilityRole="button"
+                          testID="transfer-swap"
+                          disabled={busy}
+                          style={({ pressed }) => [s.swap, row, pressed && s.pressed]}
+                          onPress={() => {
+                            Keyboard.dismiss();
+                            setFrom({ ...to, text: conversion ? "" : same ? from.text : to.text });
+                            setTo({ ...from, text: conversion || same ? "" : from.text });
+                            setError("");
+                          }}
+                        >
+                          <Ionicons
+                            name="swap-vertical-outline"
+                            size={18}
+                            color={colors.textEmphasis}
+                          />
+                          <Text style={s.label}>{conversion ? copy.swapCurrencies : copy.swap}</Text>
+                        </Pressable>
+                      )}
                       <View style={s.divider} />
                     </View>
                     {accountRow("to", to, destination)}
                   </MoneyPaper>
                   {amountField("from", from)}
-                  {conversion && outstanding > 0 && (
+                  {(conversion || moving) && outstanding > 0 && (
                     <Pressable
                       accessibilityRole="button"
                       testID="transfer-convert-all"
@@ -729,9 +778,11 @@ function CustomerTransfer() {
                         setFrom({ ...from, text: String(outstanding) });
                       }}
                     >
-                      <Text style={s.allText}>{copy.convertAll}</Text>
+                      <Text style={s.allText}>{conversion ? copy.convertAll : copy.moveAll}</Text>
                       <Text style={s.body}>
-                        {ltrIsolate(`${formatAmount(outstanding)} ${from.currency}`)}
+                        {ltrIsolate(
+                          `${formatAmount(outstanding)} ${conversion ? from.currency : getCurrencyLabel(from.currency)}`,
+                        )}
                       </Text>
                     </Pressable>
                   )}

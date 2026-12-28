@@ -3,9 +3,10 @@
 // values. Everything can be changed there, and nothing is written before "Review".
 import { toAsciiDigits } from "./digits";
 import { fromMinorUnits, parseAmountInput } from "./money";
+import { personCurrencyRows } from "./multi-currency-view";
 import { moneyOf, type PeerFact } from "./record-view";
 import { transferCopy } from "./transfer-copy";
-import type { Entry } from "./types";
+import type { Entry, PersonWithBalance } from "./types";
 
 /** The query of /transfer. All of it is text, as in every route. */
 export type TransferParams = {
@@ -13,6 +14,9 @@ export type TransferParams = {
   to?: string;
   /** Instead of both: one customer whose balance changes its currency. */
   convert?: string;
+  /** Instead of both: one customer whose balance goes to another customer. The page
+   * works out from the balance who gets the "gave" and who the "received". */
+  move?: string;
   /** What goes out, and its currency. */
   amount?: string;
   currency?: string;
@@ -25,6 +29,30 @@ export type TransferParams = {
   /** The customer whose page comes back after saving. */
   returnTo?: string;
 };
+
+/** Which balance of a customer in the list can go to another customer, as its
+ * currency, or null: nothing stands open, the currency is switched off, the account
+ * is shared or invited, or its history is not complete on this phone yet. */
+export function movableCurrency(
+  person: PersonWithBalance,
+  fallback: string,
+  preferred: readonly (string | null | undefined)[],
+  enabled?: readonly string[],
+): string | null {
+  const rows = personCurrencyRows(person);
+  if (
+    rows.some(
+      (row) =>
+        row.tab_close_pending || row.tab_unsynced === 1 || (row.tab_id && row.tab_closed_at == null),
+    )
+  )
+    return null;
+  const open = rows
+    .filter((row) => row.balance !== 0)
+    .map((row) => row.currency ?? fallback)
+    .filter((code) => !enabled || enabled.includes(code));
+  return preferred.find((code): code is string => !!code && open.includes(code)) ?? open[0] ?? null;
+}
 
 export type TransferLeg = { personId: string; minor: number; currency: string };
 
@@ -96,6 +124,7 @@ export function plainTransferNote(note: string | null | undefined): string {
 export type FilledLeg = { id: string; currency: string; text: string; currencyChosen?: boolean };
 export type TransferFill = {
   conversion: boolean;
+  moving: boolean;
   from: FilledLeg;
   to: FilledLeg;
   note: string;
@@ -114,6 +143,7 @@ const typed = (value: unknown) => {
  * currency of its own it is left out, and the page asks for it. */
 export function readTransferFill(params: TransferParams): TransferFill {
   const conversion = !!params.convert;
+  const moving = !conversion && !!params.move;
   const text = typed(params.amount);
   const currency = text ? code(params.currency) : "";
   const other = currency ? code(params.toCurrency) : "";
@@ -121,14 +151,15 @@ export function readTransferFill(params: TransferParams): TransferFill {
   const day = Number(params.date);
   return {
     conversion,
+    moving,
     from: {
-      id: params.convert ?? params.from ?? "",
+      id: params.convert ?? params.move ?? params.from ?? "",
       currency,
       text: currency ? text : "",
       ...(currency ? { currencyChosen: true } : {}),
     },
     to: {
-      id: params.convert ?? (params.to === params.from ? "" : (params.to ?? "")),
+      id: params.convert ?? (moving || params.to === params.from ? "" : (params.to ?? "")),
       // In one currency there is one amount field, the first.
       currency: differs ? other : conversion ? "" : currency,
       text: differs ? typed(params.toAmount) : "",

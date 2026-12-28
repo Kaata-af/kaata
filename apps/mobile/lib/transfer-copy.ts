@@ -62,6 +62,13 @@ const en = {
   convertUnavailable: "Balance conversion needs a private account and two enabled cash currencies.",
   convertSaved: "Balance conversion recorded",
   swapCurrencies: "Swap currencies",
+  move: "Transfer balance",
+  moveDebt: "The other customer will owe this amount instead.",
+  moveCredit: "You will owe this amount to the other customer instead.",
+  moveAll: "All",
+  moveAmount: "Enter an amount up to the balance of this customer.",
+  moveNothing: "This account is settled. There is nothing to transfer.",
+  moveShared: "A shared account, or one with an open invitation, can’t be transferred.",
 };
 
 export const transferCopy: Record<LocaleCode, typeof en> = {
@@ -128,6 +135,13 @@ export const transferCopy: Record<LocaleCode, typeof en> = {
     convertUnavailable: "برای تبدیل بیلانس به حساب خصوصی و دو واحد پول نقد فعال نیاز است.",
     convertSaved: "تبدیل بیلانس ثبت شد",
     swapCurrencies: "جابه‌جایی واحدهای پول",
+    move: "انتقال بیلانس",
+    moveDebt: "این قرض به نام مشتری دیگر می‌شود.",
+    moveCredit: "این مبلغ را به‌جای او از مشتری دیگر قرضدار می‌شوید.",
+    moveAll: "همه",
+    moveAmount: "مبلغی تا اندازهٔ بیلانس همین مشتری بنویسید.",
+    moveNothing: "این حساب تصفیه است. چیزی برای انتقال نیست.",
+    moveShared: "حساب مشترک یا حسابی که دعوت‌نامهٔ در انتظار دارد انتقال نمی‌شود.",
   },
   ps: {
     title: "لېږد",
@@ -192,5 +206,12 @@ export const transferCopy: Record<LocaleCode, typeof en> = {
     convertUnavailable: "د بیلانس بدلول شخصي حساب او دوه فعال نغدي اسعار غواړي.",
     convertSaved: "د بیلانس بدلون ثبت شو",
     swapCurrencies: "اسعار سره بدل کړئ",
+    move: "د بیلانس لېږد",
+    moveDebt: "دا پور به د بل پېرودونکي په نوم شي.",
+    moveCredit: "د دې پېرودونکي پر ځای به د بل پېرودونکي پوروړي شئ.",
+    moveAll: "ټول",
+    moveAmount: "د دې پېرودونکي تر بیلانس پورې اندازه ولیکئ.",
+    moveNothing: "دا حساب تصفیه دی. د لېږد لپاره څه نشته.",
+    moveShared: "ګډ حساب یا هغه حساب چې بلنه یې لا په تمه ده نه لېږدول کېږي.",
   },
 };

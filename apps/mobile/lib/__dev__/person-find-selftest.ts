@@ -737,6 +737,7 @@ const libMocks: Record<string, any> = {
   },
   "pro-copy": { proCopy: () => ({ title: "Kaata Gold" }) },
   "transfer-copy": require("../transfer-copy"),
+  "transfer-fill": require("../transfer-fill"),
   "app-meta-context": { useAppMeta: () => ({ forceUpdate: false }) },
   "kaata-use": require("../kaata-use"),
   "background-cycle": compile("../background-cycle", { "react-native": native }),

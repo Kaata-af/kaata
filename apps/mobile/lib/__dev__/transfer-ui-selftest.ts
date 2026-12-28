@@ -5,6 +5,7 @@ import { formatMinorAmount, formatMoneyAmount } from "../money";
 import type { PeerFact } from "../record-view";
 import { transferCopy } from "../transfer-copy";
 import {
+  movableCurrency,
   plainTransferNote,
   readTransferFill,
   transferAgain,
@@ -12,7 +13,7 @@ import {
   type TransferParams,
 } from "../transfer-fill";
 import { transferNote, type TransferAccount, type TransferDraft } from "../transfer-model";
-import type { Entry } from "../types";
+import type { Entry, PersonWithBalance } from "../types";
 import { moneyBackFixture } from "./money-back-fixture";
 import { compileUI, deferred, jsx, nodes, settleUI, uiHooks } from "./ui-fixture";
 
@@ -392,6 +393,15 @@ function checkAgain() {
   const empty = { currency: "", text: "" };
   assert.deepEqual(readTransferFill({ from: "a", currency: "USD" }), {
     conversion: false,
+    moving: false,
+    from: { id: "a", ...empty },
+    to: { id: "", ...empty },
+    note: "",
+    day: null,
+  });
+  assert.deepEqual(readTransferFill({ move: "a", to: "b", currency: "USD" }), {
+    conversion: false,
+    moving: true,
     from: { id: "a", ...empty },
     to: { id: "", ...empty },
     note: "",
@@ -575,6 +585,109 @@ async function checkFilled() {
   gone.hooks.unmount();
 }
 
+/** Who gets the action in the menu on Home, and in which currency. */
+function checkMovable() {
+  const person = (more: Partial<PersonWithBalance>) =>
+    ({ id: "a", name: "Ahmad", balance: 0, currency: "AFN", ...more }) as PersonWithBalance;
+  const rows = (...list: Partial<PersonWithBalance>[]) =>
+    person({ currency_balances: list.map(person) });
+  const of = (
+    who: PersonWithBalance,
+    preferred: (string | null)[] = ["AFN"],
+    enabled?: string[],
+  ) => movableCurrency(who, "AFN", preferred, enabled);
+  assert.equal(of(person({ balance: 5 })), "AFN");
+  assert.equal(of(person({ balance: -5, currency: undefined })), "AFN");
+  assert.equal(of(person({})), null, "Nothing stands open");
+  const two = rows({ balance: 5 }, { balance: -3, currency: "USD" });
+  assert.equal(of(two), "AFN");
+  assert.equal(of(two, ["USD", "AFN"]), "USD", "The currency the list is filtered by");
+  assert.equal(of(two, ["EUR", null]), "AFN");
+  assert.equal(of(rows({}, { balance: -3, currency: "USD" })), "USD", "Never a settled currency");
+  assert.equal(of(two, ["AFN"], ["USD"]), "USD", "Never a currency that is switched off");
+  assert.equal(of(person({ balance: 5 }), ["AFN"], ["USD"]), null);
+  // Shared or invited in one currency is shared; a period that ended is not.
+  assert.equal(of(rows({ balance: 5 }, { currency: "USD", tab_id: "t" })), null);
+  assert.equal(of(person({ balance: 5, tab_id: "t", tab_closed_at: null })), null);
+  assert.equal(of(person({ balance: 5, tab_id: "t", tab_closed_at: 9 })), "AFN");
+  assert.equal(of(person({ balance: 5, tab_id: "t", tab_closed_at: 9, tab_close_pending: 1 })), null);
+  assert.equal(of(person({ balance: 5, tab_unsynced: 1 })), null, "Not all of it is here yet");
+}
+
+/** From the menu on Home: the balance of one customer goes to another. Whoever owed
+ * owes less afterwards, never more, and the currency stays. */
+async function checkMove() {
+  for (const locale of ["en", "fa", "ps"] as const) {
+    for (const owes of [true, false]) {
+      const f = fixture(locale, undefined, false, { move: "a", currency: owes ? "AFN" : "USD" });
+      // The other customer usually works in dollars. That changes nothing here.
+      f.state.accounts[1].currency = owes ? "USD" : "AFN";
+      await f.ready();
+      assert.equal(f.get("Header").title, f.copy.move);
+      assert.ok(f.text().includes(owes ? f.copy.moveDebt : f.copy.moveCredit));
+      assert.equal(f.id("transfer-swap"), undefined);
+      f.id("transfer-from")!.onPress && assert.equal(f.id("transfer-from")!.disabled, true);
+      const selectors = () => nodes(f.hooks.tree).filter((node) => node.type === "Currency");
+      assert.equal(selectors().length, 1, "One currency for both");
+      assert.deepEqual(selectors()[0].props.allowedCurrencies, ["AFN", "USD"], "Only open ones");
+      const most = owes ? 200 : 12;
+      f.id("transfer-convert-all")!.onPress();
+      f.render();
+      assert.equal(f.id("transfer-from-amount")!.value, String(most));
+      f.select();
+      assert.equal(f.id("transfer-to-amount"), undefined, "One amount, nothing is converted");
+      assert.equal(selectors()[0].props.value, owes ? "AFN" : "USD");
+      f.enter(String(most + 1));
+      await f.get("Button").onPress();
+      f.render();
+      assert.equal(f.id("transfer-from-amount")!.error, f.copy.moveAmount);
+      f.enter("10");
+      await f.review();
+      const text = f.text();
+      const at = (name: string) => text.indexOf(name);
+      assert.ok(at(f.copy.from) >= 0 && at("Ahmad") < at("Maryam"), "The first customer first");
+      f.gate.resolve();
+      await f.get("Button").onPress();
+      const { occurredAtMs, note, ...draft } = f.commits[0].draft;
+      assert.ok(occurredAtMs > 0);
+      assert.equal(note, "");
+      const currency = owes ? "AFN" : "USD";
+      assert.deepEqual(draft, {
+        locale,
+        // "I gave" makes the other customer owe, "I received" relieves this one.
+        ...(owes ? { fromId: "b", toId: "a" } : { fromId: "a", toId: "b" }),
+        fromAmount: 10,
+        toAmount: 10,
+        fromCurrency: currency,
+        toCurrency: currency,
+      });
+      assert.deepEqual(f.commits[0].reviewed, owes ? { from: 100, to: 200 } : { from: -12, to: 8.25 });
+      assert.equal(f.backs(), 1, "Back to Home");
+      f.hooks.unmount();
+    }
+  }
+  // Another currency of the same customer: the amount goes, both sides change.
+  const other = fixture("en", undefined, false, { move: "a", currency: "AFN" });
+  await other.ready();
+  other.enter("5");
+  other.get("Currency").onChange("USD");
+  other.render();
+  assert.equal(other.id("transfer-from-amount")!.value, "");
+  assert.ok(other.text().includes(other.copy.moveCredit));
+  other.hooks.unmount();
+  // Settled or shared since the menu was open.
+  for (const [accounts, words] of [
+    [[{ id: "a", name: "Ahmad", balances: { AFN: 0 } }], "moveNothing"],
+    [[], "moveShared"],
+  ] as const) {
+    const f = fixture("en", undefined, false, { move: "a", currency: "AFN" });
+    f.state.accounts = [...accounts, ...f.state.accounts.slice(1)] as TransferAccount[];
+    await f.ready();
+    assert.equal(f.get("Empty").title, f.copy[words]);
+    f.hooks.unmount();
+  }
+}
+
 async function main() {
   for (const outstanding of [200, -200]) {
     const f = fixture("en", ["AFN", "USD"], true);
@@ -618,6 +731,8 @@ async function main() {
   checkTexts();
   checkAgain();
   await checkFilled();
+  checkMovable();
+  await checkMove();
   for (const locale of ["en", "fa", "ps"] as const) {
     const f = fixture(locale);
     await f.ready();

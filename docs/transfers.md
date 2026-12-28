@@ -1,10 +1,16 @@
 # Customer transfers
 
-On mobile, open a customer's **I gave** or **I received** form, then choose **Show more** and **Party transfer**. On the web, open **Customer details** and choose **Transfer**. Pick a different private customer in the same Kaata.
+On mobile there are two ways. Press and hold a customer on Home and choose **Transfer balance** to move what stands open to another customer. Or open a customer's **I gave** or **I received** form, then choose **Show more** and **Party transfer**. On the web, open **Customer details** and choose **Transfer**. Pick a different private customer in the same Kaata.
 
 Transfers are free in every currency, gold and silver included. They require full ledger visibility and permission to add tallies. Active shared books and pending invitations are excluded because one customer can independently decline an entry. A closed shared period can be followed by new private entries.
 
 Enter one amount for the same currency. For different currencies, choose **Transfer in different currencies** in the mobile customer picker, then enter the actual amounts on both sides. The rate shown on review is the amount received divided by the amount sent. The stored amounts use the normal two-decimal tally precision and never depend on rounding that rate. No exchange-rate feed, cash payout, inventory change, sale, expense or fee is created.
+
+## From the menu on Home
+
+`/transfer?move=<customer>&currency=<code>` moves the balance of that customer. The page works out the direction from the balance: a customer who owes the shop gets "I received" and the other customer gets "I gave", and the other way round when the shop owes. So the first customer always ends up with less open than before, never more. The amount can't be larger than the balance. Both sides keep one currency, also when the other customer usually works in another one. For two currencies, use **Party transfer**.
+
+The action shows for an open balance in an enabled currency, for a role that may record tallies in the whole book, and only on a private account without an open invitation (`movableCurrency` in `lib/transfer-fill.ts`). The version of this menu before 18 December 2026 always put the pressed customer on the "I gave" side, which made somebody who owed 1,000 owe 2,000.
 
 ## Reading a transfer
 

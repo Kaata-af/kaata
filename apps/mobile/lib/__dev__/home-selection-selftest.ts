@@ -559,6 +559,7 @@ const mocks: Record<string, any> = {
   "../lib/tokens": { icon: {}, typography: {}, TOUCH_MIN: 44 },
   "../lib/transactions": { useTransactionAccess: () => transactionAccess },
   "../lib/transfer-copy": require("../transfer-copy"),
+  "../lib/transfer-fill": require("../transfer-fill"),
   "../lib/pro": {
     usePro: () => ({
       account: signedIn ? (goldAccountOverride ?? account) : null,
@@ -1965,12 +1966,30 @@ async function main() {
   goldAccountOverride = undefined;
   render();
   assert.ok(balanceOnHome().props.gold, "Gold styling returns with the current account's status");
-  assert.equal(transferAction().action, undefined, "Transfer stays out of the selection menu");
+  // The action a customer asked for again: it opens with this customer and the currency
+  // of their balance, and the page asks for the other customer.
+  {
+    const { action, person } = transferAction();
+    assert.equal(action.label, "Transfer balance");
+    action.onPress();
+    assert.deepEqual(navigations.pop(), {
+      pathname: "/transfer",
+      params: { move: person.id, currency: person.currency || selectedCurrency },
+    });
+    writeCaps = { ...writeCaps, canCreate: false, canAddPerson: true };
+    render();
+    assert.equal(transferAction().action, undefined, "A role that can't record can't transfer");
+    action.onPress();
+    assert.equal(navigations.length, 0, "A role that changed while the menu closed stops it");
+    writeCaps = { ...writeCaps, canCreate: true };
+    render();
+    assert.ok(transferAction().action);
+  }
   hasGold = false;
   render();
   assert.equal(bar()?.props.profileGold, false);
   assert.ok(!balanceOnHome().props.gold, "Free accounts keep the standard balance cards");
-  assert.equal(transferAction().action, undefined);
+  assert.equal(transferAction().action?.icon, "swap-horizontal-outline", "Free, as before");
   expectNoHomeShortcuts();
   const tabSponsorContext = sponsorContext;
   assert.ok(tabSponsorContext, "The ad decision is scoped to the loaded workspace");

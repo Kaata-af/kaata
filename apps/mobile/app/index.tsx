@@ -205,6 +205,8 @@ import { gravatarUrl } from "../lib/profile-photo";
 import { useSessionProfile } from "../lib/use-session-profile";
 import { usePrimary } from "../lib/primary-theme";
 import { icon, TOUCH_MIN, typography } from "../lib/tokens";
+import { transferCopy } from "../lib/transfer-copy";
+import { movableCurrency } from "../lib/transfer-fill";
 import { useActiveVaultWriteCaps } from "../lib/use-vault-role";
 import {
   shouldPromptBatteryExemption,
@@ -457,6 +459,7 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
   const canEditPerson = caps.resolved && caps.canEditPerson && currentVaultScope;
   const canManageGroups = caps.resolved && caps.canManageGroups && currentVaultScope;
   const fullBook = currentVaultScope && !isLimitedVault(activeVaultId);
+  const canTransfer = caps.resolved && caps.canCreate && fullBook;
   const showTransactions = fullBook && canAccessTransactions === true;
   const transactionTab = tab === "transactions" || tab === "hawala";
   const mounted = useRef(true);
@@ -1636,6 +1639,7 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
     people: homePeopleById,
     shortcuts,
     ledgerIds,
+    canTransfer,
     customerPins,
     selecting,
     allKaatas,
@@ -1650,6 +1654,7 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
     people: homePeopleById,
     shortcuts,
     ledgerIds,
+    canTransfer,
     customerPins,
     selecting,
     allKaatas,
@@ -2096,6 +2101,40 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
       label: t(sheetPinned ? "home.unpinCustomer" : "home.pinCustomer"),
       icon: sheetPinned ? "pin" : "pin-outline",
       onPress: toggleCustomerPin,
+    });
+  }
+  // Only a balance that may go to somebody else: in this kaata, in a currency that is
+  // switched on, of an account nobody shares. The page asks for the other customer.
+  const transferCurrency = (person: PersonWithBalance) =>
+    movableCurrency(
+      person,
+      selectedCurrency,
+      [
+        selectedFilterCurrencies.length === 1 ? selectedFilterCurrencies[0] : null,
+        selectedCurrency,
+        person.currency,
+      ],
+      vaults.find((vault) => vault.id === activeVaultId)?.currencies,
+    );
+  if (canTransfer && sheetFor && transferCurrency(sheetFor)) {
+    customerActions.push({
+      label: transferCopy[locale].move,
+      icon: "swap-horizontal-outline",
+      onPress: () => {
+        const current = homeInteraction.current;
+        const row = current.people.get(sheetFor.id);
+        const currency = row && transferCurrency(wholePerson(row));
+        if (
+          !currency ||
+          !isCurrentHome() ||
+          !current.canTransfer ||
+          current.selecting ||
+          current.confirming ||
+          selectionBusyRef.current
+        )
+          return;
+        router.push({ pathname: "/transfer", params: { move: row.id, currency } });
+      },
     });
   }
   if (canSelect) {
