@@ -6,9 +6,9 @@
   max-width: 100%;
   font-variant-numeric: tabular-nums;
 }
+/* Not a flex box: Firefox measures one too narrow and drops the last digit to a second line. */
 .roll-wheels {
-  display: inline-flex;
-  flex-wrap: wrap;
+  display: block;
   direction: ltr;
 }
 .roll-wheels > i {
