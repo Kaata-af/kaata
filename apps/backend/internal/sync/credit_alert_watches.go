@@ -181,7 +181,7 @@ func (s *Service) scanCreditAlertWatches(ctx context.Context, tx pgx.Tx, vaultID
 		return err
 	}
 	for _, sub := range subs {
-		quiet := sub.id == quietSubscriptionID
+		quiet := sub.id == quietSubscriptionID || quietSubscriptionID == "*"
 		active := []string{}
 		for id, w := range watches {
 			if id.key != "" && !sub.limits {

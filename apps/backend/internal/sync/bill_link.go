@@ -293,7 +293,7 @@ func requirePrivateBillHistory(ctx context.Context, tx pgx.Tx, vault, rel, curre
 			ELSE t.currency=$3 AND (p.linked_at_ms IS NULL OR p.linked_at_ms >= $4) END))
 		OR EXISTS(SELECT 1 FROM events e JOIN vaults v ON v.vault_id=e.vault_id
 			WHERE e.vault_id=$1::uuid AND (e.relationship_id=$2::uuid OR e.target_id=$2::uuid) AND e.event_type='entry_settled'
-			AND e.redacted_at IS NULL AND COALESCE(NULLIF(e.payload->>'currency',''),v.legacy_currency)=$3
+			AND e.redacted_at IS NULL AND current_period_unit(e.vault_id,e.event_id,COALESCE(NULLIF(e.payload->>'currency',''),v.legacy_currency))=$3
 			AND CASE WHEN e.payload->>'settled_at_ms' ~ '^[0-9]{1,16}$' THEN (e.payload->>'settled_at_ms')::bigint END >= $4)`, vault, rel, currency, recorded).Scan(&blocked)
 	if err != nil {
 		return err

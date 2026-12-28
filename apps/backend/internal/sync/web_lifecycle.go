@@ -117,6 +117,9 @@ func verifyObservedSettlement(projection *Projection, events []LedgerEvent, rela
 		if json.Unmarshal(event.Payload, &marker) != nil {
 			continue
 		}
+		if unit := projection.PeriodUnits[event.EventID]; unit != "" {
+			marker.Currency = unit
+		}
 		if marker.Currency == "" {
 			marker.Currency = legacyCurrency
 		}

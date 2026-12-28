@@ -659,6 +659,7 @@ func main() {
 	r.With(authenticator.DeletionMiddleware()).Delete("/v1/account", authH.DeleteAccount)
 	r.Group(func(pr chi.Router) {
 		pr.Use(authenticator.Middleware())
+		pr.Use(syncH.RialGate)
 		pr.Post("/v1/auth/signout", authH.SignOut)
 		pr.With(httpx.RateLimitPerAccount(10, time.Minute)).Post("/v1/auth/browser-handoff", authH.CreateBrowserHandoff)
 		pr.With(httpx.RateLimitPerAccount(60, time.Minute)).
@@ -842,7 +843,10 @@ func main() {
 	// decompressed-size cap is enforced consistently.
 	r.Group(func(pr chi.Router) {
 		pr.Use(authenticator.Middleware())
+		pr.Use(syncH.RialGate)
 		pr.Use(syncapi.GzipResponseMiddleware)
+		pr.With(httpx.RateLimitPerAccount(30, time.Minute)).Get("/v1/sync/rial-toman", syncH.RialToman)
+		pr.With(httpx.RateLimitPerAccount(10, time.Minute)).Post("/v1/sync/rial-toman", syncH.RialToman)
 		// SyncPush: 1000/hr per account. Averaged that is ~1 req every 3.6s,
 		// well above normal client churn. Pull/snapshot are NOT rate-limited;
 		// they are read-only and the per-vault server_seq cursor already

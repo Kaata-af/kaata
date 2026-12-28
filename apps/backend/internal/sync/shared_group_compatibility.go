@@ -145,7 +145,7 @@ func HasCurrencyHistory(ctx context.Context, tx pgx.Tx, vaultID, relationshipID,
 	  WHERE p.vault_id=$1::uuid AND p.relationship_id=$2::uuid AND t.currency=$3)
 	 OR EXISTS(SELECT 1 FROM events e WHERE e.vault_id=$1::uuid AND e.event_type='entry_settled'
 	  AND (e.relationship_id=$2::uuid OR e.target_id=$2::uuid)
-	  AND COALESCE(e.payload->>'currency',$4)=$3 AND e.redacted_at IS NULL)`,
+	  AND current_period_unit(e.vault_id,e.event_id,COALESCE(e.payload->>'currency',$4))=$3 AND e.redacted_at IS NULL)`,
 		vaultID, relationshipID, currency, legacy).Scan(&sharedOrSettled)
 	return sharedOrSettled, err
 }

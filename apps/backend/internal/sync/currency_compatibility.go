@@ -95,8 +95,8 @@ func explicitBookCurrencies(ctx context.Context, tx pgx.Tx, vault string) ([]str
 	var setting, preferred string
 	err := tx.QueryRow(ctx, `SELECT v.default_entry_currency, COALESCE((
 		SELECT payload->>'value' FROM events WHERE vault_id=v.vault_id AND redacted_at IS NULL
-		AND event_type='vault_setting_set' AND payload->>'key'='enabled_currencies'
-		ORDER BY hlc_physical_ms DESC,hlc_logical DESC,hlc_device_id DESC,server_seq DESC LIMIT 1),'')
+		AND event_type='vault_setting_set' AND payload->>'key'='enabled_currencies' AND server_seq>COALESCE((SELECT MAX(seq) FROM rial_switches WHERE vault_id=v.vault_id),0)
+		ORDER BY hlc_physical_ms DESC,hlc_logical DESC,hlc_device_id DESC,server_seq DESC LIMIT 1),(SELECT payload->>'enabled_currencies' FROM events e WHERE e.vault_id=v.vault_id AND event_type='rial_toman_switched' ORDER BY server_seq DESC LIMIT 1),'')
 		FROM vaults v WHERE v.vault_id=$1::uuid`, vault).Scan(&preferred, &setting)
 	if err != nil || setting == "" {
 		return nil, err
@@ -186,7 +186,7 @@ func validateCurrencyPayload(event PushEvent) error {
 }
 
 func (h *Handler) CurrencyCapabilities(w http.ResponseWriter, r *http.Request) {
-	httpx.JSON(w, http.StatusOK, map[string]bool{"multi_currency": true, "person_default_currency": true, "person_notes": true, "tally_notes": true, "tally_note_numbers": true, "entry_currency_edit": true, "balance_exchange": true, "notification_only_tallies": true, "one_way_tallies": true, "notification_preferences": true, "multi_currency_tabs": true, "people_discovery": true, "vault_account_invites": true, "vault_admin_invites": true, "people_profiles": true, "friendships": true})
+	httpx.JSON(w, http.StatusOK, map[string]bool{"rial_toman": true, "multi_currency": true, "person_default_currency": true, "person_notes": true, "tally_notes": true, "tally_note_numbers": true, "entry_currency_edit": true, "balance_exchange": true, "notification_only_tallies": true, "one_way_tallies": true, "notification_preferences": true, "multi_currency_tabs": true, "people_discovery": true, "vault_account_invites": true, "vault_admin_invites": true, "people_profiles": true, "friendships": true})
 }
 
 const balanceExchangeHeader = "X-Kaata-Balance-Exchange"
@@ -235,6 +235,14 @@ func requireEntryCurrencyEditClient(w http.ResponseWriter, r *http.Request) bool
 // Check the fetched payload as well as the initial database guard. A first
 // correction can commit between that guard and the subsequent data read.
 func allowEntryCurrencyEvents(w http.ResponseWriter, r *http.Request, events []PulledEvent) bool {
+	if r.Header.Get("X-Kaata-Rial-Toman") != "1" {
+		for _, ev := range events {
+			if ev.EventType == rialEvent {
+				httpx.ErrorCode(w, 426, "rial_upgrade_required", "Update Kaata to sync this book")
+				return false
+			}
+		}
+	}
 	edit := r.Header.Get("X-Kaata-Entry-Currency-Edit") == "1"
 	exchange := r.Header.Get(balanceExchangeHeader) == "1"
 	if edit && exchange {
@@ -252,6 +260,10 @@ func allowEntryCurrencyEvents(w http.ResponseWriter, r *http.Request, events []P
 }
 
 func allowEntryCurrencySnapshot(w http.ResponseWriter, r *http.Request, snapshot *SnapshotResponse) bool {
+	if snapshot.Rial != nil && r.Header.Get("X-Kaata-Rial-Toman") != "1" {
+		httpx.ErrorCode(w, 426, "rial_upgrade_required", "Update Kaata to restore this book")
+		return false
+	}
 	var relationships map[string]string
 	if r.Header.Get(balanceExchangeHeader) != "1" {
 		relationships = make(map[string]string)

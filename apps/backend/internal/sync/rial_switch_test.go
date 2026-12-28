@@ -1,0 +1,198 @@
+package sync
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"github.com/google/uuid"
+	"github.com/matee/kaata-backend/internal/auth"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+)
+
+type lostRialReply struct{ *httptest.ResponseRecorder }
+
+func (lostRialReply) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
+
+func TestRialBookPostgres(t *testing.T) {
+	f := newWebUsageFixture(t)
+	ctx := t.Context()
+	v := f.vaultID
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := f.pool.Exec(ctx, sql, append([]any{v}, args...)...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := f.svc.rialSwitch(ctx, v, f.accountID, f.deviceID, "IRR", false, 270, nil); !errors.Is(err, errRialDenied) {
+		t.Fatal("never used IRR", err)
+	}
+	other := uuid.NewString()
+	exec(`WITH member AS (INSERT INTO accounts(id,google_sub,email,name) SELECT $2::uuid,gen_random_uuid()::text,'second@example.com','Second' FROM vaults WHERE vault_id=$1 RETURNING id)
+ INSERT INTO vault_members(vault_id,account_id,role,accepted_at,invited_at) SELECT $1,id,'editor',NOW(),NOW() FROM member`, other)
+	exec(`INSERT INTO installs(install_id,account_id,platform) SELECT gen_random_uuid(),$2,'web' FROM vaults WHERE vault_id=$1`, other)
+	exec("UPDATE vaults SET currency='IRR',default_entry_currency='IRR' WHERE vault_id=$1")
+	rel := seedCreditContact(t, f.m1Fixture)
+	entry := creditEntry(f.m1Fixture, rel, "debt", "125")
+	entry.Payload = json.RawMessage(`{"currency":"IRR","entry_id":"` + *entry.TargetID + `","relationship_id":"` + rel + `","type":"debt","amount_afn":125,"occurred_at_ms":1712345678000}`)
+	requireAccepted(t, f.push(t, entry), 1)
+	settled := f.event(nil)
+	settled.EventType = EventEntrySettled
+	settled.RelationshipID = &rel
+	settled.TargetID = &rel
+	settled.Payload = json.RawMessage(`{"currency":"IRR","settled_at_ms":1000}`)
+	requireAccepted(t, f.push(t, settled), 1)
+	exec(`INSERT INTO customer_credit_limits(vault_id,relationship_id,currency,max_collect_minor,mode,updated_at_ms) VALUES($1,$2,'IRR',90000,'warn',1)`, rel)
+	exec(`INSERT INTO customer_credit_alerts(vault_id,relationship_id,groups,updated_at_ms) VALUES($1,$2,'[{"direction":"collect","conditions":[{"currency":"IRR","threshold_minor":1200}]}]',1)`, rel)
+	exec(`INSERT INTO cashbook_records(vault_id,revision,kind,id,base_revision,mutation_id,data) VALUES($1,1,'day','IRR-2026-11-01',0,gen_random_uuid(),'{"opening_minor":12000,"counted_minor":13300}')`)
+	exec(`INSERT INTO book_transactions(vault_id,revision,id,base_revision,mutation_id,kind,amount_minor,currency,occurred_on,category,note,payment_method,deleted,bill)
+ VALUES($1,1,gen_random_uuid(),0,gen_random_uuid(),'sale',1300,'IRR','2026-11-01','','','cash',false,'{"customer":"Test","items":[{"name":"rice","qty_milli":2000,"unit_minor":700}],"paid_minor":1300,"discount_minor":100}')`)
+	exec(`INSERT INTO inventory_records(vault_id,revision,kind,id,base_revision,mutation_id,data) VALUES($1,next_inventory_revision($1),'product',gen_random_uuid(),0,gen_random_uuid(),
+ '{"name":"eggs","sku":"","category":"","currency":"IRR","unit":"tray","price_minor":600,"cost_minor":300,"opening_milli":1000,"low_milli":0,"archived":false,"sizes":[{"name":"piece","id":"a25ffba4-40dc-49cb-b03e-1ef7574c321e","factor":1,"price_minor":20},{"name":"tray","id":"a25ffba4-40dc-49cb-b03e-1ef7574c321f","factor":30}]}')`)
+	exec(`INSERT INTO book_hawalas(vault_id,revision,id,data) VALUES($1,1,'a25ffba4-40dc-49cb-b03e-1ef7574c321e','{"id":"a25ffba4-40dc-49cb-b03e-1ef7574c321e","currency":"IRR","number":"H1","direction":"sent","amount_minor":900,"commission_minor":20,"commission_payer":"sender","occurred_at_ms":1712345678000}')`)
+	preview := func(undo bool) *rialPreview {
+		t.Helper()
+		got, err := f.svc.rialSwitch(ctx, v, f.accountID, f.deviceID, "IRR", undo, 270, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got.(*rialPreview)
+	}
+	sign := func(p *rialPreview) PushEvent {
+		t.Helper()
+		ev := f.event(nil)
+		ev.HLC.PhysicalMS = time.Now().Add(time.Second).UnixMilli()
+		ev.HLC.Logical = p.Version + 1
+		ev.EventType = rialEvent
+		ev.TargetID = &v
+		ev.Payload, _ = json.Marshal(p.Change)
+		return f.signed(t, ev, f.key)
+	}
+	submit := func(ev PushEvent, undo bool) error {
+		_, err := f.svc.rialSwitch(ctx, v, f.accountID, f.deviceID, "IRR", undo, 270, &ev)
+		return err
+	}
+	p := preview(false)
+	if len(p.Blocks) > 0 || p.Before["collect"] != "12500" || p.After["expected/2026-11-01"] != "13300" {
+		t.Fatalf("preview %+v", p)
+	}
+	a, b := sign(p), sign(p)
+	// Two independent confirmations from the same owner race. Lose the reply
+	// for the winner and retry exactly, as after a dropped connection.
+	second := make(chan error, 1)
+	go func() {
+		_, err := f.svc.rialSwitch(ctx, v, other, uuid.NewString(), "IRR", false, 270, &a)
+		second <- err
+	}()
+	done := make(chan error, 1)
+	go func() { done <- submit(a, false) }()
+	eb, ea := submit(b, false), <-done
+	if err := <-second; !errors.Is(err, errRialDenied) {
+		t.Fatal("editor admitted", err)
+	}
+	if ea != nil {
+		ea, eb = eb, ea
+		a = b
+	}
+	if ea != nil || !errors.Is(eb, errRialConflict) {
+		t.Fatalf("race: %v %v", ea, eb)
+	}
+	if err := submit(a, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.rialSwitch(ctx, v, uuid.NewString(), f.deviceID, "IRR", false, 270, &a); !errors.Is(err, ErrNotMember) {
+		t.Fatal("unauthorized", err)
+	}
+	snap, err := f.svc.LatestSnapshot(ctx, v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snap.Rial == nil || snap.Rial.Periods[settled.EventID] != "IRT" || len(snap.Entries) != 1 || snap.Entries[0].Currency != "IRT" || snap.Entries[0].AmountAFN.String() != "12.50" {
+		t.Fatalf("bad snapshot %+v", snap)
+	}
+	var ok bool
+	if err := f.pool.QueryRow(ctx, `SELECT
+ (SELECT bill->'items'->0->>'unit_minor'='70' AND amount_minor=130 FROM book_transactions WHERE vault_id=$1) AND
+ (SELECT data->>'counted_minor'='1330' AND id LIKE 'IRT-%' FROM cashbook_records WHERE vault_id=$1) AND
+ (SELECT data->'sizes'->0->>'price_minor'='2' AND data->>'cost_minor'='30' FROM inventory_records WHERE vault_id=$1) AND
+ (SELECT data->>'commission_minor'='2' FROM book_hawalas WHERE vault_id=$1) AND
+ (SELECT currency='IRT' AND max_collect_minor=9000 FROM customer_credit_limits WHERE vault_id=$1) AND
+ (SELECT groups->0->'conditions'->0->>'threshold_minor'='120' FROM customer_credit_alerts WHERE vault_id=$1)`, v).Scan(&ok); err != nil || !ok {
+		t.Fatal("separate records", err)
+	}
+	h := NewHandler(f.svc)
+	for _, path := range []string{"/v1/sync/pull?vault_id=" + v, "/v1/vaults/" + v + "/inventory", "/v1/sync/snapshot?vault_id=" + v} {
+		req := httptest.NewRequest("GET", path, nil)
+		req.Header.Set("Authorization", "Bearer "+f.token)
+		rr := httptest.NewRecorder()
+		auth.RequireSession(testJWTSecret)(h.RialGate(http.NotFoundHandler())).ServeHTTP(rr, req)
+		if rr.Code != 426 {
+			t.Fatal(path, rr.Code)
+		}
+	}
+	u := preview(true)
+	if !u.CanUndo || len(u.Blocks) > 0 {
+		t.Fatalf("undo %+v", u)
+	}
+	if err := submit(sign(u), true); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := LoadVaultProjection(ctx, f.pool, v)
+	if err != nil || restored.Entries[*entry.TargetID].Currency != "IRR" || restored.Entries[*entry.TargetID].AmountAFN.String() != "125.00" {
+		t.Fatal(err, restored)
+	}
+	next := preview(false)
+	payload, _ := json.Marshal(sign(next))
+	for _, lost := range []bool{true, false} {
+		req := httptest.NewRequest("POST", "/v1/sync/rial-toman?vault_id="+v+"&from=IRR&offset=270", bytes.NewReader(payload))
+		req.Header.Set("Authorization", "Bearer "+f.token)
+		req.Header.Set("X-Kaata-Rial-Toman", "1")
+		rr := httptest.NewRecorder()
+		var writer http.ResponseWriter = rr
+		if lost {
+			writer = lostRialReply{rr}
+		}
+		auth.RequireSession(testJWTSecret)(h.RialGate(http.HandlerFunc(h.RialToman))).ServeHTTP(writer, req)
+		if rr.Code != 200 || (!lost && rr.Body.Len() == 0) {
+			t.Fatal("lost response", rr.Code, rr.Body.String())
+		}
+	}
+	newer := creditEntry(f.m1Fixture, rel, "debt", "1")
+	newer.Payload = json.RawMessage(`{"currency":"IRT","entry_id":"` + *newer.TargetID + `","relationship_id":"` + rel + `","type":"debt","amount_afn":1,"occurred_at_ms":1234}`)
+	requireAccepted(t, f.push(t, newer), 1)
+	if preview(false).CanUndo {
+		t.Fatal("undo would lose intervening posting")
+	}
+	back, err := f.svc.rialSwitch(ctx, v, f.accountID, f.deviceID, "IRT", false, 270, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bp := back.(*rialPreview)
+	if len(bp.Blocks) > 0 {
+		t.Fatal(bp.Blocks)
+	}
+	reverse := sign(bp)
+	if _, err = f.svc.rialSwitch(ctx, v, f.accountID, f.deviceID, "IRT", false, 270, &reverse); err != nil {
+		t.Fatal(err)
+	}
+	view, err := f.svc.WebLedger(ctx, f.accountID, f.deviceID, v)
+	if err != nil || len(view.Entries) != 2 || view.DefaultEntryCurrency != "IRR" || view.Entries[0].Currency != "IRR" || view.Entries[1].Currency != "IRR" {
+		t.Fatal("reverse", err, view)
+	}
+	restored, err = LoadVaultProjection(ctx, f.pool, v)
+	if err != nil || restored.Entries[*newer.TargetID].AmountAFN.String() != "10.00" {
+		t.Fatal("intervening entry", err)
+	}
+	exec("INSERT INTO installs(install_id,account_id,platform) SELECT gen_random_uuid(),owner_account_id,'android' FROM vaults WHERE vault_id=$1")
+	if blocks := preview(false).Blocks; len(blocks) == 0 || blocks[0].Reason != "phone" {
+		t.Fatal(blocks)
+	}
+	seedSettlementInvitation(t, f.m1Fixture, rel, "USD")
+	blocked := preview(false)
+	if len(blocked.Blocks) < 2 || blocked.Blocks[1].Reason != "shared" || blocked.Names[rel] != "Customer" {
+		t.Fatal("closed shared period", blocked)
+	}
+}

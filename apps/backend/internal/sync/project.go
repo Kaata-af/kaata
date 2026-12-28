@@ -24,7 +24,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"sort"
 
 	"github.com/matee/kaata-backend/internal/credit"
 	"github.com/matee/kaata-backend/internal/ownership"
@@ -309,6 +308,8 @@ type MemberProjection struct {
 // Projection is the merged state. Maps are keyed by string ids; encoding/json
 // sorts string map keys alphabetically for deterministic output.
 type Projection struct {
+	Rial           *rialState                          `json:"rial,omitempty"`
+	PeriodUnits    map[string]string                   `json:"period_units,omitempty"`
 	CustomerGroups map[string]*CustomerGroupProjection `json:"customer_groups,omitempty"`
 	Users          map[string]*UserProjection          `json:"users"`
 	Relationships  map[string]*RelationshipProjection  `json:"relationships"`
@@ -336,15 +337,14 @@ func NewProjection() Projection {
 // ApplyEvents sorts events by HLC ascending and folds them into a fresh
 // projection. Caller is responsible for filtering events to one vault.
 func ApplyEvents(events []LedgerEvent) (Projection, error) {
-	sorted := make([]LedgerEvent, len(events))
-	copy(sorted, events)
-	sort.SliceStable(sorted, func(i, j int) bool {
-		return CompareHLC(sorted[i].HLC, sorted[j].HLC) < 0
-	})
+	sorted := orderedLedger(events)
 
 	p := NewProjection()
 	for i := range sorted {
 		if err := applyOne(&p, &sorted[i]); err != nil {
+			if sorted[i].EventType == rialEvent {
+				return Projection{}, err
+			}
 			// M28: skip-and-log a single un-applicable event (e.g. an undecodable
 			// payload from a buggy or hostile client) rather than aborting the
 			// whole fold. One poison event must not permanently kill snapshot
@@ -362,13 +362,12 @@ func ApplyEvents(events []LedgerEvent) (Projection, error) {
 // Used by the snapshot generator to layer new events on top of a prior
 // projected state.
 func ApplyEventsOnto(p *Projection, events []LedgerEvent) error {
-	sorted := make([]LedgerEvent, len(events))
-	copy(sorted, events)
-	sort.SliceStable(sorted, func(i, j int) bool {
-		return CompareHLC(sorted[i].HLC, sorted[j].HLC) < 0
-	})
+	sorted := orderedLedger(events)
 	for i := range sorted {
 		if err := applyOne(p, &sorted[i]); err != nil {
+			if sorted[i].EventType == rialEvent {
+				return err
+			}
 			// M28: skip-and-log, don't abort the whole fold (see ApplyEvents).
 			log.Printf("projection: skipping event %s (%s) in vault %s: %v",
 				sorted[i].EventID, sorted[i].EventType, sorted[i].VaultID, err)
@@ -386,7 +385,22 @@ func applyOne(p *Projection, e *LedgerEvent) error {
 		return applyEntryAmended(p, e)
 	case EventEntryDeleted:
 		return applyEntryDeleted(p, e)
+	case rialEvent:
+		return applyRial(p, e)
 	case EventEntrySettled:
+		var s struct {
+			Currency string `json:"currency"`
+		}
+		if err := json.Unmarshal(e.Payload, &s); err != nil {
+			return err
+		}
+		if s.Currency == "" {
+			s.Currency = e.LegacyCurrency
+		}
+		if p.PeriodUnits == nil {
+			p.PeriodUnits = map[string]string{}
+		}
+		p.PeriodUnits[e.EventID] = s.Currency
 		return nil
 	case EventPersonAdded:
 		return applyPersonAdded(p, e)

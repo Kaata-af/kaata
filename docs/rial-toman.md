@@ -1,6 +1,6 @@
 # Change a kaata between Rial and Toman
 
-**Proposed rules · website first.** 10 Iranian Rial (IRR) = 1 Toman (IRT), always. No exchange rate or fee. The owner previews the whole change and confirms once.
+**Website first.** 10 Iranian Rial (IRR) = 1 Toman (IRT), always. No exchange rate or fee. The owner previews the whole change and confirms once.
 
 Current code references use `B` = `apps/backend/internal`, `S` = `B/sync`, `M` = `apps/mobile/lib`, `W` = `apps/web/src/lib`.
 
@@ -25,7 +25,7 @@ Convert only IRR. Add existing IRT unchanged. Leave other currencies alone. Reve
 | Own rates and balance conversions | Keep quotes already stored in IRT. Change the display unit. Scale only the affected transfer legs, never reprice the pair. Block cash or balance exchanges that would collapse to one unit. `B/rates/between.go`, `M/rates-model.ts`, `M/transfer-model.ts` |
 | Reminders | Keep personal schedules and due dates. Refresh amounts from current balances. Pause local recurring postings until upgrade and exact conversion of their templates. `M/customer-reminders.ts`, `M/recurring-store.ts` |
 
-**Shared accounts.** Refuse the switch if either unit has a pending invitation or open or closed shared period, or an affected customer belongs to an active sharing group. A closed period's opening can still replace private history. Leave both parties' shared records untouched. (`B/tabs/groups.go`, `S/credit.go`, `M/entry-corrections.ts`)
+**Shared accounts.** Refuse the whole switch for any shared account in any currency, including invitations and closed periods. Name each affected customer. A closed period's opening can still replace private history. Leave both parties' shared records untouched. (`B/tabs/groups.go`, `S/credit.go`, `M/entry-corrections.ts`)
 
 ## Proof and recovery
 
@@ -47,4 +47,4 @@ Online or offline, old caches retain original labels and amounts, possibly stale
 - **Web** — ship preview, blockers, confirmation, retry and undo. Both clients replace IRR with IRT in enabled choices, book and customer defaults, filters and exports. Keep converted rows visible. History and `legacy_currency` must never re-enable IRR. Keep the latter for untagged records. (`M/currency.ts`, `M/person-currency.ts`, `W/web-ledger.ts`)
 - **Phone** — rebuild all views together, recover queues and gate foreground and Android background peer sync at each batch. Test all three released versions and offline restore.
 
-**Decision for Matee.** Allow switching before a compatible phone ships? Recommend owner previews everywhere and confirmation only for verified web-only books. Wait on mobile or uncertain books. Reported versions cannot prove offline queues are empty. (`S/inventory_units.go`)
+**First release.** Hide the feature on books that never used IRR. Offer a preview within existing permissions. Until compatible phones ship, restrict confirmation to verified web-only books. Reported versions cannot prove offline queues are empty. (`S/rial_switch.go`)

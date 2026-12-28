@@ -53,6 +53,7 @@ const (
 // (Events is cursor-bound, MembershipEvents is not); mobile ingests by
 // event_id idempotently, so the overlap is harmless.
 type SnapshotResponse struct {
+	Rial                     *rialSnapshot                    `json:"rial,omitempty"`
 	CreditLimits             []credit.Policy                  `json:"credit_limits"`
 	CreditAlerts             []credit.AlertPolicy             `json:"credit_alerts"`
 	CreditLimitNotifications []credit.LimitNotificationPolicy `json:"credit_limit_notifications"`
@@ -299,6 +300,9 @@ func (s *Service) LatestSnapshot(ctx context.Context, vaultID string) (*Snapshot
 	// projection's updated_at fields already bound the live frontier, and
 	// any membership event also present in the tail is already counted.
 	hlcLast := snapshotMaxHLC(&projection, tail)
+	if projection.Rial != nil && CompareHLC(projection.Rial.Clock, hlcLast) > 0 {
+		hlcLast = projection.Rial.Clock
+	}
 	for _, event := range personNotes {
 		if CompareHLC(event.HLC, hlcLast) > 0 {
 			hlcLast = event.HLC
@@ -370,7 +374,21 @@ func (s *Service) LatestSnapshot(ctx context.Context, vaultID string) (*Snapshot
 		TallyNoteEvents:       tallyNotes,
 		SettlementEvents:      settlements,
 	}
+	if projection.Rial != nil {
+		r := &rialSnapshot{Version: projection.Rial.Seq, Periods: projection.PeriodUnits, People: map[string]string{}, Enabled: projection.VaultSettings["enabled_currencies"]}
+		for id, rel := range projection.Relationships {
+			r.People[id] = derefStr(rel.DefaultEntryCurrency)
+		}
+		resp.Rial = r
+	}
 	return resp, nil
+}
+
+type rialSnapshot struct {
+	Version int64             `json:"version"`
+	Periods map[string]string `json:"periods"`
+	People  map[string]string `json:"people"`
+	Enabled string            `json:"enabled"`
 }
 
 // Snapshots saved before currency editing lack the amount's exact LWW clock.

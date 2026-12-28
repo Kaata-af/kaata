@@ -71,6 +71,8 @@ func canonicalWebMoney(amount json.Number) (string, error) {
 // Browser writes still use signed events through Push, including its role and
 // credit admission checks. There is no second browser ledger or write authority.
 type WebLedger struct {
+	RialVersion            int64                  `json:"rial_version,omitempty"`
+	HasRial                bool                   `json:"has_rial,omitempty"`
 	Visibility             *rolepolicy.Visibility `json:"visibility,omitempty"`
 	Permissions            *[]string              `json:"permissions,omitempty"`
 	MemberRegistered       *bool                  `json:"member_registered,omitempty"`
@@ -323,6 +325,20 @@ func (s *Service) WebLedger(ctx context.Context, accountID, installID, vaultID s
 		return nil, fmt.Errorf("project web ledger: %w", err)
 	}
 	view.ServerSeq = high
+	if projection.Rial != nil {
+		view.RialVersion = projection.Rial.Seq
+	}
+	view.HasRial = projection.Rial != nil || view.LegacyCurrency == "IRR" || view.DefaultEntryCurrency == "IRR"
+	for _, e := range projection.Entries {
+		if e.Currency == "IRR" || e.OriginalCurrency == "IRR" {
+			view.HasRial = true
+		}
+	}
+	if !view.HasRial && !visibility.Limited() {
+		if err := tx.QueryRow(ctx, rialUsedSQL, vaultID).Scan(&view.HasRial); err != nil {
+			return nil, err
+		}
+	}
 	linked := map[string]bool{}
 	rows, err := tx.Query(ctx, `SELECT DISTINCT relationship_id::text FROM tab_parties
 		WHERE vault_id=$1::uuid AND relationship_id IS NOT NULL`, vaultID)
@@ -391,6 +407,7 @@ func populateLimitedLedger(view *WebLedger, p *Projection, events []LedgerEvent,
 	view.ServerSeq = 0
 	view.ObservedLifecycle = false
 	visible := NewProjection()
+	visible.PeriodUnits = p.PeriodUnits
 	visible.VaultSettings["enabled_currencies"] = p.VaultSettings["enabled_currencies"]
 	for id, rel := range p.Relationships {
 		user := p.Users[rel.UserBID]
@@ -517,6 +534,9 @@ func populateWebLedger(view *WebLedger, p *Projection, events []LedgerEvent, lin
 		}
 		if json.Unmarshal(event.Payload, &payload) != nil || payload.SettledAtMS <= 0 {
 			continue
+		}
+		if unit := p.PeriodUnits[event.EventID]; unit != "" {
+			payload.Currency = unit
 		}
 		if payload.Currency == "" {
 			payload.Currency = view.LegacyCurrency

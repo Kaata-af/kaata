@@ -85,7 +85,7 @@ func Totals(rows []Atom) map[string]string {
 			}
 			nets[k].Add(nets[k], v)
 			add("net/"+a.Group, v)
-		} else {
+		} else if a.Side == "in" || a.Side == "out" || a.Side == "opening" || a.Side == "counted" {
 			days[a.Group] = true
 		}
 	}

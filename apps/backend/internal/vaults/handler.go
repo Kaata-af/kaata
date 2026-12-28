@@ -230,6 +230,15 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, http.StatusInternalServerError, "failed to list vaults")
 		return
 	}
+	// Leave the old cache's labels intact until the client can rebuild.
+	if r.Header.Get("X-Kaata-Rial-Toman") != "1" {
+		for i := range vaults {
+			if vaults[i].RialVersion != 0 {
+				vaults[i].Currency = vaults[i].LegacyCurrency
+				vaults[i].DefaultEntryCurrency = vaults[i].LegacyCurrency
+			}
+		}
+	}
 	// A listing must not re-enable old cached books after the inventory or
 	// transaction endpoint has refused an incompatible client. Membership
 	// itself and the customer ledger are unaffected.
