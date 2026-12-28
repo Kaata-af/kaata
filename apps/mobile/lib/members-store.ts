@@ -197,6 +197,14 @@ export function listedMemberCount(vaultId: string): number | null {
     ? Math.max(1, page.people.length) : null;
 }
 
+/** Only these specific admissions were missing from the owner's server list. */
+export function confirmedGone(vaultId: string): Readonly<Record<string, number>> {
+  const page = peekMembers();
+  return page?.vaultId === vaultId && page.myRole === "owner" &&
+    raw?.accountId && getSessionAccountIdSync() === raw.accountId
+    ? raw.seen.missing : {};
+}
+
 export function clearMembers(): void {
   raw = snapshot = null;
   checkedServerAt = 0;

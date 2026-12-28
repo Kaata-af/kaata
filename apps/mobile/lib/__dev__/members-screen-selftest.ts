@@ -273,6 +273,11 @@ async function arriving() {
   assert.equal(people(f).length, 1, "Only the owner remains");
   assert.equal(f.store.listedMemberCount("v"), 1);
   assert.equal(f.store.listedMemberCount("other"), null);
+  assert.equal(typeof f.store.confirmedGone("v")[PEER], "number");
+  assert.deepEqual(f.store.confirmedGone("other"), {});
+  f.state.session = OTHER_ACCOUNT;
+  assert.deepEqual(f.store.confirmedGone("v"), {}, "another session cannot reuse these omissions");
+  f.state.session = ME;
   const offline = await open((g) => {
     g.state.server = [mine];
     g.mirror("local:offline", "viewer", { name: "Local" });

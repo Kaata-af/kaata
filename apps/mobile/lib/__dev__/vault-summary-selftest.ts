@@ -12,13 +12,14 @@ function fixture() {
   const memberReads: string[] = [];
   const syncReads: string[] = [];
   let count = 3;
-  let listedCount: number | null = null;
+  const missing: Record<string, number> = {};
   let timestamp = Date.now();
   let membersReply = async () => ({ n: count });
   const db = {
-    getFirstAsync: (_sql: string, vault: string) => {
+    getAllAsync: async (_sql: string, vault: string) => {
       memberReads.push(vault);
-      return membersReply();
+      const { n } = await membersReply();
+      return Array.from({ length: n }, (_, i) => ({ account_id: "member-" + i, accepted_at: i + 1 }));
     },
   };
   let dbReply = async () => db;
@@ -34,7 +35,7 @@ function fixture() {
     {
       react: hooks.react,
       "react-native": { AppState: appState },
-      "./members-store": { listedMemberCount: () => listedCount },
+      "./members-store": { confirmedGone: () => missing },
       "./db-tx": {
         getDb: () => {
           dbCalls++;
@@ -78,9 +79,7 @@ function fixture() {
     get dbCalls() {
       return dbCalls;
     },
-    listed(next: number) {
-      listedCount = next;
-    },
+    missing,
     setCount(next: number) {
       count = next;
     },
@@ -190,10 +189,22 @@ async function main() {
   await settleUI();
   assert.equal(f.render().count, 1, "the existing local-only single-member fallback is preserved");
   f.setCount(3);
-  f.listed(2);
+  f.missing["member-1"] = 2;
   f.tick(15_000);
   await settleUI();
   assert.equal(f.render().count, 2, "Profile agrees with Members after a remote removal");
+  f.setCount(4);
+  f.tick(15_000);
+  await settleUI();
+  assert.equal(f.render().count, 3, "a new member counts before reopening Members");
+  f.setCount(2);
+  f.tick(15_000);
+  await settleUI();
+  assert.equal(f.render().count, 1, "departures also count without reopening Members");
+  f.missing["member-1"] = 1;
+  f.tick(15_000);
+  await settleUI();
+  assert.equal(f.render().count, 2, "an older omission cannot hide a later admission");
   f.hooks.unmount();
   assert.equal(f.timers.size, 0);
   assert.equal(f.listeners.size, 0);

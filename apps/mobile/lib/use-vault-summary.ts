@@ -25,7 +25,7 @@
 import { useEffect, useState } from "react";
 import { AppState } from "react-native";
 import { getDb } from "./db-tx";
-import { listedMemberCount } from "./members-store";
+import { confirmedGone } from "./members-store";
 import { getSyncIndicator } from "./sync";
 import { t } from "./i18n";
 
@@ -93,16 +93,16 @@ export function useMembersCount(vaultId: string | null, enabled = true): number 
       try {
         const db = await getDb();
         if (!isCurrent()) return;
-        const row = await db.getFirstAsync<{ n: number }>(
-          `SELECT COUNT(*) AS n FROM vault_members_mirror
+        const rows = await db.getAllAsync<{ account_id: string; accepted_at: number | null }>(
+          `SELECT account_id, accepted_at FROM vault_members_mirror
             WHERE vault_id = ? AND revoked_at IS NULL`,
           vaultId,
         );
         if (!isCurrent()) return;
-        const raw = row?.n ?? 0;
-        // Empty mirror in Phase 2 means "no rows yet" — present that as a
-        // single-member vault (the shopkeeper themself).
-        setCount(listedMemberCount(vaultId!) ?? Math.max(1, raw));
+        // A closed Members page may not yet know about joins or departures.
+        const gone = confirmedGone(vaultId!);
+        const present = rows.filter((row) => row.accepted_at !== gone[row.account_id]);
+        setCount(Math.max(1, present.length));
       } catch {
         // Transient read failure → leave the existing value in place. A
         // count of "1" if we never read once is the safest fallback (the
