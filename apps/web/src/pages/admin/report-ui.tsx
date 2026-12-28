@@ -34,7 +34,7 @@ export function ReportFigures({
   );
 }
 
-export function ReportHelp({ title, children }: { title: string; children: ReactNode }) {
+export function ReportHelp({ title, children }: { title: ReactNode; children: ReactNode }) {
   return (
     <details className="report-help">
       <summary>

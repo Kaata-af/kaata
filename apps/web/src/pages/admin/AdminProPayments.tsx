@@ -16,7 +16,9 @@ import type { BillingAction, BillingRow } from "./billing-directory";
 import { billingMethod } from "./gold-slip";
 import { customerURL, useCustomer } from "./customers";
 import { fmtDateTimeParts } from "./dates";
+import { goldUseText, useGoldUse } from "./gold-use";
 import { messageLang } from "./messages";
+import { ReportHelp } from "./report-ui";
 import { ErrorCard, fmtDateTime, Skeleton } from "./ui";
 
 const sections = { payments: "Payments", invoices: "Invoices", grants: "Complimentary" };
@@ -91,6 +93,7 @@ export function AdminProPayments({
               ) : "—"}
             </span>
           </div>
+          <GoldUseLine accountID={accountID} />
         </div>
         <a className="ka-btn" href={customerURL(accountID)}>
           <UserRound aria-hidden="true" /> Customer profile
@@ -190,6 +193,28 @@ export function AdminProPayments({
           </div>
         </>
       )}
+    </div>
+  );
+}
+
+// The rest of the page never waits for this line. When the numbers can't be
+// loaded it says so, because silence would read as "not at all".
+export function GoldUseLine({ accountID }: { accountID: string }) {
+  const { data, isError } = useGoldUse();
+  return (
+    <div className="kb-use">
+      <ReportHelp
+        title={
+          <span>
+            Gold use, last 30 days:{" "}
+            {data ? goldUseText(data.get(accountID)) : isError ? "couldn’t be loaded" : "loading…"}
+          </span>
+        }
+      >
+        A lot means 8 days or more, a little 1 to 7. A day counts when this person used Inventory
+        or added a photo, a voice note or a PDF. That is as far as Kaata can count it: it can’t see
+        who looks at the combined charts.
+      </ReportHelp>
     </div>
   );
 }

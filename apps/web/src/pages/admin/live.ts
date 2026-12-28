@@ -62,6 +62,8 @@ const TOPICS: Record<string, readonly string[]> = {
   "link-clicks": ["links"],
   revenue: ["money"],
   "billing-index": ["money"],
+  // Thirty days of use, read every five minutes. One more photo changes little.
+  "gold-use": [],
   "web-pro": ["money"],
   today: ["people", "ledger", "money", "customers", "outreach", "promotions"],
   customer: ["people", "ledger", "money", "customers", "outreach"],

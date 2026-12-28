@@ -583,9 +583,10 @@ func main() {
 		pr.Put("/v1/admin/sponsor-proposals/{id}", sponsorH.UpdateProposal)
 		pr.Put("/v1/admin/acquisition/apple-downloads", adminH.ImportAppleAcquisition)
 		// What the operator does next, and what they know about a customer
-		// (internal/admin/today.go, customers.go, product_usage.go).
+		// (internal/admin/today.go, customers.go, product_usage.go, gold_use.go).
 		pr.Get("/v1/admin/today", adminH.Today)
 		pr.Get("/v1/admin/product-usage", adminH.ProductUsage)
+		pr.Get("/v1/admin/gold-use", adminH.GoldUse)
 		pr.Post("/v1/admin/customers/task", adminH.Task)
 		pr.Get("/v1/admin/customers/messages", adminH.CustomerMessages)
 		pr.Get("/v1/admin/customers/{account_id}", adminH.Customer)

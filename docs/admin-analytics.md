@@ -308,6 +308,16 @@ memory. People still uses the full report for usage and device filters.
 Gold & billing shows **Active since** beside the customer's contact details.
 It uses the earliest known app opening or web workspace activity day in Kabul.
 
+Gold & billing also shows how much each person used Gold in the last 30 Kabul
+days, today included: a lot (8 days or more), a little (1 to 7) or not at all.
+`GET /v1/admin/gold-use` answers once for the whole list, and the customer page
+reads the same answer. A day counts when the person saved something in
+Inventory or added a photo, voice note or PDF. The answer holds counts only and
+leaves out everybody who used nothing. The combined charts leave no trace, so
+they can't be counted. The query stops after 2 seconds and the server keeps a
+good answer for 5 minutes. Without an answer the pages say that Gold use
+couldn't be loaded and never show it as "not at all".
+
 ### Device estimate and installation history
 
 Overview and Users show a separate **Installations & devices** card. An

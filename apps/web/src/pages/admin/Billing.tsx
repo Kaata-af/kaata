@@ -29,6 +29,7 @@ import {
   type BillingRow,
 } from "./billing-directory";
 import { fmtDateTimeParts } from "./dates";
+import { goldUseMark, useGoldUse, type GoldUseLevel } from "./gold-use";
 import { ErrorCard, Skeleton } from "./ui";
 import "./billing.css";
 
@@ -92,6 +93,7 @@ function BillingView({ accounts, failed, onRetry }: {
     queryFn: ({ signal }) => getBillingIndex(token, signal),
     enabled: !!token,
   });
+  const goldUse = useGoldUse();
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<BillingFilter>("all");
   const [page, setPage] = useState(0);
@@ -211,6 +213,11 @@ function BillingView({ accounts, failed, onRetry }: {
           Billing totals are unavailable. Open a customer to check their current details.
         </p>
       )}
+      {goldUse.isError && !goldUse.data && (
+        <p role="status" className="kb-info">
+          Gold use couldn’t be loaded, so the list doesn’t show it.
+        </p>
+      )}
       <div id="billing-list" tabIndex={-1} className="kb-list">
         <div className="kb-toolbar">
           <div className="kb-list-title">
@@ -234,12 +241,18 @@ function BillingView({ accounts, failed, onRetry }: {
           <div className="kb-row kb-columns" aria-hidden="true">
             <span>Customer</span>
             <span>Gold access</span>
+            <span title="Last 30 days">Gold use</span>
             <span>Expires</span>
             <span>Last payment</span>
             <span>Unpaid</span>
           </div>
           {matches.slice(start, start + PAGE_SIZE).map((row) => (
-            <CustomerRow key={row.id} row={row} ready={ready} />
+            <CustomerRow
+              key={row.id}
+              row={row}
+              ready={ready}
+              use={goldUseMark(row, goldUse.data)}
+            />
           ))}
           {!matches.length && (
             <div className="kb-empty">
@@ -398,7 +411,15 @@ function Identity({ row, detail = false }: { row: BillingRow; detail?: boolean }
   );
 }
 
-function CustomerRow({ row, ready }: { row: BillingRow; ready: boolean }) {
+function CustomerRow({
+  row,
+  ready,
+  use,
+}: {
+  row: BillingRow;
+  ready: boolean;
+  use: GoldUseLevel | null;
+}) {
   const summary = row.summary;
   const state = row.grant
     ? row.paid
@@ -415,6 +436,10 @@ function CustomerRow({ row, ready }: { row: BillingRow; ready: boolean }) {
       <span className="kb-access">
         <span className="sr-only">Gold access </span>
         {ready ? <span data-active={row.active}>{state}</span> : "—"}
+      </span>
+      <span className="kb-use-mark" data-use={use ?? undefined}>
+        <span className="sr-only max-[620px]:not-sr-only">Gold use: </span>
+        {use ?? "—"}
       </span>
       <span className="kb-expiry">
         <span className="sr-only">Expires </span>
