@@ -1,6 +1,6 @@
 import type { Lang } from "../../lib/i18n";
 import { baseUnit, originalFactor, formatQuantity, type Product } from "../../lib/mobile-domain";
-import { asciiDigits, csvCell, csvNumber, money } from "./model";
+import { asciiDigits, csvCell, csvNumber, localDateValue, money } from "./model";
 import { inventoryCopy } from "./inventory-copy";
 import { transactionsCopy } from "./transactions-copy";
 import { workspaceCopy } from "./copy";
@@ -47,6 +47,18 @@ export function unitPrice(raw: string) {
   const minor =
     Number(groups[1] || 0) * 100 + Number((groups[2] || groups[3] || "").padEnd(2, "0"));
   return Number.isSafeInteger(minor) && minor <= 999999999999 ? minor : null;
+}
+
+/** Gives the browser these products as a file, in the order of the page. */
+export function downloadInventory(products: readonly Product[], lang: Lang) {
+  const url = URL.createObjectURL(
+    new Blob([inventoryCSV(products, lang)], { type: "text/csv;charset=utf-8" }),
+  );
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `kaata-stock-${localDateValue()}.csv`;
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 export function inventoryCSV(products: readonly Product[], lang: Lang) {

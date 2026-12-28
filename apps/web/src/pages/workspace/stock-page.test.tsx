@@ -11,6 +11,7 @@ import {
   type Product,
 } from "../../lib/mobile-domain";
 import { productRights, stockCopy } from "../../lib/mobile-stock";
+import { workspaceCopy } from "./copy";
 import { inventoryCopy } from "./inventory-copy";
 import { posCopy } from "./inventory-pos-copy";
 import { StockGoods } from "./StockGoods";
@@ -196,6 +197,7 @@ test("a size button says its price with the currency that it shows", () => {
         picture={null}
         disabled={false}
         full={false}
+        shared={false}
         quantityOf={() => undefined}
         currency={currency}
         onPress={nothing}
@@ -203,6 +205,42 @@ test("a size button says its price with the currency that it shows", () => {
     );
   assert.match(button("USD"), /aria-label="[^"]*Charger · piece · 12 USD"/);
   assert.match(button(), /aria-label="[^"]*Charger · piece · 12"/);
+});
+
+test("two products with one name are told apart by code and category", () => {
+  const { products, movements } = stock([
+    row("Tea", { sku: "T-1", category: "Green" }),
+    row("Tea", { sku: "T-2" }),
+    row("Tea"),
+    row("Salt", { sku: "S-1", category: "Spices" }),
+  ]);
+  const html = goods("en", { products, movements });
+  const codes = [...html.matchAll(/<small class="stock-code">(.*?)<\/small>/g)];
+  assert.deepEqual(codes.map(([, code]) => read(code)).sort(), ["T-1 · Green", "T-2"]);
+  assert.doesNotMatch(html, /S-1|Spices/);
+
+  const button = (sku: string, shared: boolean) => {
+    const product = products.find((item) => item.sku === sku) as Product;
+    const ways = waysToSell(product);
+    const parts = { product, ways, shared, pinned: false, picture: null, disabled: false };
+    return show(
+      "en",
+      <WideRow {...parts} full={false} quantityOf={() => undefined} onPress={nothing} />,
+    );
+  };
+  assert.match(button("T-1", true), /class="stock-code"[\s\S]*aria-label="[^"]*Tea, T-1 · /);
+  assert.doesNotMatch(button("S-1", false), /S-1/);
+});
+
+test("the export stands beside the filter and has what the filter shows", () => {
+  for (const lang of languages) {
+    const html = goods(lang);
+    const button = /<button[^>]*stock-export[^>]*>/.exec(html)?.[0] ?? "";
+    assert.ok(button.includes(`title="${workspaceCopy[lang].export}"`), lang);
+    assert.doesNotMatch(button, /disabled/);
+  }
+  const { movements } = stock(all);
+  assert.match(goods("en", { products: [], movements }), /<button[^>]*stock-export[^>]*disabled/);
 });
 
 test("the quantity field knows how long its number is", () => {

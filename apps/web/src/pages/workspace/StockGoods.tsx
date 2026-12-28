@@ -11,8 +11,17 @@ import {
   type CatalogOrder,
   type StockValue,
 } from "../../lib/mobile-stock";
+import { workspaceCopy } from "./copy";
+import { downloadInventory } from "./inventory-list";
 import { ListFooter, SearchField } from "./ListToolbar";
-import { PriceTag, StockLeft, StockMoney, useStockWords } from "./StockParts";
+import {
+  CodeLine,
+  PriceTag,
+  sharedNames,
+  StockLeft,
+  StockMoney,
+  useStockWords,
+} from "./StockParts";
 import { sameCode } from "./stock-draft";
 import { UnsentMark } from "./UnsentWork";
 import { Empty, Icon } from "./WorkspaceUI";
@@ -47,6 +56,7 @@ export function StockGoods({
   onValue?: () => void;
 }) {
   const { c, lang } = useStockWords();
+  const w = workspaceCopy[lang];
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
   const [limit, setLimit] = useState(PAGE);
@@ -66,6 +76,7 @@ export function StockGoods({
   }, [products, movements, order, pins]);
   const matches = useMemo(() => productSearch(groups[filter], query), [groups, filter, query]);
   const shown = matches.slice(0, limit);
+  const shared = useMemo(() => sharedNames(products), [products]);
   const value = useMemo(() => stockValue(products), [products]);
   const ids = shown.map(({ id }) => id).join(",");
   useEffect(() => onShown(ids ? ids.split(",") : []), [ids, onShown]);
@@ -133,6 +144,16 @@ export function StockGoods({
             ))}
           </div>
           {tools}
+          <button
+            type="button"
+            className="workspace-button collapsible stock-export"
+            title={w.export}
+            disabled={!matches.length}
+            onClick={() => downloadInventory(matches, lang)}
+          >
+            <Icon name="download" />
+            <span className="workspace-button-text">{w.export}</span>
+          </button>
         </div>
         {/* What came in and went out is still behind it once every product is removed. */}
         {(groups.all.length > 0 || movements.length > 0) && filter !== "removed" && (
@@ -180,6 +201,7 @@ export function StockGoods({
                       <bdi>{product.name}</bdi>
                       <UnsentMark id={product.id} />
                     </button>
+                    {shared.has(product.name) && <CodeLine product={product} />}
                     <StockLeft product={product} />
                   </div>
                   <div className="stock-price">

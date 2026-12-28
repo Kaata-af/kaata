@@ -18,6 +18,13 @@
   font-size: 13px;
   line-height: 20px;
 }
+.stock-code {
+  display: block;
+  color: var(--neutral-550);
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 20px;
+}
 .stock-left[data-below] {
   color: var(--gold-text);
 }

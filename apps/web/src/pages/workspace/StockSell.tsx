@@ -40,11 +40,20 @@ import { money, numberText } from "./model";
 import { ReportLoading } from "./ReportControls";
 import { sameCode } from "./stock-draft";
 import { addToSale, sellAmount, typeQuantity, type WebSale } from "./stock-sale";
-import { stockWebCopy } from "./stock-web-copy";
+import { chooseSizeText, stockWebCopy } from "./stock-web-copy";
 import { StockBill, StockBillSheet, type LineShown } from "./StockBill";
 import { StockEditor, type StockTask } from "./StockEditor";
 import type { StockPageProps } from "./StockPage";
-import { PriceTag, StockLeft, StockMoney, Stepper, useStockWords } from "./StockParts";
+import {
+  CodeLine,
+  PriceTag,
+  sharedNames,
+  spokenName,
+  StockLeft,
+  StockMoney,
+  Stepper,
+  useStockWords,
+} from "./StockParts";
 import { StockUnsure } from "./StockUnsure";
 import { useTallyWords } from "./tally-words";
 import { unsentCopy } from "./unsent-copy";
@@ -185,13 +194,27 @@ function Selling({
   const { inventory, pins, canBill, canTrade, canManage, locked } = stock;
   const records = inventory.transactions;
   const noTrade = noTradeReason(stock, words);
+  // It was scanned and is sold in several sizes, but nobody has chosen one yet.
+  const scanned = useRef<string>(undefined);
+  function openScan(): Product | undefined {
+    const product = products.find(({ id }) => id === scanned.current);
+    if (product && onBill(product) && waysToSell(product).length > 1) return product;
+    scanned.current = undefined;
+  }
   const sale = useSale({
     ledger,
     session,
     products,
     records,
     noTrade,
+    missing() {
+      const product = openScan();
+      // Said once. Whoever pays again doesn't want it.
+      scanned.current = undefined;
+      return product && chooseSizeText(lang, product.name);
+    },
     onSaved(rows) {
+      scanned.current = undefined;
       inventory.applySales(rows);
       inventory.refresh();
       setQuery("");
@@ -275,6 +298,12 @@ function Selling({
   }, []);
 
   const gold = () => navigate(WEB_ROUTES.subscription);
+  const shared = useMemo(() => sharedNames(goods), [goods]);
+  function chosen(product: Product) {
+    if (scanned.current !== product.id) return;
+    scanned.current = undefined;
+    setIssue("");
+  }
   /** Puts a product on the bill. Gives false when it can't be. */
   function add(product: Product, sizeId?: string, count = quantity): boolean {
     if (resting) return false;
@@ -295,6 +324,7 @@ function Selling({
       return false;
     }
     sale.update(next.sale);
+    chosen(product);
     setIssue("");
     setQuantity("1");
     const key = lineOf(next.sale, product, sizeId)?.key;
@@ -330,10 +360,22 @@ function Selling({
         ?.focus(),
     );
   }
+  /** The next scan replaces what stands in the search field, once it stands there. */
+  const selectSearch = () => window.setTimeout(() => searchField()?.select());
   /** Enter in the search field: a scanner types the code and presses it. */
   function find(): boolean | undefined {
     const code = query.trim();
     if (!code) return;
+    const open = openScan();
+    if (open) {
+      // It would be lost without a word, so whatever is scanned after it waits.
+      setCategory("");
+      setQuery(open.sku || open.name);
+      setUnfolded(open.id);
+      setIssue(chooseSizeText(lang, open.name));
+      selectSearch();
+      return false;
+    }
     const known = [...matches, ...goods, ...products];
     const product =
       known.find(({ sku }) => sku && sku === code) ??
@@ -349,7 +391,9 @@ function Selling({
       setCategory("");
       if (!matches.includes(product)) setQuery(product.sku);
       setUnfolded(product.id);
-      if (!narrow) focusSize(product.id);
+      scanned.current = product.id;
+      if (narrow) selectSearch();
+      else focusSize(product.id);
       return;
     }
     const added = add(product);
@@ -447,8 +491,9 @@ function Selling({
     const press = (way: WayToSell) => add(product, way.id, narrow ? "1" : quantity);
     const step = (way: WayToSell, by: 1 | -1) => {
       const there = lineOf(bill, product, way.id);
-      if (by > 0 || !there) press(way);
-      else sale.update(stepLine(bill, there.key, -1));
+      if (by > 0 || !there) return press(way);
+      sale.update(stepLine(bill, there.key, -1));
+      chosen(product);
     };
     const parts = {
       product,
@@ -457,6 +502,7 @@ function Selling({
       picture: photo(product.id),
       disabled: resting || (!canTrade && !locked.trade),
       full,
+      shared: shared.has(product.name),
       quantityOf: (way: WayToSell) => lineOf(bill, product, way.id)?.quantity,
     };
     return narrow ? (
@@ -472,6 +518,7 @@ function Selling({
         onType={(way, text) => {
           const there = lineOf(bill, product, way.id);
           if (there) sale.update(typeQuantity(bill, there.key, text));
+          chosen(product);
         }}
       />
     ) : (
@@ -561,6 +608,10 @@ function Selling({
                       setQuery(text);
                       setLimit(PAGE);
                       setUnfolded(undefined);
+                      // Emptied by hand: the customer doesn't want it.
+                      if (text || !scanned.current) return;
+                      scanned.current = undefined;
+                      setIssue("");
                     }}
                   />
                 </div>
@@ -726,17 +777,22 @@ type RowParts = {
   picture: ReactNode;
   disabled: boolean;
   full: boolean;
+  /** Another product has the same name. */
+  shared?: boolean;
   /** What the bill has of it, as it was typed. */
   quantityOf: (way: WayToSell) => string | undefined;
 };
 
-function RowName({ product, pinned }: Pick<RowParts, "product" | "pinned">) {
+function RowName({ product, pinned, shared }: Pick<RowParts, "product" | "pinned" | "shared">) {
   const { c } = useStockWords();
   return (
-    <strong>
-      {pinned && <Pin aria-label={c.pinned} role="img" />}
-      <bdi>{product.name}</bdi>
-    </strong>
+    <>
+      <strong>
+        {pinned && <Pin aria-label={c.pinned} role="img" />}
+        <bdi>{product.name}</bdi>
+      </strong>
+      {shared && <CodeLine product={product} />}
+    </>
   );
 }
 
@@ -748,6 +804,7 @@ export function WideRow({
   picture,
   disabled,
   full,
+  shared,
   quantityOf,
   currency,
   onPress,
@@ -761,14 +818,14 @@ export function WideRow({
     <li className="workspace-row stock-sell-row" data-product={product.id}>
       {picture}
       <div className="stock-name">
-        <RowName product={product} pinned={pinned} />
+        <RowName {...{ product, pinned, shared }} />
         <StockLeft product={product} />
       </div>
       <div className="stock-sizes">
         {ways.map((way) => {
           const quantity = quantityOf(way);
           const said = [
-            `${c.add} · ${product.name}`,
+            `${c.add} · ${shared ? spokenName(product) : product.name}`,
             way.name,
             way.price
               ? [money(BigInt(way.price)), currency && metalUnitLabel(currency, lang)]
@@ -815,6 +872,7 @@ function NarrowRow({
   picture,
   disabled,
   full,
+  shared,
   quantityOf,
   open,
   onOpen,
@@ -830,7 +888,8 @@ function NarrowRow({
   const sized = ways.length > 1;
   const counter = (way: WayToSell) => {
     const quantity = quantityOf(way);
-    const label = sized ? `${product.name} · ${way.name}` : product.name;
+    const name = shared ? spokenName(product) : product.name;
+    const label = sized ? `${name} · ${way.name}` : name;
     return quantity === undefined ? (
       <button
         type="button"
@@ -865,10 +924,10 @@ function NarrowRow({
             aria-expanded={open}
             onClick={() => onOpen(!open)}
           >
-            <RowName product={product} pinned={pinned} />
+            <RowName {...{ product, pinned, shared }} />
           </button>
         ) : (
-          <RowName product={product} pinned={pinned} />
+          <RowName {...{ product, pinned, shared }} />
         )}
         {!open && (
           <span className="stock-price-line">

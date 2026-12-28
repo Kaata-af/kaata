@@ -56,6 +56,25 @@ export function StockLeft({ product }: { product: Product }) {
   );
 }
 
+/** Two products can have the same name. These names need more to tell them apart. */
+export function sharedNames(products: readonly Product[]): ReadonlySet<string> {
+  const seen = new Set<string>();
+  const shared = new Set<string>();
+  for (const { name } of products) (seen.has(name) ? shared : seen).add(name);
+  return shared;
+}
+export const spokenName = ({ name, sku }: Product) => (sku ? `${name}, ${sku}` : name);
+export function CodeLine({ product: { sku, category } }: { product: Product }) {
+  if (!sku && !category) return null;
+  return (
+    <small className="stock-code">
+      {sku && <bdi>{sku}</bdi>}
+      {sku && category && " · "}
+      {category && <bdi>{category}</bdi>}
+    </small>
+  );
+}
+
 export function PriceTag({ product }: { product: Product }) {
   const { c, lang } = useStockWords();
   if (!product.price_minor) return <small>{c.noPrice}</small>;

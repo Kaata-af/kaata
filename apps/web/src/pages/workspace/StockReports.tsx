@@ -42,12 +42,12 @@ import {
 import type { WebLedger } from "../../lib/web-ledger";
 import { workspaceCopy } from "./copy";
 import { DateField } from "./DateField";
-import { inventoryCSV } from "./inventory-list";
+import { downloadInventory } from "./inventory-list";
 import { FilterChip, FilterMenu, ListFooter, SearchField } from "./ListToolbar";
 import { MenuChoices } from "./MenuSheet";
 import { localDateValue, money, numberText } from "./model";
 import { stockWebCopy } from "./stock-web-copy";
-import { Quantity, StockMoney, useStockWords } from "./StockParts";
+import { Quantity, spokenName, StockMoney, useStockWords } from "./StockParts";
 import { useTallyWords } from "./tally-words";
 import { transactionsCopy } from "./transactions-copy";
 import { SMALL_SCREEN, useMedia } from "./use-media";
@@ -141,17 +141,11 @@ export function StockReports({
     flushSync(() => setPrinting(true));
     window.print();
   }
-  function download() {
-    const rows = productSearch(products, query).filter(({ archived }) => !archived);
-    const url = URL.createObjectURL(
-      new Blob([inventoryCSV(rows, lang)], { type: "text/csv;charset=utf-8" }),
+  const download = () =>
+    downloadInventory(
+      productSearch(products, query).filter(({ archived }) => !archived),
+      lang,
     );
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `kaata-stock-${today}.csv`;
-    link.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-  }
 
   const empty = !report.rows.length;
   const periods = { all: t.all, today: w.today, month: t.month, custom: t.custom };
@@ -405,7 +399,7 @@ export function Value({
                 <button
                   type="button"
                   className="workspace-button small"
-                  aria-label={`${c.correct} · ${spoken(product)}`}
+                  aria-label={`${c.correct} · ${spokenName(product)}`}
                   onClick={() => onCorrect(product)}
                 >
                   {c.correct}
@@ -531,9 +525,6 @@ function Gap({
   );
 }
 
-/** Two products can have the same name. Their codes tell them apart. */
-const spoken = ({ name, sku }: Product) => (sku ? `${name}, ${sku}` : name);
-
 function Named({ product }: { product: Product }) {
   const { lang } = useStockWords();
   return (
@@ -624,7 +615,7 @@ export function MissingCost({
             autoComplete="off"
             maxLength={18}
             placeholder="0"
-            aria-label={`${catalogCopy[lang].costPrice} · ${spoken(product)}`}
+            aria-label={`${catalogCopy[lang].costPrice} · ${spokenName(product)}`}
             aria-invalid={!!error || undefined}
             aria-describedby={error ? id : undefined}
             readOnly={busy}

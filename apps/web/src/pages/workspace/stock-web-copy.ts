@@ -1,3 +1,4 @@
+import { nameInLine } from "../../../../mobile/lib/bidi";
 import type { Lang } from "../../lib/i18n";
 
 // Words of the new Inventory that only the website needs. Everything that the phone says
@@ -14,6 +15,12 @@ const words = {
     "برای «فروش بدون جنس» باید همهٔ بل به یک ارز باشد.",
     "For “Sell without a product”, the whole bill has to be in one currency.",
     "د «بې توکي پلور» لپاره باید ټول بل په یوه اسعار وي.",
+  ],
+  chooseSize: ["واحد {name} را انتخاب کنید.", "Choose the size of {name}.", "د {name} واحد وټاکئ."],
+  metalElsewhere: [
+    "اگر آن را به افغانی یا به حساب مشتری می‌فروشید، در روزنامچه یا در حساب مشتری بنویسید.",
+    "To sell it for afghani or on account, write it in the Daybook or in the customer’s account.",
+    "که یې په افغانیو یا د پېرودونکي پر حساب پلورئ، په ورځني دفتر یا د پېرودونکي په حساب کې یې ولیکئ.",
   ],
   savedBefore: [
     "این قبلاً ذخیره شده بود و بعد از آن تغییر کرده است.",
@@ -49,3 +56,7 @@ export const stockWebCopy: Record<Lang, Copy> = {
   en: language(1),
   ps: language(2),
 };
+
+/** Which size of a scanned product goes on the bill. */
+export const chooseSizeText = (lang: Lang, name: string) =>
+  stockWebCopy[lang].chooseSize.replace("{name}", () => nameInLine(name, lang !== "en"));
