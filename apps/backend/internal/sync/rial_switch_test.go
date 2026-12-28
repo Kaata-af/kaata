@@ -199,7 +199,17 @@ func exerciseRialBook(t *testing.T, long bool) {
 		if len(p.Phones) != 1 || p.Phones[0].Status != "ready" || len(p.Blocks) > 0 || p.Before["collect"] != "12500" {
 			t.Fatal("long preview", p.Blocks)
 		}
-		if err := submit(sign(p), false); err != nil {
+		exec("INSERT INTO installs(install_id,account_id,app_version,platform,last_seen_at) SELECT gen_random_uuid(),$2,'3.2.1','ios',now()-interval '91 days' FROM vaults WHERE vault_id=$1", f.accountID)
+		confirmed := context.WithValue(ctx, rialUnusedConfirmed{}, true)
+		outdated := sign(p)
+		if _, err := f.svc.rialSwitch(confirmed, v, f.accountID, f.deviceID, "IRR", false, 270, &outdated); !errors.Is(err, errRialConflict) {
+			t.Fatal("old preview admitted a new inactive phone", err)
+		}
+		changed := sign(preview(false))
+		if err := submit(changed, false); !errors.Is(err, errRialConflict) {
+			t.Fatal("missing inactive phone acknowledgement", err)
+		}
+		if _, err := f.svc.rialSwitch(confirmed, v, f.accountID, f.deviceID, "IRR", false, 270, &changed); err != nil {
 			t.Fatal(err)
 		}
 		snapshot, err := f.svc.LatestSnapshot(ctx, v)
@@ -207,6 +217,17 @@ func exerciseRialBook(t *testing.T, long bool) {
 			t.Fatal("long snapshot", err)
 		}
 		captureRialPhone(t, f, "long-switched")
+		// A phone with the old capability, even claiming a recent version,
+		// must never get a switched book through the web exception.
+		exec("UPDATE installs SET platform='android', app_version=$3 WHERE install_id=$2 AND EXISTS(SELECT 1 FROM vaults WHERE vault_id=$1)", f.deviceID, minimumRialPhone)
+		request := httptest.NewRequest("GET", "/v1/sync/pull?vault_id="+v, nil)
+		request.Header.Set("Authorization", "Bearer "+f.token)
+		request.Header.Set("X-Kaata-Rial-Toman", "1")
+		result := httptest.NewRecorder()
+		auth.RequireSession(testJWTSecret)(NewHandler(f.svc).RialGate(http.NotFoundHandler())).ServeHTTP(result, request)
+		if result.Code != 426 {
+			t.Fatal("legacy capability", result.Code)
+		}
 		return
 	}
 	if err := generateSnapshotForVault(ctx, f.pool, snapshotCandidate{vaultID: v}); err != nil {
