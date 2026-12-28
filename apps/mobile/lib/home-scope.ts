@@ -5,13 +5,12 @@ import {
   onCreditAlertObservationResumed,
 } from "./credit-alert-observation";
 import {
+  getAccountIdSync,
   getActiveVaultIdSyncMaybe,
   getAppMetaSync,
   getFirstRowSync,
   getInstallIdSync,
-  getSessionAccountIdSync,
   isLimitedVault,
-  isSessionEnded,
   onAccountIdentityChanged,
   onBookContextChanged,
   onLimitedAccessChanged,
@@ -87,7 +86,11 @@ onLedgerApplied((vault) => {
 
 // Mirror readCurrentTallyNoteRole's precedence, including a pre-sign-in
 // local owner. A revoked primary seat always beats a device-key fallback.
-function membership(vault: string, account: string | null) {
+// Signing out never changes whose kaata this is: app_meta.account_id outlives the
+// session, as in resolveAccountIdCandidates. 3.2.0 left it out, and a signed-out
+// owner saw "Loading…" for ever.
+function membership(vault: string, current: string | null) {
+  const account = current ?? (getAppMetaSync("account_id") || null);
   const ids: string[] = account ? [account] : [];
   const retired: unknown = JSON.parse(getAppMetaSync("retired_device_pubkeys") ?? "[]");
   for (const key of [
@@ -121,16 +124,15 @@ function membership(vault: string, account: string | null) {
     vault,
   );
   if (!row) return null;
-  const local =
-    !row.seats &&
-    row.registered_with_server_at == null &&
-    (row.account_id == null || ids.includes(row.account_id));
-  const role = local
+  // Nobody's seat was saved here, and the kaata belongs to no other account. Then
+  // it is this phone's own, and its customers stay readable.
+  const own = !row.seats && (row.account_id == null || ids.includes(row.account_id));
+  const role = own && row.registered_with_server_at == null
     ? "owner"
     : row.accepted_at != null && row.revoked_at == null
       ? parseVaultRole(row.role)
       : null;
-  if (!role) return null;
+  if (!role && !own) return null;
   const custom =
     account && role !== "owner"
       ? parseCachedCustomRole(getAppMetaSync(customRoleCacheKey(vault, account)))
@@ -139,22 +141,22 @@ function membership(vault: string, account: string | null) {
   return {
     membership: JSON.stringify([row.member, row.accepted_at, role, custom]),
     canEditPerson:
-      canPerformAction(role, "person.rename") && customRoleAllowsAction(custom, "person.rename"),
+      !!role && canPerformAction(role, "person.rename") && customRoleAllowsAction(custom, "person.rename"),
   };
 }
 
-/** Capture before starting a read. A missing seat never falls back to a cached list. */
+/** Capture before starting a read. A removed member never falls back to a cached list. */
 export function customerScope(vaultId = getActiveVaultIdSyncMaybe()): CustomerScope | null {
   if (
     !vaultId ||
     vaultId !== getActiveVaultIdSyncMaybe() ||
     creditAlertObservationPaused() ||
-    isSessionEnded() ||
     isLimitedVault(vaultId)
   )
     return null;
   try {
-    const accountId = getSessionAccountIdSync();
+    // The account that ledger writes are checked against, also when signed out.
+    const accountId = getAccountIdSync();
     const installId = getInstallIdSync();
     if (
       cached &&

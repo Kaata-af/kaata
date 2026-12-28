@@ -212,6 +212,7 @@ export function homeListMocks(lib: {
     setOutdated: (value: boolean) => void (outdated = value),
     modules: {
       "../lib/keep-same": require("../keep-same"),
+      "../lib/credit-alert-observation": require("../credit-alert-observation"),
       "../lib/start-picture": {holdCustomerStartPicture:require("../start-picture").holdStartPicture},
       "../lib/home-scope": scopes,
       "../lib/edit-text": editText,

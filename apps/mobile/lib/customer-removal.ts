@@ -4,6 +4,7 @@ import { emptyRelationshipSql, listLedgerCurrencies, removalBalances } from "./d
 import {
   getAppMetaInTx,
   getDb,
+  getSessionAccountIdSync,
   setAppMetaInTx,
   withIsolatedLedgerWrite,
   type SQLiteTx,
@@ -281,7 +282,8 @@ export async function confirmRemoval(
       changes.push(change);
       for (const r of p.relationships) {
         if (p.shared) {
-          if (!scope.accountId) throw new Refused("not_allowed");
+          // Hiding a shared customer is saved with the account, so it needs a sign-in.
+          if (!getSessionAccountIdSync()) throw new Refused("not_allowed");
           if (r.shared)
             change.hidden.push({
               id: r.id,

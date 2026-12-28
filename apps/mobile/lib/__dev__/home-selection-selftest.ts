@@ -40,6 +40,7 @@ react.useSyncExternalStore = (
   return getSnapshot();
 };
 let vault: string | null = "vault-a";
+let closedBook = false;
 let account = "account-a";
 let signedIn = true;
 let cloudRequests = 0;
@@ -490,7 +491,7 @@ const mocks: Record<string, any> = {
   },
   "../lib/db-tx": {
     getLimitedState: () => ({ books: [] }),
-    isLimitedVault: () => false,
+    isLimitedVault: () => closedBook,
     onLimitedAccessChanged: () => () => {},
     clearActiveVaultId: asyncNoop,
     getAccountIdSync: () => account,
@@ -4270,6 +4271,18 @@ async function main() {
   writeCaps = originalCaps;
   await reload();
   await flush();
+  // 3.2.0 said "Loading…" for ever when this kaata could not be shown.
+  closedBook = true;
+  await reload();
+  await flush();
+  const says = (words: string) =>
+    nodes(tree).some((node) => node.type === "Text" && node.props.children === words);
+  assert.ok(says("home.loadFailed") && says("common.tryAgain"), "Home says it and offers a retry");
+  assert.equal(homeRows().length, 0);
+  closedBook = false;
+  await reload();
+  await flush();
+  assert.ok(!says("home.loadFailed") && homeRows().length > 0, "and is back once it can");
   await homeBackSearch();
   const oldRow = homeRows()[0];
   const unmountedFriends = friendsSection()!;

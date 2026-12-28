@@ -184,6 +184,7 @@ import { fonts, sansLineHeight } from "../lib/fonts";
 import { editText } from "../lib/edit-text";
 import { rememberPerson } from "../lib/first-frame";
 import { rememberedHome, rememberHome } from "../lib/home-memory";
+import { creditAlertObservationPaused } from "../lib/credit-alert-observation";
 import { belongsToOpenKaata, currentAmounts, customerScope, useCustomerScope } from "../lib/home-scope";
 import { keepSame, keepSameRows } from "../lib/keep-same";
 import { noChoices, onListChoicesChanged, readListChoices } from "../lib/list-choices";
@@ -820,7 +821,10 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
         .then(({ retryPendingVaultMaterialize }) => retryPendingVaultMaterialize())
         .catch((err) => console.warn("[home] materialize retry kickoff failed", err));
 
-      setLoadError(false);
+      // Nothing was read because this kaata may not be shown. Say so with a way to
+      // try again: without it the page would say "Loading…" for ever. A restore
+      // that is still running loads again by itself.
+      setLoadError(!source && !!requestedVault && !creditAlertObservationPaused());
     } catch (err) {
       if (!current()) return;
       console.warn("[home] load failed", err);
