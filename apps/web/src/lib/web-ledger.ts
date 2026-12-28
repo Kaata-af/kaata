@@ -87,7 +87,7 @@ import {
   type WebTransferReview,
 } from "./web-transfer";
 import { balanceMap } from "./web-balances";
-import { outboxEnabled, queueOperation } from "./web-outbox";
+import { hasArrived, outboxEnabled, queueOperation } from "./web-outbox";
 import { requireWebCustomerNumbers } from "./web-customer-numbers";
 import {
   bytesToWebBase64,
@@ -866,6 +866,39 @@ export function signWebBillBalance(
   });
 }
 
+type PendingLine = { name?: string; amount?: string; currency?: string };
+
+export class WebPendingUnitChange extends WebLedgerError {
+  constructor(
+    readonly book: string,
+    readonly lines: PendingLine[],
+    readonly stockOnly: boolean,
+    readonly remove: () => Promise<void>,
+  ) {
+    super("Review this pending change in its original currency.", "book_changed");
+  }
+}
+
+function pendingLines(ledger: WebLedger, pending: PendingWrite): PendingLine[] {
+  if (pending.hawala) {
+    const { sender, recipient, amount_minor, currency } = pending.hawala;
+    return [{ name: sender.name + " · " + recipient.name, amount: String(amount_minor / 100), currency }];
+  }
+  return pending.events.map((event) => {
+    const person = ledger.people.find((row) => row.relationship_id === event.relationship_id);
+    // Only the signed values are in the original unit. The ledger may already be in Toman.
+    const payload = event.payload as Record<string, unknown> | null;
+    const values = (payload?.changes ?? payload?.move_before ?? payload) as Record<string, unknown> | null;
+    const amount = values?.amount_afn;
+    const currency = values?.currency;
+    return {
+      name: person?.name ?? (typeof payload?.name === "string" ? payload.name : undefined),
+      amount: typeof amount === "number" || typeof amount === "string" ? String(amount) : undefined,
+      currency: typeof currency === "string" ? currency : undefined,
+    };
+  });
+}
+
 async function replayPending(
   session: WebSession,
   pending: PendingWrite,
@@ -875,6 +908,25 @@ async function replayPending(
   assertSession(session);
   if (retry && !pending.create) {
     const latest = await getWebLedger(pending.vaultID);
+    assertSession(session);
+    if ((pending.rial_version ?? 0) !== (latest.rial_version ?? 0)) {
+      const arrived = hasArrived(latest, pending);
+      // A linked stock write has its own request. A visible tally only confirms the first part.
+      if (arrived && !pending.inventory) {
+        removePending(pending);
+        return pending.result;
+      }
+      const stockOnly = !!pending.inventory && (arrived || !pending.events.length);
+      throw new WebPendingUnitChange(latest.name, pendingLines(latest, pending), stockOnly, () =>
+        serialized(async () => {
+          assertSession(session);
+          // The notice may have been open while another tab replaced this batch.
+          if (readWebBrowserValue(PENDING_KEY) !== JSON.stringify(pending))
+            throw new WebLedgerError("A different save needs confirmation.", "pending_write");
+          removePending(pending);
+        }),
+      );
+    }
     for (const event of pending.events) {
       const payload = event.payload as { customer_number?: string; key?: string } | null;
       if ((event.event_type === "person_added" && payload?.customer_number) ||
@@ -882,8 +934,6 @@ async function replayPending(
             (payload?.key === "auto_customer_numbers" || payload?.key?.startsWith("customer_number:"))))
         requireWebCustomerNumbers(latest);
     }
-    if ((pending.rial_version ?? 0) !== (latest.rial_version ?? 0))
-      throw new WebLedgerError("Review this pending change in its original currency.", "book_changed");
   }
   if (pending.installID !== session.install_id || pending.accountID !== session.account_id)
     throw new WebLedgerError("Your account changed. Sign in again.", "session_expired");

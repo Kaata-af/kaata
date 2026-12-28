@@ -103,6 +103,8 @@ const en = {
   forbidden: "You no longer have permission to make this change. Refresh the kaata.",
   goldRequired: "This feature requires Kaata Gold.",
   pending: "A previous save is still being confirmed. Retry it before making another change.",
+  bookChanged: "This kaata now uses a different unit. Check the account, remove the pending change and record it again in the new unit if it is missing.",
+  stockUnitChanged: "This kaata now uses a different unit. The tally was saved. Check the stock and record only the missing stock change.",
   signOutPending:
     "A save has not been confirmed. Try saving it again before you leave. Signing out now removes the retry from this tab; the change may already have reached Kaata.",
   signOutAnyway: "Sign out anyway",
@@ -222,6 +224,8 @@ const fa: Copy = {
   forbidden: "دیگر اجازهٔ این تغییر را ندارید. کاتا را تازه‌سازی کنید.",
   goldRequired: "برای استفاده از این قابلیت به کاتا گولد نیاز دارید.",
   pending: "ثبت قبلی هنوز تأیید نشده است. پیش از تغییر دیگر، آن را دوباره امتحان کنید.",
+  bookChanged: "واحد پول این کاتا تغییر کرده است. حساب را بررسی کنید، ثبتِ در انتظار را حذف کنید و اگر در حساب نیست، آن را با واحد جدید دوباره ثبت کنید.",
+  stockUnitChanged: "واحد پول این کاتا تغییر کرده است. حساب ثبت شده است. موجودی را بررسی کنید و تنها تغییر ثبت‌نشدهٔ موجودی را دوباره ثبت کنید.",
   signOutPending:
     "یک ثبت هنوز تأیید نشده است. پیش از خروج، دوباره تلاش کنید. خروج امکان تلاش دوباره را از این زبانه پاک می‌کند؛ ممکن است تغییر قبلاً به کاتا رسیده باشد.",
   signOutAnyway: "با این حال خارج شو",
@@ -340,6 +344,8 @@ const ps: Copy = {
   forbidden: "نور د دې بدلون اجازه نه لرئ. کاټه تازه کړئ.",
   goldRequired: "دا ځانګړنه کاټه ګولډ ته اړتیا لري.",
   pending: "مخکینی ثبت لا نه دی تایید شوی. تر بل بدلون مخکې یې بیا وازمویئ.",
+  bookChanged: "د دې کاټې د پیسو واحد بدل شوی دی. حساب وګورئ، په تمه بدلون لرې کړئ او که په حساب کې نه وي، په نوي واحد یې بیا ثبت کړئ.",
+  stockUnitChanged: "د دې کاټې د پیسو واحد بدل شوی دی. حساب ثبت شوی دی. زېرمه وګورئ او یوازې د زېرمې هغه بدلون بیا ثبت کړئ چې نه دی ثبت شوی.",
   signOutPending:
     "یو ثبت لا نه دی تایید شوی. تر وتلو مخکې بیا هڅه وکړئ. وتل له دې ټب څخه د بیا هڅې امکان پاکوي؛ کېدای شي بدلون مخکې کاټې ته رسېدلی وي.",
   signOutAnyway: "بیا هم وتل",

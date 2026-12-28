@@ -463,6 +463,7 @@ export function mutationError(error: unknown, c: WorkspaceCopy): string {
     return c.goldRequired;
   }
   if (/credit/.test(code)) return c.credit;
+  if (code === "book_changed") return c.bookChanged;
   if (/pending/.test(code)) return c.pending;
   if (/permission|insufficient_role/.test(code)) return c.forbidden;
   if (code === "close_other_tab") return c.closeOtherTab;

@@ -1,7 +1,7 @@
 import { Check, ChevronsUpDown, Minus, Plus, ShoppingCart, UserPlus } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { SelectField } from "../../components/ui/select-field";
-import { useI18n } from "../../lib/i18n";
+import { useI18n, type Lang } from "../../lib/i18n";
 import { normalizeWebCustomerNumber, webCustomerNumbersAvailable } from "../../lib/web-customer-numbers";
 import { customerContact } from "./CustomerNumber";
 import { asciiDigits } from "./model";
@@ -98,6 +98,42 @@ type Props = {
   onRefresh: () => void;
   onRefreshLedger: () => Promise<void>;
 };
+
+// prepareTransaction checks the mutation before stock and Gold, prepareLinkedBill
+// before the customer and credit checks, and readCheckout before any split leg.
+// Access checks and revision conflicts can still hide an earlier successful sale.
+export function saleRefusal(cause: unknown, retry: boolean, lang: Lang) {
+  const c = workspaceCopy[lang];
+  const b = billBookCopy[lang];
+  if (cause instanceof WebApiError) {
+    const { status, code } = cause;
+    if (status < 400 || status >= 500) return;
+    const final = new Map<string, [number, string]>([
+      ["credit_limit_exceeded", [422, b.creditLimit]],
+      ["bill_requires_private_customer", [422, b.choosePrivate]],
+      ["customer_missing", [404, b.customerUnavailable]],
+      ["product_missing", [404, posCopy[lang].unavailable]],
+      ["bill_entry_rejected", [422, posCopy[lang].balanceRejected]],
+      ["pro_required", [403, c.goldRequired]],
+    ]).get(code);
+    const definitive = final?.[0] === status;
+    const message = definitive ? final[1]
+      : status === 401 ? c.sessionEnded
+      : status === 403 ? c.forbidden
+      : status === 409 ? inventoryCopy[lang].conflict
+      : status === 426 ? unsentCopy[lang].update
+      : c.saveError;
+    const clear = !cause.details?.saved_revision &&
+      (retry ? definitive : [400, 401, 403, 404, 409, 422, 426].includes(status));
+    return { message, clear };
+  }
+  if (cause instanceof WebLedgerError) {
+    const message = cause.code === "permission_denied" ? c.forbidden
+      : cause.code === "stale_person" || cause.code === "person_read_only" ? b.customerUnavailable
+      : notKept(cause, lang);
+    if (message || retry) return { message: message ?? c.saveError, clear: !retry };
+  }
+}
 
 export function InventoryPOS({
   ledger,
@@ -393,32 +429,12 @@ export function InventoryPOS({
         );
     } catch (cause) {
       if (controller.signal.aborted) return;
-      let rejected: string | undefined;
+      const rejected = saleRefusal(cause, !!pending, lang);
       if (cause instanceof WebApiError) {
         if (cause.code === "pro_required") refreshWebProDisplays();
         else if (cause.status === 401 || cause.status === 403) onDenied();
-        if ([400, 401, 403, 404, 409, 422, 426].includes(cause.status)) {
-          const messages = new Map([
-            ["credit_limit_exceeded", b.creditLimit],
-            ["bill_requires_private_customer", b.choosePrivate],
-            ["customer_missing", b.customerUnavailable],
-            ["product_missing", p.unavailable],
-            ["pro_required", c.goldRequired],
-          ]);
-          rejected =
-            messages.get(cause.code) ??
-            (cause.status === 403 ? c.forbidden : cause.status === 409 ? t.conflict : c.saveError);
-        }
-      } else if (cause instanceof WebLedgerError) {
-        if (cause.code === "permission_denied") {
-          onDenied();
-          rejected = c.forbidden;
-        } else if (cause.code === "stale_person" || cause.code === "person_read_only") {
-          rejected = b.customerUnavailable;
-        } else rejected = notKept(cause, lang);
-      }
-      // Only a first attempt can be taken back. A retry may already be saved.
-      if (!pending && rejected) {
+      } else if (cause instanceof WebLedgerError && cause.code === "permission_denied") onDenied();
+      if (rejected?.clear) {
         try {
           window.sessionStorage.removeItem(pendingKey);
           setPending(null);
@@ -426,8 +442,8 @@ export function InventoryPOS({
           setError(p.storage);
           return;
         }
-        setError(rejected);
       }
+      if (rejected) setError(rejected.message);
       onRefresh();
     } finally {
       sending.current = null;
@@ -438,13 +454,14 @@ export function InventoryPOS({
   const header = (action?: ReactNode) => (
     <WorkspaceHeader id="inventory-heading" title={p.pos} action={action} />
   );
-  if ((!canSell || !catalog.length) && !pending && !receipt)
+  if ((!canSell || (!catalog.length && !draft.items.length)) && !pending && !receipt)
     return (
       <>
         {header()}
         <section className="workspace-report" aria-labelledby="inventory-heading">
           {tabs}
           <div className="workspace-list">
+            {error && <Notice error>{error}</Notice>}
             {canSell ? (
               <Empty icon="inventory" title={t.empty} body={start ? t.emptyHint : ""}>
                 {start}
@@ -598,6 +615,7 @@ export function InventoryPOS({
     </form>
   ) : !count ? (
     <div className="pos-blank">
+      {error && <Notice error>{error}</Notice>}
       <ShoppingCart aria-hidden="true" />
       <p>{p.empty}</p>
     </div>

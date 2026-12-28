@@ -53,6 +53,7 @@ import {
   hasPendingWebWrite,
   onlyUnusedInvitations,
   WebStockError,
+  WebPendingUnitChange,
   retryPendingWebWrite,
   listWebVaults,
   saveLastWebVault,
@@ -92,6 +93,7 @@ import { leaveWeb, UnsentWorkError, WebStoreUpgradeBlocked } from "../../lib/web
 import { NewVersionNotice } from "./AppUpdate";
 import { UnsentNotices, UnsentRows, UnsentWorkDialog, useOutbox } from "./UnsentWork";
 import { unsentCopy } from "./unsent-copy";
+import { PendingUnitNotice } from "./PendingUnitNotice";
 import { LedgerRefresh } from "./ledger-refresh";
 import { SignOutDialog } from "./SignOutDialog";
 import { workspaceCopy } from "./copy";
@@ -307,6 +309,7 @@ export default function LedgerWorkspace({
   const [modal, setModal] = useState<Modal | null>(null);
   const [signingOut, setSigningOut] = useState(false);
   const [pending, setPending] = useState(hasPendingWebWrite);
+  const [unitChange, setUnitChange] = useState<WebPendingUnitChange>();
   const [retrying, setRetrying] = useState(false);
   /** How much unsent work the question before signing out has to name, at least. */
   const [confirmSignout, setConfirmSignout] = useState<number>();
@@ -1260,6 +1263,19 @@ export default function LedgerWorkspace({
     }
   }
 
+  async function removeOldSave(change: WebPendingUnitChange) {
+    setRetrying(true);
+    try {
+      await change.remove();
+    } catch (cause) {
+      toast.push(mutationError(cause, c), "error");
+    } finally {
+      setUnitChange(undefined);
+      setPending(hasPendingWebWrite());
+      setRetrying(false);
+    }
+  }
+
   async function retrySave() {
     setRetrying(true);
     try {
@@ -1268,6 +1284,7 @@ export default function LedgerWorkspace({
       await loadVaults(savedVault ?? undefined);
       if (vaultID && (!savedVault || savedVault === vaultID)) await refresh(vaultID);
     } catch (cause) {
+      if (cause instanceof WebPendingUnitChange) return setUnitChange(cause);
       toast.push(
         cause instanceof WebStockError
           ? inventoryCopy[lang][cause.retryable ? "partial" : "failedLink"]
@@ -1521,7 +1538,13 @@ export default function LedgerWorkspace({
         !peopleRoute &&
         (ledger || bookSection) &&
         (reachable || (online && !keepsWork)) && <Notice error>{loadMessage}</Notice>}
-      {pending && (
+      {pending && (unitChange ? (
+        <PendingUnitNotice
+          change={unitChange}
+          busy={retrying}
+          onRemove={() => void removeOldSave(unitChange)}
+        />
+      ) : (
         <Notice>
           {c.pending}{" "}
           <button
@@ -1533,7 +1556,7 @@ export default function LedgerWorkspace({
             {retrying ? c.saving : c.retry}
           </button>
         </Notice>
-      )}
+      ))}
       {!supported && !profileSection && !peopleRoute && <Notice>{c.crypto}</Notice>}
       {ledger?.incomplete_people && !limited && showLedger ? (
         <Notice>{c.sharedNotice}</Notice>

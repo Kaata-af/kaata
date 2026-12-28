@@ -1393,7 +1393,7 @@ async function inJournal({ vault, hawala }: OutboxItem): Promise<HawalaRecord | 
 }
 
 /** Whether the ledger already shows everything this item was meant to do. */
-function hasArrived(ledger: WebLedger, { events }: OutboxItem): boolean {
+export function hasArrived(ledger: WebLedger, { events }: Pick<OutboxItem, "events">): boolean {
   if (!events?.length) return false;
   const { people, customer_groups: groups = [] } = ledger;
   const entries = [...ledger.entries, ...(ledger.shared_private_entries ?? [])];
