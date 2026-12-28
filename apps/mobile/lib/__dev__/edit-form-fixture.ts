@@ -1,5 +1,6 @@
 // The form of a saved tally on a phone that isn't there: the real form, its state,
 // its sums, its words and its saving, on top of a small imitation of the data layer.
+import { formatCalendarDate } from "../jalali";
 import assert from "node:assert/strict";
 import * as calculatorInput from "../calculator-input";
 import { NO_FACTS, type EntryFacts } from "../record-view";
@@ -137,7 +138,8 @@ const words = editWords("en");
 export const say = (key: Parameters<typeof words.editText>[0], values?: Record<string, string>) =>
   plain(words.editText(key, values));
 const format = {
-  formatDate: (date: number) => words.valueText({ date }),
+  // The app's plain date. words.valueText adds hidden direction marks for a sentence.
+  formatDate: (date: number) => formatCalendarDate(date, "en", "gregorian"),
   formatTimestamp: (moment: number) => words.valueText({ moment }),
 };
 const i18n = { t: (key: string) => key, getLocale: () => "en" };
