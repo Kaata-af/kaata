@@ -20,7 +20,7 @@ import { fonts, sansLineHeight } from "../lib/fonts";
 import { formatAmount, formatTimestamp } from "../lib/format";
 import { ltrIsolate } from "../lib/bidi";
 import { fromMinorUnits } from "../lib/money";
-import { t } from "../lib/i18n";
+import { getLocale, t } from "../lib/i18n";
 import {
   asksForAnswer,
   balanceText,
@@ -38,6 +38,7 @@ import {
   type RecordView,
 } from "../lib/record-view";
 import { radius } from "../lib/tokens";
+import { shownTransferNote } from "../lib/transfer-fill";
 import type { Entry } from "../lib/types";
 
 // The author chip's diameter. 20 is not a round number pulled from the air:
@@ -183,7 +184,10 @@ export const EntryRow = memo(function EntryRow(props: {
   const { entry, facts = NO_FACTS, account } = props;
   const { tab } = entry;
   // An opening entry has no authored note; label it in the reader's language.
-  const note = entry.note ?? (tab?.kind === "opening" ? t("tab.opening.note") : null);
+  // A transfer names the other customer instead of the number in its saved note.
+  const note = entry.transfer_id
+    ? shownTransferNote(entry.note, facts.peer?.name ?? null, getLocale())
+    : (entry.note ?? (tab?.kind === "opening" ? t("tab.opening.note") : null));
   const showFullNote = props.showFullNote || fontScale > 1.2;
   const voided = tab?.voided === true;
   // An undone transfer stands in the history beside the one that undid it.
@@ -332,9 +336,9 @@ export const EntryRow = memo(function EntryRow(props: {
     tab && tab.status === "disputed" && !voided && tab.dispute_reason
       ? t("tab.disputedReason", { reason: tab.dispute_reason })
       : null;
-  // Where the sentence below already names the other customer, one line is enough.
+  // The note already names the other customer. In another currency their amount is new.
   const peer =
-    view && facts.peer && !facts.peer.same && !["transfer", "undoRefused", "removed"].includes(view.state)
+    view && facts.peer && !facts.peer.same && facts.peer.currency !== (entry.currency ?? "")
       ? facts.peer
       : null;
   // A request that waits for me: its sentence, and what is left if I say yes.
@@ -600,9 +604,7 @@ export const EntryRow = memo(function EntryRow(props: {
                 {recordText(lost[0])}
               </Text>
             ) : null}
-            {peer && entry.transfer_side ? (
-              <TransferPeerDetails peer={peer} side={entry.transfer_side === "from" ? "to" : "from"} />
-            ) : null}
+            {peer ? <TransferPeerDetails peer={peer} /> : null}
             {rowOpen && !excluded && facts.stock.length ? (
               <EntryStock lines={facts.stock} outgoing={isGave} />
             ) : null}

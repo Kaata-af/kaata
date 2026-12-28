@@ -67,8 +67,7 @@ const en = {
   fixNotSent: "Your correction did not get through. The tally stays as it was.",
   changeNotSent: "Your change did not get through. The tally stays as it was.",
   deleteNotSent: "This was not deleted. The tally stays as it was.",
-  transferTo: "Transfer to {name}. To change it, undo it first.",
-  transferFrom: "Transfer from {name}. To change it, undo it first.",
+  transferWith: "Transfer with {name}. To change it, undo it first.",
   conversion: "Changed from {from} to {to}. To change it, undo it first.",
   undone: "Undone on {date}. It no longer counts.",
   isUndo: "This undoes the transfer of {date}.",
@@ -154,7 +153,8 @@ const en = {
   askRequestDeleteBody: "It counts until {name} says yes.",
   askYesDelete: "Delete {amount} for you and {name}?",
   askUndoTransfer: "Undo this transfer?",
-  undoTransferBody: "{amount} goes from {to} back to {from}. Both tallies stay in the history.",
+  undoTransferBody:
+    "The transfer of {amount} between {name} and {other} is undone. Both tallies stay in the history.",
   // Messages
   deletedHere: "Deleted",
   deleted: "{amount} deleted",
@@ -365,8 +365,7 @@ const fa: Record<EditKey, string> = {
   fixNotSent: "درخواست اصلاح شما نرسید. ثبت همان‌طور مانده است.",
   changeNotSent: "تغییر شما انجام نشد. ثبت همان‌طور مانده است.",
   deleteNotSent: "این حذف نشد. ثبت همان‌طور مانده است.",
-  transferTo: "انتقال به {name}. برای تغییر، اول آن را برگردانید.",
-  transferFrom: "انتقال از {name}. برای تغییر، اول آن را برگردانید.",
+  transferWith: "انتقال با حساب {name}. برای تغییر، اول آن را برگردانید.",
   conversion: "از {from} به {to} تبدیل شد. برای تغییر، اول آن را برگردانید.",
   undone: "در {date} برگردانده شد. دیگر حساب نمی‌شود.",
   isUndo: "با این ثبت، انتقال {date} برگردانده شد.",
@@ -453,7 +452,7 @@ const fa: Record<EditKey, string> = {
   askYesDelete: "{amount} برای شما و {name} حذف شود؟",
   askUndoTransfer: "این انتقال برگردانده شود؟",
   undoTransferBody:
-    "{amount} از حساب {to} به حساب {from} برگردانده می‌شود. هر دو ثبت در تاریخچه می‌ماند.",
+    "انتقال {amount} بین {name} و {other} برگردانده می‌شود. هر دو ثبت در تاریخچه می‌ماند.",
   // Messages
   deletedHere: "حذف شد",
   deleted: "{amount} حذف شد",
@@ -661,8 +660,7 @@ const ps: Record<EditKey, string> = {
   fixNotSent: "ستاسو د سمون غوښتنه ونه رسېده. ثبت لکه پخوا پاتې دی.",
   changeNotSent: "ستاسو بدلون ونه شو. ثبت لکه پخوا پاتې دی.",
   deleteNotSent: "دا ړنګ نه شو. ثبت لکه پخوا پاتې دی.",
-  transferTo: "{name} ته لېږد. د بدلولو لپاره یې لومړی بېرته وګرځوئ.",
-  transferFrom: "له {name} څخه لېږد. د بدلولو لپاره یې لومړی بېرته وګرځوئ.",
+  transferWith: "د {name} له حساب سره لېږد. د بدلولو لپاره یې لومړی بېرته وګرځوئ.",
   conversion: "له {from} څخه {to} ته واوښت. د بدلولو لپاره یې لومړی بېرته وګرځوئ.",
   undone: "په {date} بېرته وګرځول شو. نور نه حسابېږي.",
   isUndo: "په دې ثبت د {date} لېږد بېرته وګرځول شو.",
@@ -749,7 +747,7 @@ const ps: Record<EditKey, string> = {
   askYesDelete: "{amount} ستاسو او د {name} لپاره ړنګ شي؟",
   askUndoTransfer: "دا لېږد بېرته وګرځي؟",
   undoTransferBody:
-    "{amount} د {to} له حسابه د {from} حساب ته بېرته ګرځول کېږي. دواړه ثبتونه په تاریخچه کې پاتې کېږي.",
+    "د {name} او {other} ترمنځ د {amount} لېږد بېرته ګرځول کېږي. دواړه ثبتونه په تاریخچه کې پاتې کېږي.",
   // Messages
   deletedHere: "ړنګ شو",
   deleted: "{amount} ړنګ شول",

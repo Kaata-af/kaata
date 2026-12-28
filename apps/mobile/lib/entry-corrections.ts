@@ -9,6 +9,7 @@ import { matchesEntryVersion, type EntryCorrectionReason, type EntryCorrectionRe
 import { isTransferUndoEntry, transferUndoEntryId, transferUndoId } from "./entry-correction-ids";
 import { entryRecordedAtSql, isValidEntryDate } from "./entry-date";
 import { hasPendingEntryMove, PendingEntryMoveError, recordAgainStockKey } from "./entry-move-pair";
+import { getLocale } from "./i18n";
 import { stockLines } from "./inventory-model";
 import { prepareEntryDeleted, preparePrivateEntry, RoleGateRejectionError } from "./event-log";
 import type { EntryCreatedEvent, EntryDeletedEvent } from "./events";
@@ -265,7 +266,7 @@ async function transferPlan(tx: SQLiteTx, scope: Scope, id: string, canCreate: b
   const draft: TransferDraft = {
     fromId: to.person_id, toId: from.person_id, fromCurrency: to.currency, toCurrency: from.currency,
     fromAmount: to.amount_afn, toAmount: from.amount_afn, occurredAtMs: Date.now(),
-    locale: "en", note: "", ...(exchangeSource ? { exchangeSource } : {}),
+    locale: getLocale(), note: "", ...(exchangeSource ? { exchangeSource } : {}),
   };
   if (exchangeSource) {
     const payer = await getPerson(draft.fromId, draft.fromCurrency);

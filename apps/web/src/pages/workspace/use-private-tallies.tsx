@@ -359,7 +359,7 @@ export function usePrivateTallies({
         return setAsked({
           way: "undoTransfer",
           entries: [entry],
-          question: undoTransferQuestion(record, old, { name: accountName }),
+          question: undoTransferQuestion(record, old, person.name),
         });
       case "openPerson":
         return target ? roads.person?.(target) : undefined;

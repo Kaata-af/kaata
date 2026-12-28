@@ -138,15 +138,15 @@ for (const key of editKeys)
   if (editCopy.fa[key].includes("برگرد"))
     assert.match(
       `${key} ${editCopy.en[key]}`,
-      /undo|undone|goes from|restore/i,
+      /undo|undone|restore/i,
       `${key}: another word than Undo`,
     );
 assert.equal(
-  fillEditCopy("en", "transferTo", { name: "Karim" }).includes("{"),
+  fillEditCopy("en", "transferWith", { name: "Karim" }).includes("{"),
   false,
   "a value takes its place",
 );
-assert.ok(fillEditCopy("en", "transferTo").includes("{name}"), "a missing one is seen in tests");
+assert.ok(fillEditCopy("en", "transferWith").includes("{name}"), "a missing one is seen in tests");
 
 // The old keys that say the same thing say it with the same words.
 const same: Partial<Record<StringKey, EditKey>> = {

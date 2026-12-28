@@ -20,6 +20,7 @@ import { readFileSync } from "node:fs";
 import ts from "typescript";
 import { standardPrimary } from "../primary-theme";
 import { NO_FACTS, recordRights, type RecordAccount, type TallyChange } from "../record-view";
+import { transferCopy } from "../transfer-copy";
 import { editWords, plain } from "./edit-words-fixture";
 import { mockLoadingComponent } from "./ui-fixture";
 
@@ -125,7 +126,9 @@ const mocks: Record<string, any> = {
   "../lib/bidi": require("../bidi"),
   "../lib/money": require("../money"),
   "../lib/tokens": { radius: { sm: 8, md: 12, pill: 999 }, icon: { trailing: 16 }, TOUCH_MIN: 44 },
+  "../lib/transfer-fill": require("../transfer-fill"),
   "../lib/i18n": {
+    getLocale: () => (rtl ? "fa" : "en"),
     t: (key: string, vars?: Record<string, string>) => {
       let value = key;
       if (key === "tab.addedBy" || key === "entry.addedBy")
@@ -404,10 +407,23 @@ for (const direction of [false, true]) {
   });
   slots = [];
   assert.equal(other(render(transfer("undone"))), undefined, "a closed row stays quiet");
-  assert.equal(other(opened(transfer("undone")))?.props.side, "to");
+  assert.equal(other(opened(transfer("undone"))), undefined, "the note names the other customer");
   const open = opened(transfer("open"));
-  assert.equal(other(open), undefined, "the sentence already names the other customer");
-  assert.ok(text(open).includes(say("transferTo", { name: "Farid" })));
+  assert.equal(other(open), undefined);
+  assert.ok(text(open).includes(say("transferWith", { name: "Farid" })));
+  const dollars = transfer("open");
+  Object.assign(dollars.facts, { peer: { ...peer, currency: "USD" } });
+  assert.equal(other(opened(dollars))?.props.peer.currency, "USD", "their amount is new");
+  // The number in the saved note says nothing to anybody. The other customer does.
+  const noted = (note: string, more: object = {}) =>
+    text(render({ ...transfer("open"), ...more, entry: { ...transfer("open").entry, note } }));
+  const saved = "Transfer in #364E3F4822CC";
+  const word = transferCopy[rtl ? "fa" : "en"].title;
+  assert.ok(noted(saved).includes(`${word} · Farid`));
+  assert.ok(noted(saved + " · for rent").includes(`${word} · Farid · for rent`));
+  assert.ok(!noted(saved).includes("364E"));
+  const unseen = noted(saved, { facts: NO_FACTS });
+  assert.ok(unseen.includes(word) && !unseen.includes("364E"), "the other side may be hidden");
   const hawala = {
     ...base,
     vaultId: "book",

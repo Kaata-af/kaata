@@ -524,10 +524,12 @@ export function useTallyActions(page: TallyPage): {
               latest.current.toast.push(editText("takenBack"), "success");
             }),
           );
-        case "undoTransfer":
-          return askAbout(at, action, undoTransferQuestion(entry, facts, account), () => {
+        case "undoTransfer": {
+          const name = now().person?.name ?? account.name;
+          return askAbout(at, action, undoTransferQuestion(entry, facts, name), () => {
             void work(at, action, () => backTransfer(at));
           });
+        }
         case "openBill":
           return router.push({ pathname: "/bill-book", params: target ? { id: target } : {} });
         case "openHawala":

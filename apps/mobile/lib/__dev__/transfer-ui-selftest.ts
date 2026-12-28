@@ -2,12 +2,13 @@ import assert from "node:assert/strict";
 import { ltrIsolate } from "../bidi";
 import { editCopy } from "../edit-copy";
 import { formatMinorAmount, formatMoneyAmount } from "../money";
-import type { PeerFact } from "../record-view";
+import { NO_FACTS, undoTransferQuestion, type PeerFact } from "../record-view";
 import { transferCopy } from "../transfer-copy";
 import {
   movableCurrency,
   plainTransferNote,
   readTransferFill,
+  shownTransferNote,
   transferAgain,
   transferParams,
   type TransferParams,
@@ -253,21 +254,13 @@ function peerDetails() {
         textDir: () => ({}),
         useIsRTL: () => locale !== "en",
       },
-      "../lib/i18n": { getLocale: () => locale },
       "../lib/money": { formatMinorAmount },
       "../lib/tokens": { space: {}, typography: {} },
-      "../lib/transfer-copy": { transferCopy },
     });
-    for (const side of ["from", "to"] as const) {
-      const line = TransferPeerDetails({
-        peer: { personId: "b", name: "Maryam", minor: 123_450, currency: "AFN", same: false },
-        side,
-      });
-      assert.equal(
-        [line.props.children].flat(Infinity).join(""),
-        `${transferCopy[locale][side]} · Maryam · 1,234.50 AFN`,
-      );
-    }
+    const line = TransferPeerDetails({
+      peer: { personId: "b", name: "Maryam", minor: 123_450, currency: "AFN", same: false },
+    });
+    assert.equal([line.props.children].flat(Infinity).join(""), "Maryam · 1,234.50 AFN");
   }
 }
 
@@ -379,6 +372,18 @@ function checkAgain() {
             exchangeSource,
           );
           assert.notEqual(stored, text);
+          // A row names the other customer, in the language of the app, whoever wrote it.
+          for (const reader of ["en", "fa", "ps"] as const) {
+            const copy = transferCopy[reader];
+            const other = "\u2068Maryam\u2069";
+            const shown = exchangeSource
+              ? [exchangeSource === side ? copy.convertFrom : copy.convertTo]
+              : [copy.title, other];
+            assert.equal(
+              shownTransferNote(stored, "Maryam", reader),
+              [...shown, text].filter(Boolean).join(" · "),
+            );
+          }
           assert.equal(plainTransferNote(stored), text, stored);
         }
       }
@@ -387,6 +392,8 @@ function checkAgain() {
   assert.equal(plainTransferNote("  Transfer out of the shop "), "Transfer out of the shop");
   assert.equal(plainTransferNote("Transfer out #12"), "Transfer out #12");
   assert.equal(plainTransferNote(null), "");
+  assert.equal(shownTransferNote("Transfer out #12", "Maryam", "en"), "Transfer out #12");
+  assert.equal(shownTransferNote(null, "Maryam", "en"), null);
 
   // A link that carries less, or nonsense, never invents an amount or a currency.
   const empty = { currency: "", text: "" };
@@ -624,6 +631,13 @@ async function checkMove() {
       await f.ready();
       assert.equal(f.get("Header").title, f.copy.move);
       assert.ok(f.text().includes(owes ? f.copy.moveDebt : f.copy.moveCredit));
+      // A debt is received from the first customer and given to the other one, as the two
+      // saved tallies say it. Only money the shop owes goes "from" one "to" the other.
+      const words = owes ? [f.copy.received, f.copy.gave] : [f.copy.from, f.copy.to];
+      const label = (side: string) => nodes(f.id("transfer-" + side)!.children)
+        .find((node) => node.type === "Text")!.props.children;
+      assert.deepEqual([label("from"), label("to")], words);
+      assert.equal(f.id("transfer-from")!.accessibilityLabel, words[0]);
       assert.equal(f.id("transfer-swap"), undefined);
       f.id("transfer-from")!.onPress && assert.equal(f.id("transfer-from")!.disabled, true);
       const selectors = () => nodes(f.hooks.tree).filter((node) => node.type === "Currency");
@@ -644,7 +658,14 @@ async function checkMove() {
       await f.review();
       const text = f.text();
       const at = (name: string) => text.indexOf(name);
-      assert.ok(at(f.copy.from) >= 0 && at("Ahmad") < at("Maryam"), "The first customer first");
+      assert.ok(at("Ahmad") >= 0 && at("Ahmad") < at("Maryam"), "The first customer first");
+      const [first, second] = nodes(f.hooks.tree)
+        .filter((node) => node.type === "MoneyPaper")
+        .map((card) => JSON.stringify(nodes(card).filter((node) => node.type === "Text")));
+      assert.ok(first.includes("Ahmad") && first.includes(owes ? f.copy.received : f.copy.gave));
+      assert.ok(second.includes("Maryam") && second.includes(owes ? f.copy.gave : f.copy.received));
+      for (const [card, word] of [[first, f.copy.from], [second, f.copy.to]])
+        assert.equal(card.includes(word + " · "), !owes, "No direction for a debt");
       f.gate.resolve();
       await f.get("Button").onPress();
       const { occurredAtMs, note, ...draft } = f.commits[0].draft;
@@ -662,6 +683,23 @@ async function checkMove() {
       });
       assert.deepEqual(f.commits[0].reviewed, owes ? { from: 100, to: 200 } : { from: -12, to: 8.25 });
       assert.equal(f.backs(), 1, "Back to Home");
+      // A debt goes to the other customer, but its two tallies are those of a transfer the
+      // other way round. So nothing said about them afterwards may name a direction.
+      const names = { a: "Ahmad", b: "Maryam" } as Record<string, string>;
+      for (const side of ["from", "to"] as const) {
+        const [own, other] = side === "from" ? [draft.fromId, draft.toId] : [draft.toId, draft.fromId];
+        const tally = { id: "t", type: side === "from" ? "debt" : "payment", amount_afn: 10, currency,
+          transfer_id: "pair", transfer_side: side } as unknown as Entry;
+        const peer = { personId: other, name: names[other], same: false, minor: 1000, currency };
+        const { body } = undoTransferQuestion(tally, { ...NO_FACTS, peer }, names[own]);
+        assert.deepEqual(body, [{ key: "undoTransferBody", values: {
+          amount: { money: { minor: 1000, currency } },
+          name: { text: names[own] },
+          other: { text: names[other] },
+        } }]);
+      }
+      for (const key of ["undoTransferBody", "transferWith"] as const)
+        assert.doesNotMatch(editCopy[locale][key], /\b(from|to) \{|(^| )(از|به|له) \{|\} ته/, key);
       f.hooks.unmount();
     }
   }
@@ -758,8 +796,8 @@ async function main() {
     await f.review();
     assert.ok(f.text().includes(ltrIsolate("#A")));
     assert.ok(f.text().includes(ltrIsolate("+93700123456")));
-    assert.ok(f.text().includes("−1.75 USD"));
-    assert.ok(f.text().includes("−2 USD"));
+    assert.ok(f.text().includes("−1.75\u00a0USD"));
+    assert.ok(f.text().includes("−2\u00a0USD"));
     assert.ok(f.text().includes(f.copy.reverseHint));
     f.get("Header").onBack();
     f.render();
@@ -775,7 +813,7 @@ async function main() {
     f.state.pending = locale !== "en";
     await f.review();
     assert.ok(f.text().includes(f.copy.creditWarning));
-    assert.ok(f.text().includes("−617.50 AFN"));
+    assert.ok(f.text().includes("−617.50\u00a0AFN"));
     const confirm = f.get("Button").onPress;
     const once = confirm();
     await confirm();

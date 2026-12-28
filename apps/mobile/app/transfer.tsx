@@ -392,7 +392,7 @@ function CustomerTransfer() {
 
   function balance(value: number, code: string) {
     if (value === 0) return copy.settled;
-    return `${value > 0 ? copy.theyOwe : copy.weOwe} ${ltrIsolate(`${value > 0 ? "+" : "−"}${formatAmount(value)} ${getCurrencyLabel(code)}`)}`;
+    return `${value > 0 ? copy.theyOwe : copy.weOwe} ${ltrIsolate(`${value > 0 ? "+" : "−"}${formatAmount(value)}\u00a0${getCurrencyLabel(code)}`)}`;
   }
 
   function accountRow(side: Side, leg: Leg, customer?: TransferAccount) {
@@ -421,13 +421,16 @@ function CustomerTransfer() {
     const gives = outgoing !== sourceIsPayment;
     const ink = gives ? colors.payText : colors.collectText;
     const fixed = moving && outgoing;
+    // A debt that moves is saved as received from the first customer and given to the
+    // other one. "From" and "To" would say the opposite of the two saved tallies.
+    const word = moving && sourceIsPayment ? (outgoing ? copy.received : copy.gave) : copy[side];
     const reference = customer && customerReference(customer);
     return (
       <View ref={fields.anchor(side)} style={[s.account, !stackFields && row,
         !!fields.field(side).error && { borderWidth: 1, borderColor: colors.danger }]}>
         <Pressable
           accessibilityRole={fixed ? undefined : "button"}
-          accessibilityLabel={fixed ? copy.from : title}
+          accessibilityLabel={fixed ? word : title}
           accessibilityValue={
             customer ? { text: `${bidiIsolate(customer.name)} · ${reference}` } : undefined
           }
@@ -447,7 +450,7 @@ function CustomerTransfer() {
             color={ink}
           />
           <View style={s.grow}>
-            <Text style={[s.label, dir, { color: ink }]}>{copy[side]}</Text>
+            <Text style={[s.label, dir, { color: ink }]}>{word}</Text>
             <Text style={[s.title, dir]}>{customer?.name ?? title}</Text>
             {reference && <Text style={[s.body, dir]}>{reference}</Text>}
             {customer && (
@@ -468,7 +471,7 @@ function CustomerTransfer() {
         hasCurrencyChoice(leg.currency, moving ? open : book.currencies) ? (
           <CurrencySelector
             value={leg.currency}
-            label={`${copy[side]} · ${copy.currency}`}
+            label={`${word} · ${copy.currency}`}
             onChange={(code) => changeCurrency(side, code)}
             disabled={busy}
             allowedCurrencies={moving ? open : book.currencies}
@@ -513,15 +516,19 @@ function CustomerTransfer() {
     const amount = outgoing ? data.draft.fromAmount : data.draft.toAmount;
     const ink = outgoing ? colors.payText : colors.collectText;
     const before = customer.balances[code] ?? 0;
+    // A moved debt needs no "From" or "To": the line with the amount says who gave.
+    const role = data.draft.exchangeSource
+      ? side === data.draft.exchangeSource
+        ? copy.convertFrom
+        : copy.convertTo
+      : data.moved === "to"
+        ? null
+        : copy[side];
     return (
       <MoneyPaper key={side} tone={outgoing ? "pay" : "collect"} name={code} style={s.card}>
         <Text style={[s.title, dir]}>
-          {data.draft.exchangeSource
-            ? side === data.draft.exchangeSource
-              ? copy.convertFrom
-              : copy.convertTo
-            : copy[data.moved ? (side === data.moved ? "from" : "to") : side]}{" "}
-          · {bidiIsolate(customer.name)}
+          {role ? `${role} · ` : ""}
+          {bidiIsolate(customer.name)}
         </Text>
         <Text style={[s.body, dir]}>{customerReference(customer)}</Text>
         <View style={[row, s.line]}>
@@ -532,7 +539,7 @@ function CustomerTransfer() {
           />
           <Text style={[s.title, dir, s.grow, { color: ink }]}>
             {outgoing ? copy.gave : copy.received}{" "}
-            {ltrIsolate(`${formatAmount(amount)} ${getCurrencyLabel(code)}`)}
+            {ltrIsolate(`${formatAmount(amount)}\u00a0${getCurrencyLabel(code)}`)}
           </Text>
         </View>
         <Text style={[s.body, dir]}>
@@ -779,7 +786,7 @@ function CustomerTransfer() {
                       <Text style={s.allText}>{conversion ? copy.convertAll : copy.moveAll}</Text>
                       <Text style={s.body}>
                         {ltrIsolate(
-                          `${formatAmount(outstanding)} ${conversion ? from.currency : getCurrencyLabel(from.currency)}`,
+                          `${formatAmount(outstanding)}\u00a0${conversion ? from.currency : getCurrencyLabel(from.currency)}`,
                         )}
                       </Text>
                     </Pressable>

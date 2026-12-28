@@ -414,9 +414,13 @@ export async function exerciseEntryCorrections(folder: string) {
   assert.deepEqual(await ops.undoTransfer(original), { ok: false, reason: "unverified" });
   ack();
   assert.equal((await ops.readTransferUndo(rowEntry(original))).status, "available");
+  lib("i18n").setLocale("fa");
   assert.deepEqual(await ops.undoTransfer(original), { ok: true, transferId: undoId(original), pending: true, credit_pending: false });
+  lib("i18n").setLocale("en");
   assert.deepEqual(await ops.undoTransfer(original), { ok: true, transferId: undoId(original), pending: true, credit_pending: false });
   assert.equal(rowsFor(undoId(original)).length, 2);
+  assert.deepEqual(rowsFor(undoId(original)).map((row: any) => JSON.parse(row.payload_json).note.split(" #")[0]).sort(),
+    ["انتقال از حساب", "انتقال به حساب"], "the undo is written in the language of the app");
   assert.deepEqual(await balance(), [3.21, 1.23, -3.21, 0]);
   const accepted = serverVerdict(undoId(original), "transfer");
   await sync.pushEvents(vaultId);

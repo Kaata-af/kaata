@@ -261,12 +261,12 @@ const cases: Record<string, Case> = {
   "14 transfer to somebody": {
     entry: transfer("from"),
     facts: { peer },
-    owner: ["transfer", "openPerson", "undoTransfer", "transferTo"],
+    owner: ["transfer", "openPerson", "undoTransfer", "transferWith"],
   },
   "14 transfer from somebody": {
     entry: transfer("to"),
     facts: { peer },
-    owner: ["transfer", "openPerson", "undoTransfer", "transferFrom"],
+    owner: ["transfer", "openPerson", "undoTransfer", "transferWith"],
   },
   "14 transfer whose other side may not be seen": {
     entry: transfer("to"),
@@ -710,7 +710,7 @@ expect("clerk, transfer", see(transfer(), "clerk", { facts: { peer } }), [
   "transfer",
   "openPerson",
   "undoTransfer",
-  "transferTo",
+  "transferWith",
 ]);
 // One button left stands alone, with the same reason as before.
 expect("own role: change, not delete", see(tally(), "changer"), ["private", "edit", null]);
@@ -1141,14 +1141,13 @@ assert.deepEqual(ask(en, view.yesDeleteQuestion(shared(), karim, balance)), {
   cancelLabel: "Keep it",
   destructive: true,
 });
-assert.equal(
-  ask(en, view.undoTransferQuestion(transfer("from"), facts({ peer }), karim)).description,
-  "5,000 AFN goes from Farid Noori back to Karim. Both tallies stay in the history.",
-);
-assert.equal(
-  ask(en, view.undoTransferQuestion(transfer("to"), facts({ peer }), karim)).description,
-  "5,000 AFN goes from Karim back to Farid Noori. Both tallies stay in the history.",
-);
+// A moved debt is saved like a transfer the other way round, so the question names no
+// direction, and both customers in full.
+for (const side of ["from", "to"] as const)
+  assert.equal(
+    ask(en, view.undoTransferQuestion(transfer(side), facts({ peer }), "Karim Ahmadi")).description,
+    "The transfer of 5,000 AFN between Karim Ahmadi and Farid Noori is undone. Both tallies stay in the history.",
+  );
 assert.deepEqual(
   ask(en, view.deleteManyQuestion([tally(), tally({ amount_afn: 400 })], 1, karim, balance, true)),
   {

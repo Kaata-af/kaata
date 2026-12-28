@@ -824,7 +824,9 @@ function transferPlan(entry: Entry, facts: EntryFacts, account: RecordAccount): 
   }
   return {
     state: "transfer",
-    reasons: there ? [text(out ? "transferTo" : "transferFrom", { name: there })] : [],
+    // A debt that moved is saved like a transfer the other way round, so "from" or "to"
+    // would be wrong for one of them. The amount already says who gave.
+    reasons: there ? [text("transferWith", { name: there })] : [],
     start: open,
     end: button("undoTransfer"),
   };
@@ -1214,14 +1216,13 @@ export function yesDeleteQuestion(
   };
 }
 
+/** Two customers stand in it, so `name` is the full name of this one. */
 export function undoTransferQuestion(
   entry: Entry,
   facts: EntryFacts,
-  account: Pick<RecordAccount, "name">,
+  name: string,
 ): RecordQuestion {
   const { peer } = facts;
-  const here: RecordValue = { text: account.name };
-  const out = entry.transfer_side === "from";
   return {
     title: text("askUndoTransfer"),
     about: null,
@@ -1229,9 +1230,9 @@ export function undoTransferQuestion(
       peer && !peer.same
         ? [
             text("undoTransferBody", {
-              amount: { money: out ? moneyOf(entry) : peer },
-              from: out ? here : { text: peer.name },
-              to: out ? { text: peer.name } : here,
+              amount: { money: moneyOf(entry) },
+              name: { text: name },
+              other: { text: peer.name },
             }),
           ]
         : [],
