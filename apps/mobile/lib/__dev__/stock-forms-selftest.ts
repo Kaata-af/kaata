@@ -188,7 +188,7 @@ function screen(file: "TradeSheet" | "CorrectSheet", product: Product, props: ob
   };
   const plain = (text: unknown) =>
     String(text)
-      .replace(/[\u2066-\u2069]/g, "")
+      .replace(/[\u200e\u200f\u2066-\u2069]/g, "")
       .replace(/\u00a0/g, " ");
   render();
   return {

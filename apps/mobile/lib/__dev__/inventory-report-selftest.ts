@@ -93,7 +93,7 @@ const values = buildInventoryReport({
 assert.equal(values.rows.length, 4);
 assert.deepEqual(values.totals, ["Total   1,440 AFN", "Total   1.13 USD"]);
 // It says how many are missing from the sum, and why.
-const plain = (text: string) => text.replace(/[\u2066-\u2069]/g, "");
+const plain = (text: string) => text.replace(/[\u200e\u200f\u2066-\u2069]/g, "");
 assert.match(plain(values.subtitle), /Not counted: 1 product with no purchase cost/);
 assert.match(plain(values.subtitle), /Not counted: 1 product below zero/);
 assert.deepEqual(values.rows.find(([key]) => key.startsWith(product.name))?.slice(1), [

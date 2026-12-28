@@ -10,7 +10,8 @@ import { compileUI, nodes, type UINode } from "./ui-fixture";
 import { uiTree } from "./ui-tree";
 
 const c = stockCopy.fa;
-const plain = (text: string) => text.replace(/[\u2066-\u2069]/g, "").replace(/\u00a0/g, " ");
+const plain = (text: string) =>
+  text.replace(/[\u200e\u200f\u2066-\u2069]/g, "").replace(/\u00a0/g, " ");
 const words = (node: any): string =>
   Array.isArray(node)
     ? node.map(words).join("")

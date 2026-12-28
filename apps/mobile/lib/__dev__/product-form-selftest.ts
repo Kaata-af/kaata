@@ -65,7 +65,7 @@ function screen(options: { original?: Product; currencies?: string[]; offerSizes
   const field = (label: string) =>
     all("Field").find((n) => String(n.props.label).startsWith(label))?.props;
   /** Without the marks that keep a word in its own direction. */
-  const titled = (label: string) => field(label)!.label.replace(/[\u2066-\u2069]/g, "");
+  const titled = (label: string) => field(label)!.label.replace(/[\u200e\u200f\u2066-\u2069]/g, "");
   const chip = (label: string) => all("Chip").find((n) => n.props.label === label)?.props;
   render();
   return {

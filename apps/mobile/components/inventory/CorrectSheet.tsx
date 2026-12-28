@@ -11,7 +11,7 @@ import {
   stepQuantity,
   type CorrectWay,
 } from "../../lib/stock-correct";
-import { balanceText, say, stockText } from "../../lib/stock-text";
+import { balanceText, say, signedText, stockText } from "../../lib/stock-text";
 import { space } from "../../lib/tokens";
 import { transactionDay } from "../../lib/transaction-date";
 import { Button } from "../Button";
@@ -129,7 +129,7 @@ export function CorrectSheet({
                   <View style={[s.sum, row]}>
                     <Text style={[p.title, dir]}>{c.difference}</Text>
                     <Text style={[p.title, s.end, { writingDirection: rtl ? "rtl" : "ltr" }]}>
-                      {(difference > 0 ? "+ " : "− ") + stockText(locale, product, difference)}
+                      {signedText(locale, difference > 0, stockText(locale, product, difference))}
                     </Text>
                   </View>
                 )}

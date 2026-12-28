@@ -16,9 +16,19 @@ import {
   suggestedSizePrice,
   unevenMilli,
 } from "../size-ladder";
-import { countOf, howManyText, sizeSentence, stockText } from "../stock-text";
+import {
+  altogetherText,
+  balanceText,
+  changeText,
+  countOf,
+  howManyText,
+  say,
+  sizeSentence,
+  stockText,
+} from "../stock-text";
 
-const plain = (text: string) => text.replace(/[\u2066-\u2069]/g, "").replace(/\u00a0/g, " ");
+const plain = (text: string) =>
+  text.replace(/[\u200e\u200f\u2066-\u2069]/g, "").replace(/\u00a0/g, " ");
 const eggs: Product = {
   id: randomUUID(),
   mutation_id: randomUUID(),
@@ -80,14 +90,63 @@ assert.equal(suggestedSizePrice(eggs, sizes, ladder.units[2].id), 1000, "typed p
 assert.equal(plain(sizeSentence("fa", sizes)), "1 کارتن = 6 پتنوس = 180 دانه");
 assert.equal(plain(stockText("fa", { ...eggs, sizes }, 395000)), "2 کارتن، 1 پتنوس، 5 دانه");
 assert.equal(plain(stockText("fa", { ...eggs, sizes }, 0)), "0 دانه");
-assert.match(stockText("fa", { ...eggs, sizes }, 395000), /^\u2067/, "counts run from the right");
-assert.match(sizeSentence("fa", sizes), /^\u2067/, "and so does the sentence");
 assert.equal(plain(countOf("fa", "کیلو", 1250500)), "1,250.5 کیلو");
 assert.equal(plain(countOf("en", "box", 2000)), "2 boxes");
 assert.equal(plain(countOf("en", "box", 1000)), "1 box");
 assert.equal(plain(countOf("en", "bottle", 4000)), "4 bottles");
 assert.match(countOf("fa", "دانه", 5000), /5\u00a0دانه/, "a line never breaks inside a count");
 assert.equal(plain(countOf("en", "بوجی", 2000)), "2 بوجی", "a typed name stays as it is");
+
+// Android 14 and older draw a line wrong as soon as its pieces have to be swapped
+// (lib/bidi.ts). «− 1 پتنوس» came out as «پتنوس1 −», and a wrapped «28 دانه» as «28دانه».
+// So a line tells its direction first, text of that direction stands in it without an
+// isolate, and an isolate never holds a letter of it.
+{
+  const persian = /[\u0620-\u065f\u066e-\u06ef]/;
+  const inOrder = (text: string, rtl: boolean) => {
+    const bare = text.replace(/\u2066[^\u2066-\u2069]*\u2069/g, (part) => {
+      assert.ok(rtl && !persian.test(part), `isolated for nothing: ${JSON.stringify(text)}`);
+      return "";
+    });
+    assert.doesNotMatch(bare, /[\u2066-\u2069]/, `nested: ${JSON.stringify(text)}`);
+    assert.match(bare, rtl ? /^[\u200f\u0620-\u06ef]/ : /^[\u200eA-Za-z]/, "its direction first");
+    if (rtl) assert.doesNotMatch(bare, /[A-Za-z]/, `Latin loose in it: ${JSON.stringify(text)}`);
+    // A number behind a Persian word would be drawn to its left.
+    else assert.doesNotMatch(bare, /[\u0620-\u06ef][^A-Za-z\u200e]*\d/, JSON.stringify(text));
+  };
+  const latin = sizes.map((size, i) => ({ ...size, name: ["piece", "tray", "carton"][i] }));
+  const all: Product[] = [
+    { ...eggs, sizes },
+    { ...eggs, unit: "carton", sizes: latin },
+    { ...eggs, unit: "دانه" },
+  ];
+  for (const goods of all)
+    for (const locale of ["fa", "ps", "en"] as const) {
+      const rtl = locale !== "en";
+      const change = (delta_milli: number) =>
+        changeText(locale, goods, {
+          kind: "adjustment",
+          id: randomUUID(),
+          product_id: eggs.id,
+          date: "2026-12-28",
+          note: "",
+          delta_milli,
+          source_milli: 1000,
+          size: goods.sizes?.[1].name,
+          status: "saved",
+        });
+      inOrder(change(-30000), rtl);
+      inOrder(change(30000), rtl);
+      if (goods.sizes === sizes) assert.equal(plain(change(-30000)), "− 1 پتنوس");
+      inOrder(balanceText(locale, goods, 418000), rtl);
+      inOrder(balanceText(locale, goods, -418000), rtl);
+      inOrder(altogetherText(locale, { ...goods, on_hand_milli: 418000 }).trim(), rtl);
+      if (goods.sizes) {
+        inOrder(sizeSentence(locale, goods.sizes), rtl);
+        inOrder(say(locale, "dayEnd", { count: stockText(locale, goods, 418000) }), rtl);
+      }
+    }
+}
 
 // Opening what is saved gives the same ladder back, and the ends come off again.
 const again = openLadder({ ...eggs, sizes }, randomUUID);

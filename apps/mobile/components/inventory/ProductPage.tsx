@@ -8,7 +8,15 @@ import { t } from "../../lib/i18n";
 import type { Product } from "../../lib/inventory-model";
 import { suggestPriceMinor } from "../../lib/inventory-units";
 import { stockLevel } from "../../lib/inventory-view";
-import { altogetherText, countOf, lowText, moneyText, say, stockParts } from "../../lib/stock-text";
+import {
+  altogetherText,
+  countOf,
+  lowText,
+  moneyText,
+  say,
+  signedText,
+  stockParts,
+} from "../../lib/stock-text";
 import { radius, space, TOUCH_MIN, typography } from "../../lib/tokens";
 import { LoadingIndicator } from "../LoadingIndicator";
 import { SheetScrollView } from "../PageSheet";
@@ -85,7 +93,7 @@ export function ProductPage({
   /** Instead of removing, for a product that is off the list. */
   onBringBack?: () => void;
 }) {
-  const { c, rtl, row, dir } = useLocaleText();
+  const { c, rtl, row, dir, locale } = useLocaleText();
   const meta = [product.category, product.sku].filter(Boolean).join(" · ");
   const button = (label: string, icon: IconName, onPress?: () => void): BarButton | null =>
     onPress
@@ -170,7 +178,7 @@ export function ProductPage({
                   </Text>
                 </View>
                 <Text style={[s.changeCount, { writingDirection: rtl ? "rtl" : "ltr" }]}>
-                  {(change.incoming ? "+ " : "− ") + change.count}
+                  {signedText(locale, change.incoming, change.count)}
                 </Text>
               </Pressable>
             ))}

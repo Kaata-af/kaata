@@ -28,9 +28,32 @@ export function amountInSentence(amount: string, unit: string): string {
  * no strong letter to decide their direction. Names choose their own. */
 export function sentenceValue(value: string | number): string {
   const text = String(value);
-  if (/^[\u2066\u2067].*\u2069$/s.test(text)) return text;
+  if (/^(?:[\u2066\u2067].*\u2069|([\u200e\u200f]).*\1)$/s.test(text)) return text;
   if (typeof value === "number" || /^[#0-9۰-۹٠-٩.,/+-]+$/.test(text)) return ltrIsolate(text);
   return `\u2068${text}\u2069`;
+}
+
+// Android 14 and older order a line in their own way (AndroidBidi.directions), with two
+// faults: after each swap they pass over the next piece, and on every line but the first
+// they look at the wrong letters. «− 1 پتنوس» was drawn as «پتنوس1 −». Neither can happen
+// where nothing has to be swapped: text of the line's own direction stands in it without
+// an isolate, between two marks, and only text of the other direction is isolated.
+
+/** A whole line, or a part of one that runs like it. The first mark also tells Android
+ * the direction of the line: it takes it from the first letter outside an isolate. */
+export function directed(text: string, rtl: boolean): string {
+  const mark = rtl ? "\u200f" : "\u200e";
+  return mark + text + mark;
+}
+
+const firstLetter =
+  /[A-Za-z\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u058f\u0900-\u1fff]|([\u05d0-\u05f4\u0620-\u065f\u066e-\u06ef\u06fa-\u08ff\ufb1d-\ufefc])/;
+
+/** A name inside such a line. Its first letter says how it reads. */
+export function nameInLine(name: string, rtl: boolean): string {
+  const text = sentenceValue(name);
+  if (text === name || !rtl) return text;
+  return firstLetter.exec(name)?.[1] ? directed(name, true) : ltrIsolate(name);
 }
 
 /** The identifying line may contain only isolates and punctuation. Give the

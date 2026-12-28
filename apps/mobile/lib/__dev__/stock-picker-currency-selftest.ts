@@ -153,7 +153,7 @@ function picker(
         .filter((node) => node.type === "Text")
         .map((node) => String([node.props.children].flat().join("")))
         .join("\n")
-        .replace(/[\u2066-\u2069]/g, "")
+        .replace(/[\u200e\u200f\u2066-\u2069]/g, "")
         .replaceAll("\u00a0", " "),
     sizes: () =>
       lines()

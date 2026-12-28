@@ -1,4 +1,4 @@
-import { ltrIsolate, sentenceValue } from "./bidi";
+import { directed, ltrIsolate, nameInLine } from "./bidi";
 import type { LocaleCode } from "./i18n";
 import { formatQuantity, type Movement, type Product, type StockLine } from "./inventory-model";
 import {
@@ -34,16 +34,16 @@ function unitWord(locale: LocaleCode, name: string, milli: number) {
   return name + (name.toLowerCase() === "box" ? "es" : "s");
 }
 
+/** Text that reads like the language it stands in, also when it is a line of its own. */
+const phrase = (locale: LocaleCode, text: string) => directed(text, locale !== "en");
+
 export function countOf(locale: LocaleCode, name: string, milli: number): string {
   const count = countDigits(formatQuantity(Math.abs(milli)));
   // A line never breaks between the number and its unit.
-  return sentenceValue(`${count}\u00a0${unitWord(locale, name, Math.abs(milli))}`);
+  const text = `${count}\u00a0${unitWord(locale, name, Math.abs(milli))}`;
+  // In English the number stands before every unit: "19 دانه", like "19 pieces".
+  return locale === "en" ? phrase(locale, text) : nameInLine(text, true);
 }
-
-/** Several counts in a row have no strong letter of their own, because each one is
- *  isolated. Inside a sentence they would otherwise run from left to right. */
-const phrase = (locale: LocaleCode, text: string) =>
-  locale === "en" ? ltrIsolate(text) : `\u2067${text}\u2069`;
 
 /** The parts of a quantity, largest size first, for a row and for big figures. */
 export function stockParts(locale: LocaleCode, product: Goods, milli: number) {
@@ -63,7 +63,9 @@ export function stockText(locale: LocaleCode, product: Goods, milli: number): st
 
 /** The same where it can go below nothing: «زیر صفر 2 کارتن». */
 export const balanceText = (locale: LocaleCode, product: Goods, milli: number) =>
-  (milli < 0 ? stockCopy[locale].belowZero + " " : "") + stockText(locale, product, milli);
+  milli < 0
+    ? phrase(locale, stockCopy[locale].belowZero + " " + stockText(locale, product, milli))
+    : stockText(locale, product, milli);
 
 /** "Low" in the unit it was written in. */
 export const lowText = (locale: LocaleCode, product: Product) =>
@@ -101,7 +103,7 @@ export function fill(text: string, values: Record<string, string>): string {
 export function say(locale: LocaleCode, key: StockWord, values: Record<string, string>): string {
   return fill(
     stockCopy[locale][key],
-    Object.fromEntries(Object.entries(values).map(([k, v]) => [k, sentenceValue(v)])),
+    Object.fromEntries(Object.entries(values).map(([k, v]) => [k, nameInLine(v, locale !== "en")])),
   );
 }
 
@@ -120,9 +122,13 @@ export const lineText = (
 export const movementText = (locale: LocaleCode, product: Goods, movement: Movement) =>
   countOf(locale, movement.size ?? product.unit, movement.source_milli ?? movement.delta_milli);
 
-/** The same with its sign: «+ 2 کارتن». */
+/** «+ 2 کارتن»: the sign belongs to the count and is read before it. */
+export const signedText = (locale: LocaleCode, up: boolean, count: string) =>
+  phrase(locale, (up ? "+" : "−") + "\u00a0" + count);
+
+/** What one change moved, with its sign. */
 export const changeText = (locale: LocaleCode, product: Goods, movement: Movement) =>
-  ltrIsolate(movement.delta_milli > 0 ? "+" : "−") + " " + movementText(locale, product, movement);
+  signedText(locale, movement.delta_milli > 0, movementText(locale, product, movement));
 
 export const moneyText = (minor: number, currency?: string) =>
   ltrIsolate(formatTransactionAmount(minor) + (currency ? ` ${currency}` : ""));

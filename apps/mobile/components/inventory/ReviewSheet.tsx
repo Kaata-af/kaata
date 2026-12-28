@@ -12,7 +12,7 @@ import { t } from "../../lib/i18n";
 import { inventoryCopy } from "../../lib/inventory-copy";
 import type { InventoryRecord, InventoryRow, Product } from "../../lib/inventory-model";
 import { stockKey } from "../../lib/inventory-units";
-import { countOf, moneyText } from "../../lib/stock-text";
+import { countOf, moneyText, signedText } from "../../lib/stock-text";
 import { radius, space } from "../../lib/tokens";
 import { transactionCopy } from "../../lib/transaction-copy";
 import { transactionTime } from "../../lib/transaction-view";
@@ -210,7 +210,7 @@ function Version({ of: change, inventory }: { of: InventoryRecord; inventory: In
           <View key={stockKey(line)} style={[s.fact, row]}>
             <Text style={[p.body, dir]}>{known?.name ?? copy.missing}</Text>
             <Text style={p.body}>
-              {(less ? "− " : "+ ") + countOf(locale, unit, line.qty_milli)}
+              {signedText(locale, !less, countOf(locale, unit, line.qty_milli))}
             </Text>
           </View>
         );
