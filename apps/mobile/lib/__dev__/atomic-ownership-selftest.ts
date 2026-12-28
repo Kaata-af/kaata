@@ -240,6 +240,8 @@ function fixture() {
     if (name === "./transaction-model") return require("../transaction-model");
     if (name === "./currency-scope") return require("../currency-scope");
     if (name === "./customer-note") return require("../customer-note");
+    if (name === "./customer-numbers")
+      return { numberForAdd: () => assert.fail("unexpected new customer") };
     if (name === "./tabs/history")
       return { unjoinedInvitationSql: () => assert.fail("unexpected shared tally") };
     if (name === "./money" || name === "./money-sql" || name === "./tabs/errors") return {};

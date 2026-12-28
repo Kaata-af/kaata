@@ -147,10 +147,9 @@ function clearing() {
     assert.match(part(auth, signOut, "\n}\n"), /markSessionEnded\(true\)/);
   assert.match(part(auth, "async function wipeLocalPhone", "\n}\n"), /resetAllLocalData\(\)/);
   const db = source("../db");
-  assert.match(
-    part(db, "export async function resetAllLocalData", "\n}\n"),
-    /clearSavedActivity\(\)/,
-  );
+  const reset = part(db, "export function resetAllLocalData", "\n}\n");
+  assert.match(reset, /await dropLocalTables\(db, /);
+  assert.match(part(db, "async function dropLocalTables", "\n}\n"), /\n  clearSavedActivity\(\);/);
 }
 
 function fixture(firstReply?: Promise<ActivityReply>, cache = phone().start()) {

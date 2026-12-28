@@ -33,6 +33,9 @@ function testDrafts() {
         "expo-contacts/legacy": {},
         "./phone-match": phoneMatch,
       }),
+      "./customer-reference": compileUI("../customer-reference", {
+        "./direction": { ltrIsolate: (value: string) => value },
+      }),
       "./db-tx": {
         getActiveVaultIdSyncMaybe: () => vault,
         getAccountIdSync: () => account,

@@ -1512,7 +1512,10 @@ async function main(): Promise<void> {
     fixture.prepare("DELETE FROM tab_links WHERE tab_id = 't-open'").run();
     assert.equal(count("tab_entries"), 0, "ON DELETE CASCADE");
     // resetAllLocalData must take the new tables AND the long-missing settlements.
-    const drop = dbSource.slice(dbSource.indexOf("export async function resetAllLocalData"));
+    const [reset, drop] = ["export function resetAllLocalData", "async function dropLocalTables"].map(
+      (start) => dbSource.split(start)[1]?.split(/\r?\n}\r?\n/)[0] ?? "",
+    );
+    assert.match(reset, /await dropLocalTables\(db, /, "the reset drops them");
     for (const t of ["tab_entries", "tab_settlements", "tab_outbox", "tab_links", "settlements"]) {
       assert.match(drop, new RegExp(`DROP TABLE IF EXISTS ${t};`), `reset drops ${t}`);
     }
