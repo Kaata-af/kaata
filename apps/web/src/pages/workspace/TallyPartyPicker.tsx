@@ -2,6 +2,8 @@
 // press chooses and brings the form back.
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { balanceMap } from "../../lib/web-balances";
+import { webCustomerNumbersAvailable } from "../../lib/web-customer-numbers";
+import { customerContact } from "./CustomerNumber";
 import type { WebLedger, WebPerson } from "../../lib/web-ledger";
 import { isTransferAccount } from "../../lib/web-transfer";
 import { SearchField } from "./ListToolbar";
@@ -32,6 +34,7 @@ export function TallyPartyPicker({
 }) {
   const [query, setQuery] = useState("");
   const { lang } = words;
+  const showNumbers = webCustomerNumbersAvailable(ledger);
   const heading = useRef<HTMLHeadingElement>(null);
   // The keyboard of a phone comes only when somebody searches.
   useLayoutEffect(() => {
@@ -43,8 +46,8 @@ export function TallyPartyPicker({
     [hideTotals, ledger],
   );
   const people = useMemo(
-    () => peopleInView(ledger.people, balances, query, "all", lang),
-    [ledger.people, balances, query, lang],
+    () => peopleInView(ledger.people, balances, query, "all", lang, { showNumbers }),
+    [ledger.people, balances, query, lang, showNumbers],
   );
   return (
     <div
@@ -73,7 +76,7 @@ export function TallyPartyPicker({
           </h2>
         </div>
       </div>
-      <SearchField label={words.edit("pickSearch")} value={query} onChange={setQuery} />
+      <SearchField label={words.edit("pickSearch")} latinDigits={showNumbers} value={query} onChange={setQuery} />
       {people.length > 0 ? (
         <ul className="tally-picker-list" role="list">
           {people.slice(0, SHOWN).map((person) => {
@@ -99,9 +102,9 @@ export function TallyPartyPicker({
                   {!open ? (
                     <small>{words.edit("pickShared")}</small>
                   ) : (
-                    person.phone_e164 && (
+                    customerContact(person, showNumbers) && (
                       <small>
-                        <bdi dir="ltr">{person.phone_e164}</bdi>
+                        <bdi dir="ltr">{customerContact(person, showNumbers)}</bdi>
                       </small>
                     )
                   )}

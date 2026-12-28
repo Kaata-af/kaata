@@ -108,9 +108,9 @@ function compareNames(a: string, b: string, locale: string): number {
 /** Shops write their own numbers into names: "25" finds "Ahmad 25" first, then
  * "Ahmad 125". From three digits on, phone numbers count too, however the
  * country code is written. Null when the search isn't a number. */
-function numberSearch(needle: string): ((person: WebPerson) => number) | null {
+function numberSearch(needle: string, showNumbers: boolean): ((person: WebPerson) => number) | null {
   if (!/^[\d\s+().-]*\d[\d\s+().-]*$/.test(needle)) return null;
-  const customerNumber = normalizeWebCustomerNumber(needle);
+  const customerNumber = showNumbers && normalizeWebCustomerNumber(needle);
   const typed = needle.replace(/\D/g, "");
   const local = typed.replace(/^0+/, "");
   return (person) => {
@@ -136,6 +136,8 @@ export function peopleInView(
   locale = "en",
   options: {
     archived?: boolean;
+    showNumbers?: boolean;
+    prefer?: (person: WebPerson) => boolean;
     group?: string | null;
     sort?: PeopleSort;
     hiddenSettledIds?: ReadonlySet<string>;
@@ -145,7 +147,7 @@ export function peopleInView(
   const inSettledList = (person: WebPerson) =>
     person.is_settled === true && !options.keepSettledIds?.has(person.relationship_id);
   let needle = asciiDigits(query).trim().toLocaleLowerCase(locale);
-  const rank = numberSearch(needle);
+  const rank = numberSearch(needle, options.showNumbers !== false);
   // One or two digits can also be the start of a phone number. With no such
   // name, the list stays as it is.
   if (rank && needle.replace(/\D/g, "").length < 3 && !people.some(rank)) needle = "";
@@ -178,6 +180,10 @@ export function peopleInView(
     .sort((a, b) => {
       const number = rank ? rank(b) - rank(a) : 0;
       if (number) return number;
+      if (options.prefer) {
+        const preferred = Number(options.prefer(b)) - Number(options.prefer(a));
+        if (preferred) return preferred;
+      }
       const activity =
         (b.last_entry_at ?? b.created_at ?? 0) - (a.last_entry_at ?? a.created_at ?? 0);
       const names = () => compareNames(a.name, b.name, locale);

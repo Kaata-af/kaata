@@ -2,6 +2,9 @@ import { Check, ChevronsUpDown, Minus, Plus, ShoppingCart, UserPlus } from "luci
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { SelectField } from "../../components/ui/select-field";
 import { useI18n } from "../../lib/i18n";
+import { normalizeWebCustomerNumber, webCustomerNumbersAvailable } from "../../lib/web-customer-numbers";
+import { customerContact } from "./CustomerNumber";
+import { asciiDigits } from "./model";
 import {
   BILL_ITEM_LIMIT,
   billBookCopy,
@@ -670,6 +673,7 @@ export function InventoryPOS({
           ))}
         <CustomerChoice
           people={people}
+          showNumbers={webCustomerNumbersAvailable(ledger)}
           value={draft.customerId}
           disabled={blocked}
           attention={!split && !!single.due && !draft.customerId}
@@ -1123,6 +1127,7 @@ function CartSheet({
 // Everyone with a private account, plus walk-in customers and new ones.
 function CustomerChoice({
   people,
+  showNumbers,
   value,
   disabled,
   attention,
@@ -1131,6 +1136,7 @@ function CustomerChoice({
 }: {
   people: readonly WebPerson[];
   value?: string;
+  showNumbers: boolean;
   disabled: boolean;
   attention: boolean;
   onChange: (person: WebPerson | null) => void;
@@ -1143,12 +1149,16 @@ function CustomerChoice({
   const [query, setQuery] = useState("");
   const chosen = people.find((person) => person.user_id === value);
   const term = query.trim().toLocaleLowerCase(lang);
-  const digits = term.replace(/\D/g, "");
+  const digits = asciiDigits(term).replace(/\D/g, "");
+  const number = showNumbers && normalizeWebCustomerNumber(term);
+  const exact = (person: WebPerson) => !!number && number === person.customer_number;
   const matches = people.filter(
     (person) =>
+      exact(person) ||
       person.name.toLocaleLowerCase(lang).includes(term) ||
       (digits.length > 2 && person.phone_e164?.includes(digits.replace(/^0+/, ""))),
   );
+  if (number) matches.sort((a, b) => Number(exact(b)) - Number(exact(a)));
   const choose = (person: WebPerson | null) => {
     panel.dismiss();
     onChange(person);
@@ -1182,7 +1192,7 @@ function CustomerChoice({
           </Popover.Trigger>
         }
       >
-        <SearchField label={b.accountSearch} value={query} onChange={setQuery} />
+        <SearchField label={b.accountSearch} latinDigits={showNumbers} value={query} onChange={setQuery} />
         <div className="pos-customer-list">
           {!term && (
             <button
@@ -1205,9 +1215,9 @@ function CustomerChoice({
             >
               <span className="nav-menu-text">
                 <bdi>{person.name}</bdi>
-                {person.phone_e164 && (
+                {customerContact(person, showNumbers) && (
                   <small>
-                    <bdi dir="ltr">{person.phone_e164}</bdi>
+                    <bdi dir="ltr">{customerContact(person, showNumbers)}</bdi>
                   </small>
                 )}
               </span>

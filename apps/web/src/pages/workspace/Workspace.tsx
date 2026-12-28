@@ -25,6 +25,7 @@ import { useToast } from "../../components/Toast";
 import { AppOpening } from "../../components/AppOpening";
 import { paintBrowserBar, useDark } from "../../lib/appearance";
 import { useI18n } from "../../lib/i18n";
+import { webCustomerNumbersAvailable } from "../../lib/web-customer-numbers";
 import { createWebLive } from "../../lib/web-live";
 import { createDownloadOrder, createWebRefresh } from "../../lib/web-refresh";
 import { transactionAccess } from "../../lib/web-transactions";
@@ -58,6 +59,7 @@ import {
   renameWebVault,
   deleteWebVault,
   restoreWebVault,
+  setWebAutoCustomerNumbers,
   updateWebBillSettings,
   type WebEntry,
   type WebLedger,
@@ -918,6 +920,7 @@ export default function LedgerWorkspace({
           : listedPeople.filter((row) => !hides(row)),
     };
   }, [listedPeople, hiddenIds, searching]);
+  const showNumbers = !!ledger && webCustomerNumbersAvailable(ledger);
   const people = useMemo(
     () =>
       peopleInView(
@@ -928,6 +931,7 @@ export default function LedgerWorkspace({
         lang,
         {
           archived: archivedPeople,
+          showNumbers,
           group: archivedPeople ? undefined : group,
           sort,
           hiddenSettledIds: hideTotals ? undefined : hiddenSettledIds,
@@ -937,6 +941,7 @@ export default function LedgerWorkspace({
     [
       shownPeople,
       balances,
+      showNumbers,
       query,
       filter,
       lang,
@@ -1416,6 +1421,24 @@ export default function LedgerWorkspace({
                 }
               }
         }
+        onAutoNumbers={
+          canRecord && showNumbers && canActInWebBook(ledger, "vault.settings")
+            ? async (enabled) => {
+                const current = () =>
+                  activeVault.current === ledger.vault_id &&
+                  isSameWebSession(getWebSession(), session);
+                if (!current()) throw new Error("The selected kaata changed.");
+                try {
+                  await setWebAutoCustomerNumbers(ledger, enabled);
+                } finally {
+                  if (current()) {
+                    setPending(hasPendingWebWrite());
+                    await refreshCurrentLedger();
+                  }
+                }
+              }
+            : undefined
+        }
         onSaveBills={
           canChangeSettings
             ? async (value) => {
@@ -1855,6 +1878,7 @@ export default function LedgerWorkspace({
               <div className={`workspace-ledger ${person ? "has-selection" : ""}`}>
                 <PeoplePane
                   people={people}
+                  showNumbers={showNumbers}
                   hidden={archivedPeople || searching || limited ? undefined : hiddenPeople}
                   showActivity={!limited}
                   hideTotals={hideTotals}

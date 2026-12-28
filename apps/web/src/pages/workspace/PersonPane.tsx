@@ -1,6 +1,8 @@
 import { useContext, useId, useMemo, useRef, useState } from "react";
 import { useToast } from "../../components/Toast";
 import { useI18n } from "../../lib/i18n";
+import { webCustomerNumbersAvailable } from "../../lib/web-customer-numbers";
+import { customerContact } from "./CustomerNumber";
 import { useWebEntryLabels } from "../../lib/web-entry-action-labels";
 import { transferCopy, metalUnitLabel } from "../../lib/mobile-domain";
 import {
@@ -223,10 +225,11 @@ export function PersonPane({
       </div>
     );
 
+  const contact = customerContact(person, webCustomerNumbersAvailable(ledger));
   const meta = (
     <div className="person-meta">
       <span>
-        {person.phone_e164 ? <bdi dir="ltr">{person.phone_e164}</bdi> : words.edit("noPhone")}
+        {contact ? <bdi dir="ltr">{contact}</bdi> : words.edit("noPhone")}
       </span>
       {badge && <span>{c[badge]}</span>}
     </div>

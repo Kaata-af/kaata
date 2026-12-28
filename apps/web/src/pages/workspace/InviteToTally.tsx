@@ -1,5 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useI18n } from "../../lib/i18n";
+import { webCustomerNumbersAvailable } from "../../lib/web-customer-numbers";
+import { customerContact } from "./CustomerNumber";
 import { WebApiError, type WebSession } from "../../lib/web-auth";
 import { addDiscoveredWebPerson, hasPendingWebWrite, type WebPerson } from "../../lib/web-ledger";
 import {
@@ -57,6 +59,7 @@ export function InviteToTally({
   const s = sharedTalliesCopy[lang];
   const id = useId();
   const { ledger } = kaata;
+  const showNumbers = webCustomerNumbersAvailable(ledger);
   const [mode, setMode] = useState<WebTabRecordingMode>("review");
   const [existing, setExisting] = useState(false);
   const [query, setQuery] = useState("");
@@ -79,11 +82,12 @@ export function InviteToTally({
     [ledger.people],
   );
   const matches = useMemo(() => {
-    const found = peopleInView(customers, new Map(), query, "all", lang, { sort: "name_asc" });
-    // A name proves nothing, but the same one is the likeliest choice.
-    const same = (row: WebPerson) => Number(row.name.trim() === name.trim());
-    return found.sort((a, b) => same(b) - same(a)).slice(0, MATCHES);
-  }, [customers, lang, name, query]);
+    return peopleInView(customers, new Map(), query, "all", lang, {
+      sort: "name_asc",
+      showNumbers,
+      prefer: (row) => row.name.trim() === name.trim(),
+    }).slice(0, MATCHES);
+  }, [customers, lang, name, query, showNumbers]);
   const locked = busy || started;
 
   async function send() {
@@ -187,7 +191,7 @@ export function InviteToTally({
               </div>
               {existing && (
                 <div className="profile-find">
-                  <SearchField label={c.findCustomer} value={query} onChange={setQuery} />
+                  <SearchField label={c.findCustomer} latinDigits={showNumbers} value={query} onChange={setQuery} />
                   {matches.length ? (
                     <div className="profile-matches" role="group" aria-label={c.findCustomer}>
                       {matches.map((row) => (
@@ -198,7 +202,9 @@ export function InviteToTally({
                           onClick={() => setChosen(row.relationship_id)}
                         >
                           <bdi>{row.name}</bdi>
-                          {row.phone_e164 && <bdi dir="ltr">{row.phone_e164}</bdi>}
+                          {customerContact(row, showNumbers) && (
+                            <bdi dir="ltr">{customerContact(row, showNumbers)}</bdi>
+                          )}
                         </button>
                       ))}
                     </div>

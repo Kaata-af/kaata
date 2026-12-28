@@ -1,6 +1,7 @@
 import { useContext, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { getWebSession, WebApiError } from "../../lib/web-auth";
 import { useI18n } from "../../lib/i18n";
+import { useCustomerNumber } from "./CustomerNumber";
 import { useWebEntryLabels } from "../../lib/web-entry-action-labels";
 import { limitedWebBook } from "../../lib/web-visibility";
 import {
@@ -86,6 +87,7 @@ export function WorkspaceModal({
   const [enabledCurrencies, setEnabledCurrencies] = useState([code]);
   const gold = useContext(WebProAccess) === "active";
   const { lang } = useI18n();
+  const customerNumber = useCustomerNumber(modal.kind === "person" ? ledger : null);
   const labels = useWebEntryLabels(lang, c);
   const t = inventoryCopy[lang];
   const session = useRef(getWebSession()).current;
@@ -129,6 +131,7 @@ export function WorkspaceModal({
   }
   async function submit(event: FormEvent) {
     event.preventDefault();
+    if (customerNumber.invalid) return;
     if (submitting.current || busy || media.busy || media.needsPro) return;
     submitting.current = true;
     setError("");
@@ -155,7 +158,11 @@ export function WorkspaceModal({
         if (!name.trim()) throw new Error(c.nameRequired);
         const normalized = asciiDigits(phone).replace(/[\s()-]/g, "");
         if (normalized && !/^\+[1-9]\d{6,14}$/.test(normalized)) throw new Error(c.phoneInvalid);
-        const value = { name: name.trim(), phone_e164: normalized || null };
+        const value = {
+          name: name.trim(),
+          phone_e164: normalized || null,
+          ...customerNumber.forAdd,
+        };
         const id = await createWebPerson(ledger, value);
         await onSaved({ message: c.personCreated, personID: id });
       } else {
@@ -260,6 +267,7 @@ export function WorkspaceModal({
               <small>{c.phoneHintInput}</small>
             </label>
           )}
+          {customerNumber.field}
           {modal.kind === "entry" && (
             <>
               <div className="workspace-direction-toggle">
@@ -419,6 +427,7 @@ export function WorkspaceModal({
               busy ||
               media.busy ||
               media.needsPro ||
+              customerNumber.invalid ||
               (!!stockError && !stockError.retryable && !media.drafts.length)
             }
           >
@@ -430,7 +439,7 @@ export function WorkspaceModal({
                   : media.c.retry
                 : modal.kind === "vault"
                   ? c.create
-                  : c.save}
+                  : customerNumber.submit ?? c.save}
           </button>
         </div>
       </form>

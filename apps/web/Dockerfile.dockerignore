@@ -38,6 +38,7 @@
 !apps/mobile/lib/inventory-report-copy.ts
 !apps/mobile/lib/transfer-model.ts
 !apps/mobile/lib/transfer-copy.ts
+!apps/mobile/lib/customer-number-words.ts
 !apps/mobile/lib/from-to.ts
 !apps/mobile/lib/hawala-model.ts
 !apps/mobile/lib/hawala-copy.ts

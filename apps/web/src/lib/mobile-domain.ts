@@ -6,6 +6,8 @@ export {
   type EntryActionPreset,
 } from "../../../mobile/lib/entry-action-presets";
 export { restoreDaysLeft, restoreDeadline } from "../../../mobile/lib/kaata-deletion";
+export { customerNumberCopy } from "../../../mobile/lib/customer-number-words";
+export { sentenceValue } from "../../../mobile/lib/bidi";
 export {
   BILL_MESSAGE_MAX,
   defaultBillTemplate,

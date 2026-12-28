@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { SelectField } from "../../components/ui/select-field";
 import { formatBillDate } from "../../lib/customer-dates";
 import { useI18n } from "../../lib/i18n";
+import { webCustomerNumbersAvailable } from "../../lib/web-customer-numbers";
+import { customerContact } from "./CustomerNumber";
 import { isMetal, metalUnitLabel, transactionTime, transferCopy, transferSides } from "../../lib/mobile-domain";
 import { balanceMap } from "../../lib/web-balances";
 import { loadWebCreditPolicies } from "../../lib/web-credit";
@@ -60,6 +62,7 @@ export function TransferDialog({
   onClose: (saved: boolean, waits?: boolean) => void;
 }) {
   const { lang } = useI18n();
+  const showNumbers = webCustomerNumbersAvailable(ledger);
   const c = workspaceCopy[lang];
   const t = transferCopy[lang];
   const currencies = conversion
@@ -128,9 +131,10 @@ export function TransferDialog({
             query,
             "all",
             lang,
+            { showNumbers },
           )
         : [],
-    [accounts, excluded, lang, picking, query],
+    [accounts, excluded, lang, picking, query, showNumbers],
   );
   const canChoose = conversion ? !!source && currencies.length >= 2 : accounts.length >= 2;
   const cross = from.currency !== to.currency;
@@ -331,7 +335,9 @@ export function TransferDialog({
             }}
           >
             <bdi>{person?.name ?? label}</bdi>
-            {person?.phone_e164 && <small dir="ltr">{person.phone_e164}</small>}
+            {person && customerContact(person, showNumbers) && (
+              <small dir="ltr">{customerContact(person, showNumbers)}</small>
+            )}
             <Icon name="chevron" />
           </button>
         </div>
@@ -455,6 +461,7 @@ export function TransferDialog({
                 type="search"
                 dir="auto"
                 value={query}
+                data-latin-digits={showNumbers || undefined}
                 onChange={(event) => setQuery(event.target.value)}
               />
             </label>
@@ -462,7 +469,9 @@ export function TransferDialog({
               {matches.map((person) => (
                 <button type="button" key={person.relationship_id} onClick={() => choose(person)}>
                   <bdi>{person.name}</bdi>
-                  {person.phone_e164 && <small dir="ltr">{person.phone_e164}</small>}
+                  {customerContact(person, showNumbers) && (
+                    <small dir="ltr">{customerContact(person, showNumbers)}</small>
+                  )}
                 </button>
               ))}
               {!matches.length && <p role="status">{t.noMatches}</p>}

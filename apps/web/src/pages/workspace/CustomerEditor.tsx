@@ -2,7 +2,14 @@
 // way off the list. What is asked before that takes the place of the form.
 import { useRef, useState } from "react";
 import { useI18n } from "../../lib/i18n";
-import { hasPendingWebWrite, updateWebPerson, type WebLedger, type WebPerson } from "../../lib/web-ledger";
+import { useCustomerNumber } from "./CustomerNumber";
+import {
+  hasPendingWebWrite,
+  setWebCustomerNumber,
+  updateWebPerson,
+  type WebLedger,
+  type WebPerson,
+} from "../../lib/web-ledger";
 import { workspaceCopy } from "./copy";
 import type { RemovalQuestion } from "./customer-removal";
 import { asciiDigits } from "./model";
@@ -56,7 +63,8 @@ export function CustomerEditor({
 
   const number = asciiDigits(phone).replace(/[\s()-]/g, "");
   const renamed = name.trim() !== person.name || (number || null) !== (person.phone_e164 ?? null);
-  const changed = (canEdit && renamed) || keep !== keepSettled;
+  const customerNumber = useCustomerNumber(canEdit ? ledger : null, person);
+  const changed = (canEdit && renamed) || customerNumber.changed || keep !== keepSettled;
 
   async function run(work: () => Promise<void>, failed: (text: string) => void) {
     if (working.current) return;
@@ -75,11 +83,14 @@ export function CustomerEditor({
   }
   const save = () =>
     run(async () => {
+      if (customerNumber.invalid) return;
       if (canEdit && renamed) {
         if (!name.trim()) throw new Error(c.nameRequired);
         if (number && !/^\+[1-9]\d{6,14}$/.test(number)) throw new Error(c.phoneInvalid);
         await updateWebPerson(ledger, person, { name: name.trim(), phone_e164: number || null });
       }
+      if (customerNumber.changed && customerNumber.original)
+        await setWebCustomerNumber(ledger, customerNumber.original, customerNumber.value);
       if (keep !== keepSettled && !onKeepSettled?.(keep)) return setError(words.edit("failed"));
       onSaved();
     }, setError);
@@ -88,8 +99,8 @@ export function CustomerEditor({
   return (
     <TallyDialog
       title={words.edit("editCustomer")}
-      submit={words.edit("save")}
-      ready={changed}
+      submit={customerNumber.submit ?? words.edit("save")}
+      ready={changed && !customerNumber.invalid}
       busy={busy}
       touched={changed}
       line={
@@ -154,6 +165,7 @@ export function CustomerEditor({
             />
             <small>{c.phoneHintInput}</small>
           </label>
+          {customerNumber.field}
         </>
       )}
       {onKeepSettled && (

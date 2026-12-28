@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { useI18n } from "../../lib/i18n";
+import { useCustomerNumber } from "./CustomerNumber";
 import { hawalaWhatsAppPhone, type HawalaParty } from "../../lib/mobile-domain";
 import {
   createWebPerson,
@@ -101,6 +102,7 @@ export function HawalaAccountDialog({
   const [phone, setPhone] = useState(seed.phone);
   const [busy, setBusy] = useState(false);
   const [save, setSave] = useState<Save | null>(null);
+  const customerNumber = useCustomerNumber(canAdd && !save ? ledger : null);
   const [error, setError] = useState("");
 
   useLayoutEffect(() => {
@@ -124,7 +126,7 @@ export function HawalaAccountDialog({
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (submitting.current || (!save && !canAdd)) return;
+    if (submitting.current || customerNumber.invalid || (!save && !canAdd)) return;
     if (!name.trim() || name.length > 100 || /[\p{Cc}\p{Cs}\u2028-\u202e\u2066-\u2069]/u.test(name))
       return setError(c.nameRequired);
 
@@ -132,7 +134,11 @@ export function HawalaAccountDialog({
     setBusy(true);
     setError("");
     try {
-      const input = { name: name.trim(), phone_e164: normalizeWebPhone(accountPhone(phone)) };
+      const input = {
+        name: name.trim(),
+        phone_e164: normalizeWebPhone(accountPhone(phone)),
+        ...customerNumber.forAdd,
+      };
       try {
         if (save?.pending) await retryPendingWebWrite(save.id);
         const id = save?.id ?? (await createWebPerson(ledger, input));
@@ -217,6 +223,7 @@ export function HawalaAccountDialog({
             />
             <small>{t.phone}</small>
           </label>
+          {customerNumber.field}
           <p className="workspace-dialog-description">
             {side === "customer" ? t.saleHint : t.hint}
           </p>
@@ -233,9 +240,9 @@ export function HawalaAccountDialog({
           <button
             type="submit"
             className="workspace-button primary"
-            disabled={busy || (!save && !canAdd)}
+            disabled={busy || customerNumber.invalid || (!save && !canAdd)}
           >
-            {busy ? c.saving : save ? c.retry : t.save}
+            {busy ? c.saving : save ? c.retry : customerNumber.submit ?? t.save}
           </button>
         </div>
       </form>

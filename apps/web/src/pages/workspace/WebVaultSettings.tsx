@@ -3,6 +3,8 @@ import { useEffect, useRef, useState } from "react";
 import { WorkspaceToolDialog } from "./WorkspaceToolDialog";
 import "./WebVaultSettings.css";
 import { useI18n } from "../../lib/i18n";
+import { webCustomerNumbersAvailable } from "../../lib/web-customer-numbers";
+import { customerNumberCopy } from "../../lib/mobile-domain";
 import { WebApiError } from "../../lib/web-auth";
 import { canManageBills, type WebBillSettingsUpdate } from "../../lib/web-bill-settings";
 import type { WebLedger } from "../../lib/web-ledger";
@@ -232,6 +234,7 @@ export function WebVaultSettings({
   online,
   section,
   onSaveBills,
+  onAutoNumbers,
   onTransactionAccess,
   onInventoryAccess,
   onClose,
@@ -242,6 +245,7 @@ export function WebVaultSettings({
   online: boolean;
   section?: VaultSettingsSection;
   onSaveBills?: (value: WebBillSettingsUpdate) => Promise<void>;
+  onAutoNumbers?: (enabled: boolean) => Promise<void>;
   onTransactionAccess?: (accountID: string, allowed: boolean) => Promise<void>;
   onInventoryAccess?: (accountID: string, access: InventoryGrant) => Promise<void>;
   onClose?: () => void;
@@ -252,7 +256,9 @@ export function WebVaultSettings({
   const submitting = useRef(false);
   const [draft, setDraft] = useState<{ base: string; name: string } | null>(null);
   const [notice, setNotice] = useState<"saved" | "stale" | "renameError" | null>(null);
-  const [saving, setSaving] = useState<"name" | "bills" | "access" | null>(null);
+  const [saving, setSaving] = useState<"name" | "bills" | "access" | "numbers" | null>(null);
+  const [numberNotice, setNumberNotice] = useState<"autoOn" | "autoOff" | "autoFailed" | null>(null);
+  const numbers = customerNumberCopy[lang];
   const [accessFailed, setAccessFailed] = useState(false);
   const busy = saving !== null;
   const [dialogSection, setDialogSection] = useState<"general" | "members" | "activity">("general");
@@ -311,7 +317,7 @@ export function WebVaultSettings({
         </div>
       )}
       {/* Keep both forms mounted when checking team permissions mid-edit. */}
-      <div hidden={active !== "general"}>
+      <div className={inline ? "settings-card-stack" : undefined} hidden={active !== "general"}>
         {canRename && (
           <form
             className={inline ? "settings-card" : "vault-settings-name"}
@@ -405,6 +411,47 @@ export function WebVaultSettings({
             </div>
           </section>
         )}
+        {vault.vault_id === ledger.vault_id && webCustomerNumbersAvailable(ledger) &&
+          canActInWebBook(ledger, "vault.settings") && (
+            <section className="settings-card">
+              <div className="settings-card-body">
+                <label className="settings-switch">
+                  <span>
+                    <span className="vault-settings-field-title">{numbers.autoLabel}</span>
+                    <small>{numbers.autoHint}</small>
+                  </span>
+                  <input
+                    type="checkbox"
+                    role="switch"
+                    className="workspace-switch"
+                    checked={!!ledger.auto_customer_numbers}
+                    disabled={busy || !onAutoNumbers}
+                    onChange={async (event) => {
+                      if (!onAutoNumbers || submitting.current) return;
+                      const enabled = event.target.checked;
+                      submitting.current = true;
+                      setSaving("numbers");
+                      setNumberNotice(null);
+                      try {
+                        await onAutoNumbers(enabled);
+                        setNumberNotice(enabled ? "autoOn" : "autoOff");
+                      } catch {
+                        setNumberNotice("autoFailed");
+                      } finally {
+                        submitting.current = false;
+                        setSaving(null);
+                      }
+                    }}
+                  />
+                </label>
+                {numberNotice && (
+                  <p role={numberNotice === "autoFailed" ? "alert" : "status"}>
+                    {numbers[numberNotice]}
+                  </p>
+                )}
+              </div>
+            </section>
+          )}
       </div>
       {hasBills && (
         <div hidden={active !== (inline ? "bills" : "general")}>

@@ -17,6 +17,8 @@ import {
 } from "lucide-react";
 import { SelectField } from "../../components/ui/select-field";
 import { useI18n, type Lang } from "../../lib/i18n";
+import { webCustomerNumbersAvailable } from "../../lib/web-customer-numbers";
+import { customerContact } from "./CustomerNumber";
 import {
   draftHawalaFace,
   hawalaCommissionCopy,
@@ -218,6 +220,7 @@ export function HawalaPartyFields({
   side,
   party,
   accounts,
+  showNumbers = false,
   rows,
   choosing,
   setChoosing,
@@ -229,6 +232,7 @@ export function HawalaPartyFields({
   party: HawalaParty;
   accounts: WebPerson[];
   rows: HawalaRecord[];
+  showNumbers?: boolean;
   choosing: boolean;
   setChoosing: (open: boolean) => void;
   onAddAccount?: (seed: HawalaAccountSeed) => void;
@@ -250,8 +254,8 @@ export function HawalaPartyFields({
     [rows, linked, choosing, suggesting, party.name],
   );
   const matches = useMemo(
-    () => (choosing ? peopleInView(accounts, new Map(), query, "all", lang).slice(0, 40) : []),
-    [accounts, query, choosing, lang],
+    () => choosing ? peopleInView(accounts, new Map(), query, "all", lang, { showNumbers }).slice(0, 40) : [],
+    [accounts, query, choosing, lang, showNumbers],
   );
   // The list opens below its field, which on a phone is often behind the footer.
   useEffect(() => {
@@ -388,6 +392,7 @@ export function HawalaPartyFields({
               autoFocus
               placeholder={transferCopy[lang].search}
               value={query}
+              data-latin-digits={showNumbers || undefined}
               onChange={(e) => setQuery(e.target.value)}
             />
           </label>
@@ -403,7 +408,7 @@ export function HawalaPartyFields({
                 }}
               >
                 <bdi>{p.name}</bdi>
-                <bdi dir="ltr">{p.phone_e164}</bdi>
+                <bdi dir="ltr">{customerContact(p, showNumbers)}</bdi>
               </button>
             ))}
             {!matches.length && <small>{accounts.length ? t.noMatches : t.noAccounts}</small>}
@@ -1368,6 +1373,7 @@ export function HawalaDialog({
                       side={side}
                       party={draft[side]}
                       accounts={accounts}
+                      showNumbers={webCustomerNumbersAvailable(ledger)}
                       rows={rows}
                       choosing={picker === side}
                       setChoosing={(open) =>

@@ -40,6 +40,7 @@ type PeoplePaneProps = {
   /** Shared accounts that this person has hidden from the list. */
   hidden?: readonly WebPerson[];
   showActivity: boolean;
+  showNumbers?: boolean;
   hideTotals: boolean;
   balances: PersonBalanceMap;
   defaultCurrency: string;
@@ -73,6 +74,7 @@ export function PeoplePane({
   people,
   hidden = [],
   showActivity,
+  showNumbers,
   hideTotals,
   balances,
   defaultCurrency,
@@ -204,8 +206,16 @@ export function PeoplePane({
               <bdi>{person.name}</bdi>
               <UnsentMark id={id} />
             </strong>
-            {badge && <small>{c[badge]}</small>}
-            {!badge && person.phone_e164 && (
+            {showNumbers && person.customer_number ? (
+              <small>
+                <bdi dir="ltr">#{person.customer_number}</bdi>
+                {badge ? <> · {c[badge]}</> : person.phone_e164 && (
+                  <span className="people-inline-phone"> · <bdi dir="ltr">{person.phone_e164}</bdi></span>
+                )}
+              </small>
+            ) : badge ? (
+              <small>{c[badge]}</small>
+            ) : person.phone_e164 && (
               <small className="people-inline-phone">
                 <bdi dir="ltr">{person.phone_e164}</bdi>
               </small>
@@ -315,6 +325,7 @@ export function PeoplePane({
         {hasPeople && (
           <SearchField
             id="workspace-search"
+            latinDigits={showNumbers}
             label={c.search}
             value={query}
             onChange={onQueryChange}

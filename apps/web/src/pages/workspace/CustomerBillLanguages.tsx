@@ -1,6 +1,8 @@
 import { useMemo, useState } from "react";
 import { SelectField } from "../../components/ui/select-field";
 import { useI18n } from "../../lib/i18n";
+import { webCustomerNumbersAvailable } from "../../lib/web-customer-numbers";
+import { customerContact } from "./CustomerNumber";
 import {
   billLanguageCustomer,
   isCustomerLanguage,
@@ -54,6 +56,7 @@ export function CustomerBillLanguages({
   onChange: (changes: CustomerLanguageChange[]) => void;
 }) {
   const { lang } = useI18n();
+  const showNumbers = webCustomerNumbersAvailable(ledger);
   const c = copy[lang];
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(0);
@@ -66,10 +69,12 @@ export function CustomerBillLanguages({
   }, [ledger.people]);
   const rows = useMemo(
     () =>
-      peopleInView(people, new Map(), query, "all", lang, { sort: "name_asc" }).sort(
-        (a, b) => Number(!!b.bill_language) - Number(!!a.bill_language),
-      ),
-    [people, query, lang],
+      peopleInView(people, new Map(), query, "all", lang, {
+        sort: "name_asc",
+        showNumbers,
+        prefer: (person) => !!person.bill_language,
+      }),
+    [people, query, lang, showNumbers],
   );
 
   const current = Math.min(page, Math.max(0, Math.ceil(rows.length / PAGE_SIZE) - 1));
@@ -85,6 +90,7 @@ export function CustomerBillLanguages({
             aria-label={workspaceCopy[lang].search}
             placeholder={workspaceCopy[lang].search}
             value={query}
+            data-latin-digits={showNumbers || undefined}
             onChange={(event) => {
               setQuery(event.target.value);
               setPage(0);
@@ -105,16 +111,16 @@ export function CustomerBillLanguages({
           >
             <span className="grid min-w-0 flex-1 basis-20 gap-0.5">
               <bdi className="break-words font-medium">{person.name}</bdi>
-              {person.phone_e164 && (
+              {customerContact(person, showNumbers) && (
                 <bdi dir="ltr" className="break-all text-xs text-muted-foreground">
-                  {person.phone_e164}
+                  {customerContact(person, showNumbers)}
                 </bdi>
               )}
             </span>
             <SelectField
               className="w-40 max-w-full"
               dir={lang === "en" ? "ltr" : "rtl"}
-              aria-label={[label, person.name, person.phone_e164].filter(Boolean).join(" · ")}
+              aria-label={[label, person.name, customerContact(person, showNumbers)].filter(Boolean).join(" · ")}
               value={pending?.language ?? previous}
               disabled={disabled || (limit && !pending)}
               onValueChange={(language) => {

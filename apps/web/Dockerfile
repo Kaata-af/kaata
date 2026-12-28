@@ -34,6 +34,7 @@ COPY apps/mobile/lib/rial-toman.ts apps/mobile/lib/currency-catalog.ts apps/mobi
      apps/mobile/lib/live-link-copy.ts apps/mobile/lib/live-link-view.ts \
      apps/mobile/lib/money.ts apps/mobile/lib/digits.ts apps/mobile/lib/bidi.ts apps/mobile/lib/transaction-model.ts apps/mobile/lib/inventory-model.ts \
      apps/mobile/lib/transfer-model.ts apps/mobile/lib/transfer-copy.ts apps/mobile/lib/from-to.ts \
+     apps/mobile/lib/customer-number-words.ts \
      apps/mobile/lib/hawala-model.ts apps/mobile/lib/hawala-copy.ts apps/mobile/lib/hawala-numbering.ts apps/mobile/lib/hawala-notes.ts \
      apps/mobile/lib/entry-action-presets.ts \
      apps/mobile/lib/jalali.ts apps/mobile/lib/tally-date-filter.ts apps/mobile/lib/typed-date.ts apps/mobile/lib/running-balance.ts \

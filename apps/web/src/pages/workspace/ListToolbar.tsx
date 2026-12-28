@@ -34,6 +34,7 @@ export const listCopy: Record<Lang, typeof en> = {
 // heading, segments, search, one filter menu, then anything less common.
 export function SearchField({
   id,
+  latinDigits,
   label,
   value,
   disabled,
@@ -41,6 +42,7 @@ export function SearchField({
 }: {
   id?: string;
   label: string;
+  latinDigits?: boolean;
   value: string;
   disabled?: boolean;
   onChange: (value: string) => void;
@@ -52,6 +54,7 @@ export function SearchField({
       <input
         id={id}
         type="search"
+        data-latin-digits={latinDigits || undefined}
         placeholder={label}
         value={value}
         disabled={disabled}
