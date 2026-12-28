@@ -24,6 +24,8 @@ type CurrencySelectorProps = {
   disabled?: boolean;
   compact?: boolean;
   symbolOnly?: boolean;
+  /** Compact beside a price that is labelled already: only the code shows. */
+  codeOnly?: boolean;
   allowedCurrencies?: readonly string[];
   label?: string;
 };
@@ -128,7 +130,7 @@ export function CurrencySelector(props: CurrencySelectorProps) {
           ]}
         >
           {/* A stamp says what is chosen, and beside an amount there is no room for both. */}
-          {props.compact && !props.symbolOnly && !metalOf(props.value) ? (
+          {props.compact && !props.symbolOnly && !props.codeOnly && !metalOf(props.value) ? (
             <Text style={[styles.caption, textDir(isRTL)]}>{label}</Text>
           ) : null}
           {value}

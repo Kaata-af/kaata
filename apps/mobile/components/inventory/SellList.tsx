@@ -223,6 +223,7 @@ function SellRow({
           </View>
         ) : (
           <Stepper
+            whole={!!active.length}
             value={chosen[only]}
             label={product.name}
             onChange={(value) => onQuantity(product, undefined, value)}
@@ -249,6 +250,7 @@ function SellRow({
                   </Text>
                 </View>
                 <Stepper
+                  whole
                   value={chosen[stockKey({ product_id: product.id, size_id: size.id })]}
                   label={`${product.name}, ${size.name}`}
                   onChange={(value) => onQuantity(product, size.id, value)}

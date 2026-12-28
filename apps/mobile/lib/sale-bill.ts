@@ -1,0 +1,193 @@
+import {
+  addBillProduct,
+  BILL_ITEM_LIMIT,
+  blankLine,
+  calculateBill,
+  startBill,
+  type BillDraft,
+  type DraftLine,
+} from "./bill-draft";
+import { formatQuantity, parseQuantity, type Product } from "./inventory-model";
+import { lineMilli, originalFactor, sizeFields, stockKey } from "./inventory-units";
+import { stockProblem } from "./inventory-view";
+import { isMetal } from "./receipt-method";
+
+// The bill that grows while somebody taps products in Inventory. It is an ordinary
+// bill draft, saved by the same rules as a bill of the bill book.
+
+export type SaleBill = BillDraft & {
+  /** Chosen by hand. Otherwise it is the day and the next number when it is saved. */
+  dated?: boolean;
+  numbered?: boolean;
+};
+
+export const emptySale = (currency = ""): SaleBill => ({
+  ...startBill(currency, undefined, undefined, ""),
+  items: [],
+});
+
+/** What can be sold together on a bill. Gold and silver are sold on their own. */
+export const onBill = (product: Product) =>
+  !product.archived && !stockProblem(product) && !isMetal(product.currency);
+
+const keyOf = (line: DraftLine) =>
+  stockKey({ product_id: line.productId ?? "", size_id: line.size_id });
+const nextKey = (items: readonly DraftLine[]) =>
+  items.reduce((next, line) => Math.max(next, line.key + 1), 0);
+const withLines = (sale: SaleBill, items: DraftLine[]): SaleBill =>
+  // A bill without lines is over. Its customer must not end up on the next one.
+  items.length ? { ...sale, items } : emptySale();
+const patch = (sale: SaleBill, key: number, change: Partial<DraftLine>) => ({
+  ...sale,
+  items: sale.items.map((line) => (line.key === key ? { ...line, ...change } : line)),
+});
+
+export const saleFull = (sale: SaleBill) => sale.items.length >= BILL_ITEM_LIMIT;
+
+/** What the list shows beside each product and size. */
+export function chosenOnBill(sale: SaleBill): Record<string, string> {
+  return Object.fromEntries(
+    sale.items.flatMap((line) => (line.productId ? [[keyOf(line), line.quantity]] : [])),
+  );
+}
+
+export const lineOf = (sale: SaleBill, product: Product, sizeId?: string) => {
+  const key = stockKey({ product_id: product.id, ...sizeFields(product, sizeId) });
+  return sale.items.find((line) => line.productId && keyOf(line) === key);
+};
+
+/** One more, or the first one. `currency` only counts for a bill that begins here. */
+export function putOnBill(
+  sale: SaleBill,
+  product: Product,
+  sizeId: string | undefined,
+  currency: string,
+): SaleBill {
+  const there = lineOf(sale, product, sizeId);
+  if (there) return stepLine(sale, there.key, 1);
+  // A line that nobody filled in yet has not decided anything.
+  const started = sale.items.some((line) => !line.amountOnly || line.price);
+  const from = started
+    ? sale
+    : { ...(sale.items.length ? sale : emptySale()), items: [], currency };
+  return { ...from, items: addBillProduct(from, product, nextKey(from.items), "1", sizeId) };
+}
+
+/** One less than one takes the line off, as the minus in the list says. */
+export function stepLine(sale: SaleBill, key: number, by: 1 | -1): SaleBill {
+  const line = sale.items.find((item) => item.key === key);
+  if (!line) return sale;
+  const next = (parseQuantity(line.quantity) ?? 0) + by * 1000;
+  if (next <= 0) return removeLine(sale, key);
+  const quantity = formatQuantity(next);
+  return parseQuantity(quantity) ? patch(sale, key, { quantity }) : sale;
+}
+
+export function writeQuantity(sale: SaleBill, key: number, value: string): SaleBill {
+  if (Number(value)) return patch(sale, key, { quantity: value });
+  // Nothing of a product is no line. What was typed by hand would be lost with it.
+  return sale.items.find((line) => line.key === key)?.productId ? removeLine(sale, key) : sale;
+}
+
+export const removeLine = (sale: SaleBill, key: number) =>
+  withLines(
+    sale,
+    sale.items.filter((line) => line.key !== key),
+  );
+
+export function writePrice(sale: SaleBill, key: number, price: string): SaleBill {
+  const line = sale.items.find((item) => item.key === key);
+  return patch(sale, key, {
+    price,
+    ...(line?.catalog && { priceOverride: !!price.trim() }),
+  });
+}
+
+/** The same count in another size, at that size's price. */
+export function changeSize(sale: SaleBill, key: number, product: Product, sizeId: string) {
+  const line = sale.items.find((item) => item.key === key);
+  if (!line || line.size_id === sizeId) return { sale, key };
+  const other = lineOf(sale, product, sizeId);
+  if (other) {
+    const sum = (parseQuantity(other.quantity) ?? 0) + (parseQuantity(line.quantity) ?? 0);
+    const quantity = formatQuantity(sum);
+    if (!parseQuantity(quantity)) return { sale, key };
+    return { sale: removeLine(patch(sale, other.key, { quantity }), key), key: other.key };
+  }
+  const [fresh] = addBillProduct({ ...sale, items: [] }, product, key, line.quantity, sizeId);
+  return fresh
+    ? { sale: patch(sale, key, { ...fresh, priceOverride: undefined }), key }
+    : { sale, key };
+}
+
+/** A line with a price and no product. An empty one that is there already is used. */
+export function addAmount(sale: SaleBill, name: string, currency: string) {
+  const last = sale.items.at(-1);
+  if (last && !last.productId && !last.price && last.name === name) return { sale, key: last.key };
+  if (saleFull(sale)) return { sale, key: null };
+  const from = sale.items.length ? sale : emptySale(currency);
+  const key = nextKey(from.items);
+  return { sale: { ...from, items: [...from.items, blankLine(key, name)] }, key };
+}
+
+/** The products can change while the bill is open: taken off the list, a size retired,
+ *  or sizes added on another phone. `gone` is a line that can't be sold any more. */
+export function settleSale(sale: SaleBill, products: readonly Product[]) {
+  let gone: DraftLine | undefined;
+  const items = sale.items.map((line) => {
+    if (!line.productId) return line;
+    const product = products.find((item) => item.id === line.productId);
+    const size = product?.sizes?.find((item) => item.id === line.size_id && !item.retired);
+    if (
+      !product ||
+      !onBill(product) ||
+      (line.size_id && (!size || size.factor !== line.size_factor))
+    ) {
+      gone ??= line;
+      return line;
+    }
+    return product.sizes && !line.size_id
+      ? { ...line, ...sizeFields(product), costFactor: originalFactor(product) }
+      : line;
+  });
+  return { sale: { ...sale, items }, gone };
+}
+
+/** Lines that ask for more than there is, by line key, with what is left of the product. */
+export function beyondStock(sale: SaleBill, products: readonly Product[]) {
+  const asked = new Map<string, number>();
+  const milliOf = (line: DraftLine, product: Product) => {
+    const qty_milli = parseQuantity(line.quantity);
+    try {
+      return qty_milli
+        ? lineMilli(product, { size_factor: line.size_factor, size_id: line.size_id, qty_milli })
+        : 0;
+    } catch {
+      return 0;
+    }
+  };
+  const sold = sale.items.flatMap((line) => {
+    const product = line.productId && products.find((item) => item.id === line.productId);
+    return product ? [{ line, product }] : [];
+  });
+  for (const { line, product } of sold)
+    asked.set(product.id, (asked.get(product.id) ?? 0) + milliOf(line, product));
+  return new Map(
+    sold.flatMap(({ line, product }) =>
+      (asked.get(product.id) ?? 0) > product.on_hand_milli ? [[line.key, product] as const] : [],
+    ),
+  );
+}
+
+/** The total is only said when every line has its quantity and price. */
+export function saleTotals(priced: BillDraft) {
+  const values = calculateBill(priced);
+  const unfinished = values.items.findIndex(
+    (item) => !item.qty_milli || !item.unit_minor || !!(item.size_id && item.qty_milli % 1000),
+  );
+  return {
+    ...values,
+    unfinished: unfinished < 0 ? undefined : priced.items[unfinished],
+    totalMinor: unfinished < 0 && priced.items.length ? values.total : null,
+  };
+}

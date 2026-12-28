@@ -4,6 +4,7 @@
 import { useIsFocused, useRouter } from "expo-router";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Keyboard, ScrollView, StyleSheet, View } from "react-native";
+import { billBookCopy } from "../../lib/bill-book-copy";
 import { removeProductQuestion } from "../../lib/book-questions";
 import { sayDeleted } from "../../lib/deletions";
 import { bidiIsolate } from "../../lib/direction";
@@ -20,8 +21,11 @@ import { stockProblem } from "../../lib/inventory-view";
 import { usePro } from "../../lib/pro";
 import { bringProductBack } from "../../lib/product-list";
 import { productRights } from "../../lib/product-rights";
+import { isMetal } from "../../lib/receipt-method";
+import { stockCopy } from "../../lib/stock-copy";
 import { space } from "../../lib/tokens";
 import { useInventoryTab } from "../../lib/use-inventory-tab";
+import { useSale } from "../../lib/use-sale";
 import { useStockPins } from "../../lib/use-stock-pins";
 import { Button } from "../Button";
 import { ConfirmDialog } from "../ConfirmDialog";
@@ -29,7 +33,6 @@ import { EmptyState } from "../EmptyState";
 import type { DockScroll } from "../HomeTabBar";
 import { ProductEditor, type Inventory } from "../InventoryControls";
 import { Adjust, Review } from "../InventoryPage";
-import { InventoryPOS } from "../InventoryPOS";
 import { InventoryReport } from "../InventoryReport";
 import { InventoryTrade } from "../InventoryTrade";
 import { KeptTab } from "../KeptTab";
@@ -37,6 +40,7 @@ import { LoadingSkeleton } from "../LoadingSkeleton";
 import { RecordQuestion } from "../RecordQuestion";
 import { SearchKeyboardFrame } from "../SearchKeyboardMotion";
 import { queuePendingToast } from "../Toast";
+import { BillSheet } from "./BillSheet";
 import { GoodsPane } from "./GoodsPane";
 import { HistorySheet } from "./HistorySheet";
 import { InventoryTabsBar } from "./InventoryTabsBar";
@@ -44,6 +48,7 @@ import { livePictures } from "./LivePicture";
 import { p, useLocaleText, type Verb } from "./parts";
 import { ProductMenu } from "./ProductMenu";
 import { ProductSheet } from "./ProductSheet";
+import { SellPane } from "./SellPane";
 
 type PageProps = { header: ReactNode; bottomClearance: number; dockScroll?: DockScroll };
 
@@ -142,7 +147,7 @@ function Book({
 
 /** One thing at a time stands over the lists or over a product's page. */
 type Task =
-  | { kind: "add" | "review" }
+  | { kind: "add" | "review" | "bill" }
   | { kind: "sellOne" | "buy" | "correct" | "edit" | "remove"; id: string };
 
 /** Two native windows must not change places in one frame. */
@@ -164,7 +169,7 @@ function Shop({
   dockScroll?: DockScroll;
 }) {
   const router = useRouter();
-  const { locale } = useLocaleText();
+  const { rtl, locale } = useLocaleText();
   const copy = inventoryCopy[locale];
   const preview = inventoryPreviewCopy[locale];
   const { products, movements } = useMemo(
@@ -173,6 +178,7 @@ function Shop({
   );
   const [tab, setTab] = useInventoryTab(scope);
   const { pins, toggle: togglePin } = useStockPins(account, inventory);
+  const sale = useSale(inventory);
 
   const [open, setOpen] = useState<string | null>(null);
   const [history, setHistory] = useState<{ start?: string } | null>(null);
@@ -191,6 +197,9 @@ function Shop({
       inventory.canAccessTransactions &&
       inventory.book.canCreate
     );
+  /** This person's role doesn't sell, and Gold would not change that. */
+  const noSelling =
+    !!inventory && !tradeLocked && !(inventory.canAccessTransactions && inventory.canCreate);
   const rightsOf = (product: Product) =>
     productRights(product, {
       locked: { manage: manageLocked, trade: tradeLocked },
@@ -212,8 +221,8 @@ function Shop({
     ? true
     : task.kind === "add"
       ? !!inventory?.canManage
-      : task.kind === "review"
-        ? !!inventory
+      : task.kind === "review" || task.kind === "bill"
+        ? !!inventory && (task.kind === "review" || !(tradeLocked || noSelling))
         : !!about &&
           (task.kind === "buy" || task.kind === "sellOne"
             ? rightsOf(about).canTrade
@@ -255,7 +264,28 @@ function Shop({
     if (mine) setTask({ kind, id: product.id });
     else setUpgrade(true);
   };
-  const verb = (product: Product, name: Verb) => begin(name === "sell" ? "sellOne" : name, product);
+  const openBill = () => setTask({ kind: "bill" });
+  /** Selling from the menu or the product's page puts it on the running bill. */
+  const sell = (product: Product) => {
+    // Gold and silver have a price of the day and are sold on their own.
+    if (isMetal(product.currency)) return begin("sellOne", product);
+    if (!rightsOf(product).canTrade) return setUpgrade(true);
+    if (!sale.begin(product)) return queuePendingToast(copy.limit);
+    setTab("sell");
+    if (!open) return openBill();
+    closeProduct();
+    later(openBill);
+  };
+  const verb = (product: Product, name: Verb) =>
+    name === "sell" ? sell(product) : begin(name, product);
+  const emptyBill = () => {
+    const back = sale.empty();
+    setTask(null);
+    queuePendingToast(stockCopy[locale].billEmptied, "info", {
+      label: editText("undo"),
+      run: back,
+    });
+  };
 
   // Taking a product off the list and putting it back.
   const listing = useRef(false);
@@ -367,6 +397,19 @@ function Shop({
       {inventory && allowed && task?.kind === "correct" && about && (
         <Adjust inventory={inventory} product={about} close={closeTask} />
       )}
+      {inventory && allowed && task?.kind === "bill" && (
+        <BillSheet
+          sale={sale}
+          inventory={inventory}
+          onAnother={closeTask}
+          onEmpty={emptyBill}
+          onSaved={(id) => {
+            closeTask();
+            if (inventory.isCurrent()) router.push({ pathname: "/bill-book", params: { id } });
+          }}
+          close={closeTask}
+        />
+      )}
       {inventory && task?.kind === "review" && (
         <Review inventory={inventory} rows={problems} close={closeTask} />
       )}
@@ -404,7 +447,21 @@ function Shop({
       ),
     [movements, active?.id, seesHistory],
   );
-  const showAdd = !inventory || inventory.canManage || manageLocked;
+  const add =
+    !inventory || inventory.canManage || manageLocked
+      ? {
+          locked: manageLocked,
+          run: () => {
+            Keyboard.dismiss();
+            if (inventory?.canManage) setTask({ kind: "add" });
+            else setUpgrade(true);
+          },
+        }
+      : undefined;
+  const hold = (product: Product) => {
+    Keyboard.dismiss();
+    setHeld(product.id);
+  };
 
   return (
     <>
@@ -425,35 +482,49 @@ function Shop({
           pictureOf={pictureOf}
           bottomClearance={bottomClearance}
           dockScroll={dockScroll}
-          add={
-            showAdd
-              ? {
-                  locked: manageLocked,
-                  run: () => {
-                    Keyboard.dismiss();
-                    if (inventory?.canManage) setTask({ kind: "add" });
-                    else setUpgrade(true);
-                  },
-                }
-              : undefined
-          }
+          add={add}
           onOpen={show}
-          onMenu={(product) => {
-            Keyboard.dismiss();
-            setHeld(product.id);
-          }}
+          onMenu={hold}
           onValue={() => openReport("value")}
           onReview={() => setTask({ kind: "review" })}
           onTransactions={() => router.push("/transactions")}
         />
       </KeptTab>
       <KeptTab active={tab === "sell"}>
-        <InventoryPOS
-          inventory={inventory}
-          offerGold={offerGold}
-          bottomClearance={bottomClearance}
-          dockScroll={dockScroll}
-        />
+        {noSelling ? (
+          <EmptyState
+            size="inline"
+            icon="lock-closed-outline"
+            title={editText("whyView", { owner: editText("ownerWord") })}
+            isRTL={rtl}
+          />
+        ) : (
+          <SellPane
+            inventory={inventory}
+            products={products}
+            movements={movements}
+            pins={pins}
+            problems={problems.length}
+            sale={sale}
+            locked={tradeLocked}
+            pictureOf={pictureOf}
+            bottomClearance={bottomClearance}
+            dockScroll={dockScroll}
+            onBill={openBill}
+            onAdd={add?.run}
+            // An amount alone needs no stock and no Gold: that is an ordinary new bill.
+            onAmountOnly={() => {
+              if (tradeLocked || !inventory)
+                return router.push({ pathname: "/bill-book", params: { new: "1" } });
+              sale.amount(billBookCopy[locale].amount);
+              openBill();
+            }}
+            onMenu={hold}
+            onLocked={() => setUpgrade(true)}
+            onReview={() => setTask({ kind: "review" })}
+            onTransactions={() => router.push("/transactions")}
+          />
+        )}
       </KeptTab>
       <ProductMenu
         product={holding ?? null}

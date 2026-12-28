@@ -17,7 +17,7 @@ import { colors } from "../../lib/colors";
 import { getCurrencyLabel } from "../../lib/currency";
 import { rowDir, textDir, useIsRTL } from "../../lib/direction";
 import { getLocale } from "../../lib/i18n";
-import type { Product } from "../../lib/inventory-model";
+import { parseQuantity, type Product } from "../../lib/inventory-model";
 import type { ProductVerb as Verb } from "../../lib/product-rights";
 import { stockLevel } from "../../lib/inventory-view";
 import { usePrimary } from "../../lib/primary-theme";
@@ -195,22 +195,30 @@ const moneyLabel = (currency: string) => `\u2066${getCurrencyLabel(currency)}\u2
 export function Stepper({
   value,
   label,
+  whole,
+  least = 0,
   onChange,
   onStep,
 }: {
   value?: string;
   /** What is counted, for a screen reader: "Eggs, carton". */
   label: string;
+  /** Half of it can't be sold, so the number pad has no point. */
+  whole?: boolean;
+  /** In thousandths: the minus rests here. At zero it takes the line away. */
+  least?: number;
   onChange: (value: string) => void;
   onStep: (by: 1 | -1) => void;
 }) {
   const { c, row } = useLocaleText();
   const { fontScale } = useWindowDimensions();
   const primary = usePrimary();
+  const resting = !!least && (parseQuantity(value ?? "") ?? 0) <= least;
   const button = (by: 1 | -1) => (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={`${by > 0 ? (value ? c.oneMore : c.add) : c.fewer} · ${label}`}
+      disabled={by < 0 && resting}
       onPress={() => onStep(by)}
       hitSlop={{ top: 4, bottom: 4 }}
       style={({ pressed }) => [
@@ -222,7 +230,13 @@ export function Stepper({
       <Ionicons
         name={by > 0 ? "add" : "remove"}
         size={22}
-        color={by > 0 && value ? colors.textInverted : colors.textEmphasis}
+        color={
+          by > 0 && value
+            ? colors.textInverted
+            : by < 0 && resting
+              ? colors.textMuted
+              : colors.textEmphasis
+        }
       />
     </Pressable>
   );
@@ -235,7 +249,8 @@ export function Stepper({
         onChangeText={onChange}
         accessibilityLabel={`${c.quantity} · ${label}`}
         keyboardType="decimal-pad"
-        calculatorPrecision={3}
+        calculatorPrecision={whole ? 0 : 3}
+        maxLength={16}
         selectTextOnFocus
         style={[LTR_INPUT, p.stepValue, middle(value, STEP_VALUE, fontScale)]}
       />

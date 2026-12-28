@@ -89,6 +89,27 @@ const words = {
   cashTaken: ["نقد گرفتم", "Cash received", "نغدې مې واخیستې"],
   onlineTaken: ["آنلاین گرفتم", "Paid online", "آنلاین مې واخیستې"],
   onAccount: ["به حساب مشتری", "On account", "د پېرودونکي پر حساب"],
+  customer: ["مشتری", "Customer", "پېرودونکی"],
+  billMore: ["شماره و یادداشت", "Number and note", "شمېره او یادښت"],
+  emptyBill: ["خالی کردن بل", "Empty the bill", "بل تشول"],
+  billEmptied: ["بل خالی شد", "The bill is empty now", "بل تش شو"],
+  writePrice: ["قیمت {name} را بنویسید.", "Write the price of {name}.", "د {name} بیه ولیکئ."],
+  writeQuantity: [
+    "مقدار {name} را بنویسید.",
+    "Write the quantity of {name}.",
+    "د {name} اندازه ولیکئ.",
+  ],
+  listPrice: ["قیمت در فهرست: {price}", "Price in your list: {price}", "په لېست کې بیه: {price}"],
+  lineName: ["نام، اگر بخواهید", "Name, if you like", "نوم، که غواړئ"],
+  soldOut: ["تمام شده است", "None left", "خلاص شوی دی"],
+  paidNow: ["همین حالا چقدر گرفتید؟", "How much did you get now?", "همدا اوس مو څومره واخیستل؟"],
+  goesOnAccount: [
+    "به حساب {name} می‌ماند",
+    "Goes on {name}’s account",
+    "د {name} پر حساب پاتې کېږي",
+  ],
+  cash: ["نقد", "Cash", "نغدې"],
+  online: ["آنلاین", "Online", "آنلاین"],
 
   // One product
   unitsAndPrices: ["واحدها و قیمت‌ها", "Sizes and prices", "واحدونه او بیې"],
