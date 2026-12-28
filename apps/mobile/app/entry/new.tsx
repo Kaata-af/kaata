@@ -1766,6 +1766,7 @@ export default function EntryFormScreen() {
               scrolling and iOS keyboard insets must see the full frame when
               Note receives focus, before React closes the calculator. */}
           <View
+            collapsable={false}
             style={[
               styles.dock,
               styles.dockOverlay,

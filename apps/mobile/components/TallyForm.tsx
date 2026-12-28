@@ -516,6 +516,7 @@ export function TallyForm(props: TallyFormProps) {
               </ScrollView>
             </Pressable>
             <View
+              collapsable={false}
               style={[styles.dock, IOS && { paddingBottom: onKeyboard ? 0 : insets.bottom }]}
               pointerEvents={onKeyboard ? "none" : "auto"}
               onLayout={(event) => {

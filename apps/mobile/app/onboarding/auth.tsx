@@ -974,7 +974,7 @@ export function AuthScreen({
               blurInput={blurInput}
             />
           ) : null}
-          <View style={second ? styles.hidden : null}>
+          <View collapsable={false} style={second ? styles.hidden : null}>
             {inEmailMode ? (
               resumeChecked ? (
                 <EmailAuthFlow

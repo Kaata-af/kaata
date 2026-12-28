@@ -205,6 +205,7 @@ export function BooksPage({
           };
           return (
             <View
+              collapsable={false}
               key={key}
               style={{ width }}
               pointerEvents={hidden ? "none" : "auto"}

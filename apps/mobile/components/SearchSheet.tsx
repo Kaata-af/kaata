@@ -407,6 +407,7 @@ export function SearchSheetContent(props: SearchSheetProps & { active?: boolean 
           </View>
         ) : null}
         <View
+          collapsable={false}
           style={[styles.results, showFilters && styles.hidden]}
           testID="search-results-panel"
           accessibilityElementsHidden={showFilters}

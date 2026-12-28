@@ -481,6 +481,7 @@ export function ProfileSettingsSheet(props: ProfileSettingsProps & { header: Rea
 
   return (
     <View
+      collapsable={false}
       style={styles.screen}
       pointerEvents={active ? "auto" : "none"}
       accessibilityElementsHidden={!active}

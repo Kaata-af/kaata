@@ -3441,6 +3441,7 @@ export default function PersonDetailScreen() {
         }
         return (
           <View
+            collapsable={false}
             key={entry.id}
             testID={`customer-tally-row-${entry.id}`}
             style={hidden ? { display: "none" } : undefined}
@@ -4078,6 +4079,7 @@ export default function PersonDetailScreen() {
                     ) : null}
                     {showBalances ? (
                     <View
+                      collapsable={false}
                       testID="customer-balances"
                       accessible={false}
                       style={selecting ? styles.hiddenBalances : undefined}
@@ -4355,7 +4357,7 @@ export default function PersonDetailScreen() {
                                   const flowCode = flowPerson.currency ?? selectedCurrency;
                                   return (
                                     // Its height from the first frame, its amounts with the tallies.
-                                    <View key={flowCode} style={!ready && styles.unread}>
+                                    <View collapsable={false} key={flowCode} style={!ready && styles.unread}>
                                       {flowRows.length > 1 ? (
                                         <Text style={styles.balanceFlowCurrency}>
                                           {getCurrencyLabel(flowCode)}

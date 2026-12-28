@@ -61,7 +61,7 @@ function RowBody(props: RowProps & { end: ReactNode }) {
           </Text>
         ) : null}
       </View>
-      <View style={disabled && { opacity: DIMMED }}>{props.end}</View>
+      <View collapsable={false} style={disabled && { opacity: DIMMED }}>{props.end}</View>
     </View>
   );
 }

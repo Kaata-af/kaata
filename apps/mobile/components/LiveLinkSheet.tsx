@@ -476,6 +476,7 @@ export function LiveLinkSteps({
   );
   const notice = (item: LinkNotice) => (
     <View
+      collapsable={false}
       accessible={!item.retry}
       accessibilityLiveRegion="polite"
       style={[styles.notice, rowDir(isRTL)]}

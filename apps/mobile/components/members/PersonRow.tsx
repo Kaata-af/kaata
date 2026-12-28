@@ -86,7 +86,7 @@ export function PersonRow(props: {
   );
   if (!onPress)
     return (
-      <View accessible={!props.trailing} accessibilityLabel={spoken.join(". ")}>
+      <View collapsable={false} accessible={!props.trailing} accessibilityLabel={spoken.join(". ")}>
         {body}
         {divider}
       </View>

@@ -216,6 +216,7 @@ const ActivityGrid = memo(
         </View>
         <View style={styles.day}>
           <View
+            collapsable={false}
             style={[styles.dayRow, rowDir(rtl), !calendar && styles.held]}
             pointerEvents={calendar ? "auto" : "none"}
             accessibilityElementsHidden={!calendar}

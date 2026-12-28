@@ -101,6 +101,7 @@
     "selftest:recurring-tally-sync": "tsx lib/__dev__/recurring-tally-sync-selftest.ts",
     "selftest:tally-notes": "tsx lib/__dev__/tally-note-projection-selftest.ts && tsx lib/__dev__/tally-note-data-selftest.ts && tsx lib/__dev__/tally-notes-ui-selftest.ts",
     "selftest:selection-ui": "tsx lib/__dev__/selection-ui-selftest.ts",
+    "selftest:moving-views": "tsx lib/__dev__/moving-views-selftest.ts",
     "selftest:toast-host": "tsx lib/__dev__/toast-host-selftest.ts",
     "selftest:books": "tsx lib/__dev__/books-page-selftest.ts && tsx lib/__dev__/bill-list-header-selftest.ts && tsx lib/__dev__/bill-book-selftest.ts && tsx lib/__dev__/transactions-selftest.ts && tsx lib/__dev__/cash-count-selftest.ts",
     "selftest:selection-gesture": "tsx lib/__dev__/selection-gesture-selftest.ts",

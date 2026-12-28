@@ -3597,6 +3597,7 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
                           searching ? null : (
                             <>
                               <View
+                                collapsable={false}
                                 style={!amountsKnown && { opacity: 0 }}
                                 pointerEvents={amountsKnown ? "auto" : "none"}
                                 accessibilityElementsHidden={!amountsKnown}
@@ -4294,6 +4295,7 @@ function HomePage(
   }, [props.scrollRef, props.scrollScope]);
   return (
     <View
+      collapsable={false}
       style={styles.body}
       pointerEvents={props.active ? "auto" : "none"}
       accessibilityElementsHidden={!props.active}
@@ -4372,6 +4374,7 @@ function HomePage(
           }}
         >
           <View
+            collapsable={false}
             testID="home-balance-section"
             onLayout={({ nativeEvent }) => {
               props.listRest.layoutChanged();
