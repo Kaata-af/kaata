@@ -538,6 +538,9 @@ export default function LedgerWorkspace({
     if (activeVault.current && !leaving) returnToList.current();
     // Invalidate old reads immediately, before React renders the new selection.
     activeVault.current = id;
+    // The server's list can arrive before the read below has begun. Without this the page
+    // would count as loaded with nothing in it, and send a tool's page to the ledger.
+    firstRead.current = id;
     downloads.drop();
     setLedger(null);
     setRefreshing(false);
