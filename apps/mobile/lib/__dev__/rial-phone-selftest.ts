@@ -227,6 +227,17 @@ async function exercise() {
     assert.equal(rows.waiting[0].minor, 12500);
     assert.equal(rows.waiting[0].converted, 1250);
     assert.equal(one("SELECT count(*) n FROM entries WHERE is_deleted=0").n, 1);
+    // A role or policy can change between the preview and the tap. A
+    // pending credit request is not an answer and cannot release the draft.
+    sql.exec(
+      "UPDATE vault_members_mirror SET role='clerk'; UPDATE customer_credit_limits SET mode='clerk_block'",
+    );
+    await assert.rejects(review.postRialReview(v, rows.waiting), /rial_local_work_pending/);
+    assert.equal((await review.readRialReview(v)).waiting.length, 2);
+    assert.equal(one("SELECT count(*) n FROM credit_admission_intents").n, 0);
+    sql.exec(
+      "UPDATE vault_members_mirror SET role='owner'; UPDATE customer_credit_limits SET mode='warn'",
+    );
     await review.postRialReview(v, rows.waiting);
     await review.postRialReview(v, rows.waiting);
     assert.deepEqual(signed(), originals);

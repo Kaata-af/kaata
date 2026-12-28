@@ -371,6 +371,7 @@ export async function readRialReview(v: string) {
 export async function postRialReview(v: string, seen: Draft[]) {
   const session = await captureCurrentSession();
   const { appendEntryCreated } = await import("./event-log");
+  const { hardLimitApplies } = await import("./credit-admission");
   for (const draft of seen) {
     await applyForCurrentSession(session, async () => {
       check(v, session.accountId);
@@ -397,6 +398,14 @@ export async function postRialReview(v: string, seen: Draft[]) {
           if (
             !role ||
             role === "viewer" ||
+            (await hardLimitApplies(
+              tx,
+              v,
+              draft.relationship,
+              role,
+              session.accountId,
+              currency,
+            )) ||
             (await getAppMetaInTx(tx, "vault_restore:" + v)) ||
             (await getAppMetaInTx(tx, "rial_hold:" + v)) ||
             (await getAppMetaInTx(tx, key)) !== raw ||
@@ -419,6 +428,19 @@ export async function postRialReview(v: string, seen: Draft[]) {
           target: "private",
           onPosted: async (tx) => {
             guard();
+            // The admission callback also runs for a pending credit request.
+            // Answer only when the replacement actually entered this ledger.
+            const next = replacement(draft.id);
+            if (
+              !(await tx.getFirstAsync(
+                "SELECT 1 FROM entries WHERE vault_id=? AND id=? AND current_event_id=? AND currency=? AND is_deleted=0",
+                v,
+                next.entryId,
+                next.eventId,
+                currency,
+              ))
+            )
+              throw hold();
             await setAppMetaInTx(tx, key, JSON.stringify({ ...draft, answered: true }));
           },
         },
