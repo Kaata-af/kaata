@@ -1,5 +1,4 @@
 import { directed, ltrIsolate, nameInLine } from "./bidi";
-import type { LocaleCode } from "./i18n";
 import { formatQuantity, type Movement, type Product, type StockLine } from "./inventory-model";
 import {
   baseUnit,
@@ -9,6 +8,7 @@ import {
   unitSuggestions,
   type InventorySize,
 } from "./inventory-units";
+import type { DateLocale as LocaleCode } from "./jalali";
 import { stockCopy, type StockWord } from "./stock-copy";
 import { formatTransactionAmount } from "./transaction-view";
 

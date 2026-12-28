@@ -27,6 +27,8 @@ import { workspaceCopy } from "./copy";
 import { dashboardCopy } from "./dashboard-model";
 import { inventoryCopy } from "./inventory-copy";
 import { posCopy } from "./inventory-pos-copy";
+import { stockCopy } from "../../lib/mobile-stock";
+import { newInventory } from "./stock-switch";
 import { ratesCopy } from "./rates-copy";
 import { transactionsCopy } from "./transactions-copy";
 
@@ -78,8 +80,16 @@ export type SectionAccess = {
 // The narrow rail switches between products. The wider column beside it lists
 // the pages of the open product, then the bookkeeping that they all share. No
 // link in that column leaves the product.
-export const inventorySections = ["inventory", "pos"] as const satisfies WorkspaceSection[];
-export type InventorySection = (typeof inventorySections)[number];
+export type InventorySection = "inventory" | "pos";
+// The new one has the order of the phone: selling first.
+export const inventorySections: readonly InventorySection[] = newInventory
+  ? ["pos", "inventory"]
+  : ["inventory", "pos"];
+/** What the two pages of Inventory are called. */
+export const inventoryPageName = (section: InventorySection, lang: Lang) =>
+  newInventory
+    ? stockCopy[lang][section === "pos" ? "sell" : "goods"]
+    : posCopy[lang][section === "pos" ? "pos" : "products"];
 export const productSections: Record<WorkspaceProduct, readonly WorkspaceSection[]> = {
   ledger: [],
   inventory: inventorySections,
@@ -149,7 +159,7 @@ export function navigationItems(
     hawalacash: transactionsCopy[lang].hawalaCash,
     rates: ratesCopy[lang].title,
     inventory: inventoryCopy[lang].title,
-    pos: posCopy[lang].pos,
+    pos: inventoryPageName("pos", lang),
   };
   return (Object.keys(WORKSPACE_PATHS) as WorkspaceSection[])
     .filter(

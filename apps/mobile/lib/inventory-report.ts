@@ -1,14 +1,12 @@
 import { originalFactor, splitQuantity, suggestPriceMinor } from "./inventory-units";
-import { addCatalogCost } from "./business-summary";
-import type { Calendar } from "./calendar";
-import type { LocaleCode } from "./i18n";
 import { getCurrencyUnitForLocale } from "./currency-catalog";
 import { inventoryCopy } from "./inventory-copy";
 import { formatQuantity, type Movement, type Product } from "./inventory-model";
 import { inventoryReportCopy } from "./inventory-report-copy";
 import { productsText, say } from "./stock-text";
 import { productSearch, stockProblem } from "./inventory-view";
-import { formatCalendarDate } from "./jalali";
+import { formatCalendarDate, type Calendar, type DateLocale as LocaleCode } from "./jalali";
+import { addCatalogCost } from "./sale-cost";
 import { formatDateRangeLabel, type TallyDateRange } from "./tally-date-filter";
 import { transactionCopy } from "./transaction-copy";
 import { formatTransactionAmount, transactionDay, transactionTime } from "./transaction-view";

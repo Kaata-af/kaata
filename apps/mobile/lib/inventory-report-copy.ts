@@ -1,5 +1,5 @@
-import type { LocaleCode } from "./i18n";
 import { inventoryCopy } from "./inventory-copy";
+import type { DateLocale as LocaleCode } from "./jalali";
 
 const en = {
   value: "Stock value",

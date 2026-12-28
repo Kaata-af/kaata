@@ -279,6 +279,7 @@ async function run() {
     "./inventory-model": require("../inventory-model"),
     "./inventory-store": inventoryStore,
     "./profit-data": profitData,
+    "./sale-cost": require("../sale-cost"),
     "./currency": { getEnabledCurrencies: async () => ["AFN"] },
     "./currency-scope": require("../currency-scope"),
     "./db": {

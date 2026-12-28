@@ -1,5 +1,5 @@
 import { editCopy } from "./edit-copy";
-import type { LocaleCode } from "./i18n";
+import type { DateLocale as LocaleCode } from "./jalali";
 
 export const inventoryHomeCopy = {
   en: { title: "Inventory", hint: "Products & stock" },

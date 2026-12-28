@@ -27,7 +27,6 @@ import {
   type WorkspaceSection,
 } from "../../lib/web-routes";
 import { workspaceCopy } from "./copy";
-import { posCopy } from "./inventory-pos-copy";
 import { bookDetail } from "./KaataDeletion";
 import { opensElsewhere, PageLink } from "./PageLink";
 import { settingsArea, settingsCopy } from "./settings-navigation";
@@ -41,6 +40,7 @@ import {
   type BookPickerProps,
 } from "./WorkspaceMenus";
 import {
+  inventoryPageName,
   bookkeepingSections,
   navigationCopy,
   navigationItems,
@@ -117,7 +117,7 @@ function usePages({
   const links = navigationItems(lang, access, product);
   const names: Partial<Record<WorkspaceSection, string>> = {
     hawala: hawalaCopy[lang].journal,
-    inventory: posCopy[lang].products,
+    inventory: inventoryPageName("inventory", lang),
   };
   // Elsewhere the hawala cash is a tab of the Daybook.
   const open = active === "hawalacash" && product !== "hawala" ? "transactions" : active;

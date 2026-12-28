@@ -1,4 +1,4 @@
-import type { LocaleCode } from "./i18n";
+import type { DateLocale as LocaleCode } from "./jalali";
 
 // The words of the new Inventory, Dari first: short, plain, and the same verb for
 // the same thing on every screen. Counts, prices and number fields have English

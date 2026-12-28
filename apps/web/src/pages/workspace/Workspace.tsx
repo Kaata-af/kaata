@@ -116,6 +116,8 @@ import { HawalaHistoryAccess } from "./EntryNote";
 import { HawalaNoteAccess, HawalaNoteDialog } from "./HawalaNotes";
 import { TransferDialog } from "./TransferDialog";
 import { Inventory } from "./Inventory";
+import { newInventory } from "./stock-switch";
+import { StockPage } from "./StockPage";
 import {
   InventoryBookSeat,
   InventoryModuleVisible,
@@ -130,7 +132,6 @@ import { backStack, openPage } from "./back-stack";
 import { useDialogGestures } from "./dialog-gestures";
 import { dashboardCopy } from "./dashboard-model";
 import { inventoryCopy } from "./inventory-copy";
-import { posCopy } from "./inventory-pos-copy";
 import { transactionsCopy } from "./transactions-copy";
 import { PeoplePane } from "./PeoplePane";
 import { PeopleDirectory } from "./PeopleDirectory";
@@ -155,6 +156,7 @@ import {
   type WorkspaceModule,
 } from "./workspace-modules";
 import {
+  inventoryPageName,
   availableSection,
   readBookChoice,
   readInventoryPage,
@@ -195,6 +197,8 @@ import {
 } from "./model";
 import "./workspace.css";
 import "./WorkspaceShell.css";
+
+const InventoryPages = newInventory ? StockPage : Inventory;
 
 /** The server gave no answer. That says nothing about what a person may see. */
 function noAnswer(cause: unknown): boolean {
@@ -1475,7 +1479,7 @@ export default function LedgerWorkspace({
     dashboard: dashboardCopy[lang].title,
     rates: ratesCopy[lang].title,
     inventory: inventoryCopy[lang].title,
-    pos: posCopy[lang].pos,
+    pos: inventoryPageName("pos", lang),
   };
   const notices = (
     <>
@@ -1783,7 +1787,7 @@ export default function LedgerWorkspace({
           ) : activeSection === "rates" ? (
             <Rates key={selectedScope} ledger={ledger} online={online} />
           ) : activeSection === "inventory" || activeSection === "pos" ? (
-            <Inventory
+            <InventoryPages
               key={selectedScope + transactionAccessAllowed + inventorySeat}
               page={activeSection}
               ledger={ledger}

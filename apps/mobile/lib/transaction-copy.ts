@@ -1,4 +1,4 @@
-import type { LocaleCode } from "./i18n";
+import type { DateLocale as LocaleCode } from "./jalali";
 
 const en = {
   title: "Income & expenses",

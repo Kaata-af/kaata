@@ -1,6 +1,6 @@
 import type { SessionSnapshot } from "./auth";
 import type { Receipt, SummaryBook } from "./business-summary";
-import { addCatalogCost, summaryRange } from "./business-summary";
+import { summaryRange } from "./business-summary";
 import type { Calendar } from "./calendar";
 import { cashCurrency, cashExchangeCurrencies, deriveCashBook, type StoredCash } from "./cash-book-model";
 import { customerFlows, hawalaCashCurrencies, hawalaCashRows } from "./cash-book-store";
@@ -10,6 +10,7 @@ import { listActiveVaults, listCustomerBalances, listLedgerCurrencies } from "./
 import type { SQLiteTx } from "./db-tx";
 import { originalFactor } from "./inventory-units";
 import { inventoryView } from "./inventory-model";
+import { addCatalogCost } from "./sale-cost";
 import { readInventoryRows } from "./inventory-store";
 import { sumAmounts } from "./money";
 import { hasGold } from "./pro";

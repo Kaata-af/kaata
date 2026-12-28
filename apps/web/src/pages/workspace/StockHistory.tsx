@@ -28,30 +28,24 @@ export type StockLinks = {
   onAdjust?: () => void;
 };
 
-export function StockHistory({
-  ledger,
-  session,
-  product,
-  movements,
-  links,
-  canWrite,
-  onAsk,
-  undone,
-}: {
+type HistoryProps = {
   ledger: WebLedger;
   session: WebSession;
   product: Product;
-  movements: Movement[];
   links: StockLinks;
   canWrite: boolean;
   onAsk: (movement: Movement, revision: number) => void;
   undone: ReadonlySet<string>;
-}) {
-  const [open, setOpen] = useState("");
+};
+
+/** What a line of the history opens to: where the change came from, and its buttons. */
+export function useMovementPanel(
+  { ledger, session, product, links, canWrite, onAsk, undone }: HistoryProps,
+  open: string,
+) {
   const words = useTallyWords();
   const { lang, edit } = words;
   const t = inventoryCopy[lang];
-  const tc = transactionsCopy[lang];
   const tally = useBookTally(ledger, session, words, open, links.onOpenTally);
   const adjust = links.onAdjust && {
     label: t.adjust,
@@ -60,7 +54,7 @@ export function StockHistory({
     onPress: links.onAdjust,
   };
   const restricted = edit("whyView", { owner: edit("ownerWord") });
-  function panel(m: Movement): LinePanel {
+  return function panel(m: Movement): LinePanel {
     const { id, kind } = m;
     if (kind === "sale" || kind === "purchase") {
       const openTransaction = links.onOpenTransaction;
@@ -120,7 +114,17 @@ export function StockHistory({
         onPress: () => onAsk(m, original.revision),
       },
     };
-  }
+  };
+}
+
+export function StockHistory({ movements, ...props }: HistoryProps & { movements: Movement[] }) {
+  const { product, undone } = props;
+  const [open, setOpen] = useState("");
+  const words = useTallyWords();
+  const { lang, edit } = words;
+  const t = inventoryCopy[lang];
+  const tc = transactionsCopy[lang];
+  const panel = useMovementPanel(props, open);
   return (
     <ul className="inventory-history">
       {movements.map((m) => {

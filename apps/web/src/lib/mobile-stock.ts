@@ -1,0 +1,9 @@
+// The new Inventory of the phone app, for the one of the website: the same words, the
+// same way to say a quantity, the same sums and the same answer to who may do what.
+export { stockCopy, type StockWord } from "../../../mobile/lib/stock-copy";
+export * from "../../../mobile/lib/stock-text";
+export { catalogOrders, orderCatalog, stockLevel } from "../../../mobile/lib/inventory-view";
+export { type CatalogOrder } from "../../../mobile/lib/inventory-view";
+export { stockValue, type StockValue } from "../../../mobile/lib/stock-value";
+export { productRights, type ProductVerb } from "../../../mobile/lib/product-rights";
+export { inventoryCopy as catalogCopy } from "../../../mobile/lib/inventory-copy";

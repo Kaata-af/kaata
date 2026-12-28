@@ -1,6 +1,5 @@
-import type { LocaleCode } from "./i18n";
 import { toAsciiDigits } from "./digits";
-import type { Calendar } from "./calendar";
+import type { Calendar, DateLocale as LocaleCode } from "./jalali";
 import { toMinorUnits } from "./money";
 
 // Search normalization only. Never change the stored note: ZWNJs and script

@@ -47,7 +47,9 @@ COPY apps/mobile/lib/rial-toman.ts apps/mobile/lib/currency-catalog.ts apps/mobi
      apps/mobile/lib/exchange-rates.ts apps/mobile/lib/exchange-quote.ts apps/mobile/lib/price-message.ts apps/mobile/lib/rates-copy.ts apps/mobile/lib/rates-model.ts apps/mobile/lib/bill-rates.ts \
      apps/mobile/lib/kaata-deletion.ts apps/mobile/lib/uuid-v5.ts apps/mobile/lib/entry-correction-model.ts \
      apps/mobile/lib/entry-correction-ids.ts apps/mobile/lib/edit-copy.ts apps/mobile/lib/record-view.ts \
-     apps/mobile/lib/recurring-tally-conflict-types.ts /app/apps/mobile/lib/
+     apps/mobile/lib/recurring-tally-conflict-types.ts \
+     apps/mobile/lib/stock-copy.ts apps/mobile/lib/stock-text.ts apps/mobile/lib/stock-value.ts apps/mobile/lib/product-rights.ts apps/mobile/lib/tally-search.ts \
+     apps/mobile/lib/transaction-view.ts apps/mobile/lib/transaction-copy.ts apps/mobile/lib/inventory-copy.ts apps/mobile/lib/inventory-report.ts apps/mobile/lib/inventory-report-copy.ts /app/apps/mobile/lib/
 COPY apps/mobile/lib/tabs/types.ts apps/mobile/lib/tabs/tally-policy.ts apps/mobile/lib/tabs/direction.ts apps/mobile/lib/tabs/wire.ts \
      /app/apps/mobile/lib/tabs/
 COPY apps/mobile/lib/export/shared-record.ts /app/apps/mobile/lib/export/

@@ -126,21 +126,6 @@ function trendDays(range: SummaryRange) {
   return { points, index };
 }
 
-// Match inventory's half-up rounding per line. A blank unit cost is stored
-// as zero, so unknown inventory must not silently produce a partial value.
-export function addCatalogCost(
-  total: bigint | null,
-  quantityMilli: number,
-  unitMinor?: number,
-  factor = 1,
-) {
-  if (total === null || quantityMilli < 0) return null;
-  if (!quantityMilli) return total;
-  if (!unitMinor || unitMinor < 0) return null;
-  const divisor = 1000n * BigInt(factor);
-  return total + (BigInt(quantityMilli) * BigInt(unitMinor) + divisor / 2n) / divisor;
-}
-
 export function monthlyPoints(points: TrendPoint[], calendar: Calendar) {
   if (points[0]?.future !== undefined) return points;
   const months: TrendPoint[] = [];

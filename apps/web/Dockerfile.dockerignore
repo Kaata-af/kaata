@@ -26,6 +26,16 @@
 !apps/mobile/lib/inventory-model.ts
 !apps/mobile/lib/inventory-undo-types.ts
 !apps/mobile/lib/inventory-units.ts
+!apps/mobile/lib/stock-copy.ts
+!apps/mobile/lib/stock-text.ts
+!apps/mobile/lib/stock-value.ts
+!apps/mobile/lib/product-rights.ts
+!apps/mobile/lib/tally-search.ts
+!apps/mobile/lib/transaction-view.ts
+!apps/mobile/lib/transaction-copy.ts
+!apps/mobile/lib/inventory-copy.ts
+!apps/mobile/lib/inventory-report.ts
+!apps/mobile/lib/inventory-report-copy.ts
 !apps/mobile/lib/transfer-model.ts
 !apps/mobile/lib/transfer-copy.ts
 !apps/mobile/lib/from-to.ts
