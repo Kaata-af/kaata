@@ -89,7 +89,7 @@ export function ReviewSheet({
               <NoticeText attention>{copy.saveFailed}</NoticeText>
             ) : rows.length ? (
               <NoticeText>{copy.reviewHint}</NoticeText>
-            ) : null
+            ) : undefined
           }
           ListEmptyComponent={<Button label={t("common.back")} onPress={close} />}
           renderItem={({ item }) => {

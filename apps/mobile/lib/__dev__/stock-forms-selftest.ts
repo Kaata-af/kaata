@@ -2,9 +2,14 @@
 // never against a product that somebody else changed meanwhile.
 import assert from "node:assert/strict";
 import type { AdjustmentInput, Product } from "../inventory-model";
+import { stockCopy } from "../stock-copy";
 import { countsNow, prepareCorrection, stepQuantity } from "../stock-correct";
 import type { TransactionInput } from "../transaction-model";
 import { transactionDay } from "../transaction-date";
+import type { Sale } from "../use-sale";
+import { element } from "./app-tree";
+import { linesIn } from "./bill-fixture";
+import { stockApp, stockOf, stockWorld } from "./stock-fixture";
 import { compileUI, deferred, jsx, nodes, settleUI, uiHooks } from "./ui-fixture";
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -416,10 +421,93 @@ async function correct() {
   assert.equal(looking.state.changes.length, 0);
 }
 
+/** The real sheets with the real calendar: half a typed date is never dropped silently. */
+async function halfDates() {
+  const day = "2026-02-01";
+  for (const form of ["TradeSheet", "CorrectSheet", "BillSheet"] as const) {
+    const world = stockWorld("shop");
+    const inventory = stockOf(world, [oil]);
+    const adjusted: AdjustmentInput[] = [];
+    Object.assign(inventory, { adjust: async (input: AdjustmentInput) => adjusted.push(input) });
+    const { ui, load } = stockApp("en", world, inventory, {
+      "components/BillPicker": { BillPicker: "BillPicker" },
+      "components/CurrencySelector": { CurrencySelector: "CurrencySelector" },
+      "components/RateField": { RateField: "RateField" },
+    });
+    const Sheet = load("components/inventory/" + form)[form];
+    const { useSale } = load("lib/use-sale");
+    let sale!: Sale;
+    const close = () => {};
+    const product = { product: oil, inventory, pictureOf: () => null, close };
+    const bill = { inventory, onAnother: close, onEmpty: close, onSaved: close, close };
+    function Screen() {
+      sale = useSale(inventory);
+      if (form !== "BillSheet") return element(Sheet, { kind: "purchase", ...product });
+      return sale.sale.items.length ? element(Sheet, { sale, ...bill }) : null;
+    }
+    ui.render(() => element(Screen, {}));
+    if (form === "BillSheet") {
+      sale.put(oil);
+      ui.render();
+    }
+    const at = (match: (props: Record<string, any>) => unknown) =>
+      nodes(ui.tree).find((node) => match(node.props))?.props;
+    const press = (match: Parameters<typeof at>[0]) => {
+      const control = at(match);
+      assert.ok(control, form);
+      // On a phone this takes the keyboard away, and the field looks at what it has.
+      field()?.onBlur();
+      control.onPress();
+      ui.render();
+    };
+    const field = () => at((props) => props.testID === "typed-date");
+    const type = (text: string) => {
+      field()!.onChangeText(text);
+      ui.render();
+    };
+    const named = (name: string) => (props: Record<string, any>) =>
+      props.onPress && (props.label === name || linesIn(props.children).includes(name));
+    const date = (props: Record<string, any>) => /^(stock|bill)-date$/.test(props.testID);
+    press(date);
+    type("2026");
+    const others = {
+      TradeSheet: ["Note"],
+      CorrectSheet: [],
+      BillSheet: ["Discount", stockCopy.en.billMore],
+    };
+    for (const other of [date, ...others[form].map(named)]) {
+      press(other);
+      assert.equal(field()?.value, "2026", form + " keeps what was typed");
+      assert.ok(linesIn(ui.tree).some((line) => line.startsWith("person.date.typeInvalid")));
+    }
+    if (form === "CorrectSheet") {
+      press((props) => props.accessibilityLabel?.startsWith(stockCopy.en.oneMore));
+    }
+    const save = async () => {
+      press(named(form === "BillSheet" ? stockCopy.en.cashTaken : "Save"));
+      await settleUI();
+      ui.render();
+    };
+    await save();
+    assert.ok(linesIn(ui.tree).includes("person.date.typeFinish"), form + " says why");
+    assert.deepEqual([world.calls, adjusted], [[], []], form + " saves no other day");
+    type("20260201");
+    assert.equal(field(), undefined, "the last number chooses the day");
+    assert.ok(!linesIn(ui.tree).includes("person.date.typeFinish"));
+    await save();
+    const saved = form === "CorrectSheet" ? adjusted[0] : (world.calls[0]?.[1] as TransactionInput);
+    assert.equal(saved?.date, day, form);
+    ui.unmount();
+  }
+}
+
 async function main() {
   await trade();
   await correct();
-  console.log("PASS buying and correcting: sizes, sums, reasons, stale products and one save");
+  await halfDates();
+  console.log(
+    "PASS buying and correcting: sizes, sums, reasons, stale products and one save; no sheet drops half a typed date",
+  );
 }
 void main().catch((error) => {
   console.error(error);

@@ -276,6 +276,7 @@ export function CorrectSheet({
         open={dayOpen}
         onOpen={setDayOpen}
         onDay={setDay}
+        typing={typing}
         onTyping={(next) => {
           setTyping(next);
           if (!next) setError("");

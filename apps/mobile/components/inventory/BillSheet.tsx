@@ -67,9 +67,9 @@ export function BillSheet({
   const [picking, setPicking] = useState<{ due: boolean } | null>(null);
   const [typingDate, setTypingDate] = useState(false);
   const toggle = (part: "date" | "discount" | "more") => {
+    // Half a typed date keeps the calendar open. Its field says what is wrong.
     Keyboard.dismiss();
-    setTypingDate(false);
-    setShown(shown === part ? null : part);
+    if (!typingDate) setShown(shown === part ? null : part);
   };
 
   // Customers are only read when one is asked for. Every currency counts, because an

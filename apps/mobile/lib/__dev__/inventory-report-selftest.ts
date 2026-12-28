@@ -13,7 +13,7 @@ import { stockCopy } from "../stock-copy";
 import { linesIn } from "./bill-fixture";
 import { stockApp, stockOf, stockWorld } from "./stock-fixture";
 import { deferred, nodes, settleUI } from "./ui-fixture";
-import { element } from "./ui-tree";
+import { element } from "./app-tree";
 
 const product: Product = {
   ...inventoryPreview("en").products[0],

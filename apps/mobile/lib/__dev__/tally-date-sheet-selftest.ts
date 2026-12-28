@@ -702,7 +702,7 @@ for (const folder of ["components", "app"])
   )) {
     if (!file.endsWith(".tsx") || file === "CashBookPage.tsx") continue;
     const code = readFileSync(join(__dirname, "../..", folder, file), "utf8");
-    const calendars = code.match(/<(CalendarDayPicker|RecurringEditor)\b/g)?.length ?? 0;
+    const calendars = code.match(/<(CalendarDayPicker|DayPills|RecurringEditor)\b/g)?.length ?? 0;
     forms += calendars;
     assert.equal(
       code.match(/onTyping=\{/g)?.length ?? 0,
@@ -710,7 +710,13 @@ for (const folder of ["components", "app"])
       `${file} ignores a date that is still being typed`,
     );
   }
-assert.ok(forms >= 14, "the forms are found");
+assert.ok(forms >= 17, "the forms are found");
+// DayPills stands for its calendar above, so it has to hand on what that one says.
+assert.match(
+  readFileSync(join(__dirname, "../../components/inventory/StockForm.tsx"), "utf8"),
+  /<CalendarDayPicker\b[^<]*\bonTyping=\{onTyping\}/,
+  "DayPills drops that a date is still being typed",
+);
 console.log(
   "PASS: real date/time sheet, presets, inclusive boundaries, validation/reopen, request-keyed iOS wheels, retryable Android errors and stale native callbacks in EN/FA/PS across all three calendars",
 );

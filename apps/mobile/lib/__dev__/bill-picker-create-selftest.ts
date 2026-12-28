@@ -144,7 +144,7 @@ async function product() {
   assert.deepEqual(savedPhotos, [photo], "the product created during billing keeps its photo");
   render();
   assert.deepEqual(selected, [], "never infer the ID by name from stale inventory");
-  products.push({ id: "new", name: "Soap", sku: "000234" });
+  products.push({ id: "new", name: "Soap", sku: "000234", unit: "piece", category: "" });
   render();
   render();
   assert.deepEqual(selected, ["new"]);

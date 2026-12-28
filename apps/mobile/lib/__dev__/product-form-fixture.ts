@@ -77,5 +77,6 @@ export function productFormIn(
       }),
     },
     ...more,
-  }).ProductForm as typeof Form;
+    // A test gives only what the form asks for, not the whole stock of a kaata.
+  }).ProductForm as (props: Record<string, any>) => ReturnType<typeof Form>;
 }

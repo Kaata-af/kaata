@@ -237,7 +237,11 @@ export function TradeSheet({
             open={shown === "date"}
             onOpen={(open) => setShown(open ? "date" : null)}
             onDay={(date) => update({ date })}
-            onTyping={setTyping}
+            typing={typing}
+            onTyping={(next) => {
+              setTyping(next);
+              if (!next) setError("");
+            }}
           >
             <Pill
               icon="create-outline"
@@ -245,8 +249,8 @@ export function TradeSheet({
               chosen={!!draft.note.trim()}
               expanded={shown === "note"}
               onPress={() => {
-                setTyping(false);
-                setShown(shown === "note" ? null : "note");
+                Keyboard.dismiss();
+                if (!typing) setShown(shown === "note" ? null : "note");
               }}
             />
           </DayPills>

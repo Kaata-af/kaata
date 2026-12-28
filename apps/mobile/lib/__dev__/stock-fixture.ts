@@ -13,7 +13,7 @@ import { barIn, linesIn, recordBar } from "./bill-fixture";
 import { askedIn, bookQuestions } from "./book-fixture";
 import { editWords, plain } from "./edit-words-fixture";
 import { compileUI, nodes, settleUI } from "./ui-fixture";
-import { appModules, element, uiTree } from "./ui-tree";
+import { appModules, element, uiTree } from "./app-tree";
 
 const { adjustmentUndoSupportKey } = compileUI(
   "../inventory-store",
@@ -157,6 +157,9 @@ export function stockApp(
       "lib/currency": {
         getCurrencyLabel: (code: string) => code,
         getCurrentCurrencyCode: () => "AFN",
+        getEnabledCurrencies: async () => ["AFN"],
+        hasCurrencyChoice: (value: string, all: string[]) => all.some((code) => code !== value),
+        amountLabelWithCurrency: (label: string, code: string) => `${label} (${code})`,
       },
       "lib/db": {
         getAppMeta: async (key: string) => world.meta.get(key) ?? null,
@@ -249,7 +252,11 @@ export function stockApp(
           visible ? element("BottomSheet", sheet) : null,
       },
       "components/FormField": { FormField: "FormField", LTR_INPUT: {} },
-      "components/PageSheet": { SheetFlatList: "FlatList", SheetScrollView: "ScrollView" },
+      "components/PageSheet": {
+        SheetFlatList: "FlatList",
+        SheetKeyboardAvoidingView: "KeyboardAvoidingView",
+        SheetScrollView: "ScrollView",
+      },
       "components/RecordActions": recordBar(locale),
       "components/SearchKeyboardMotion": { SearchKeyboardFrame: "SearchKeyboardFrame" },
       "components/SettingsScreen": {
@@ -262,7 +269,7 @@ export function stockApp(
       "components/inventory/LivePicture": { livePictures: () => () => null },
       ...more,
     },
-    /^(app|components)\/|^lib\/(direction|fonts|inventory-pins|product-list|tokens|use-[a-z-]+)$/,
+    /^(app|components)\/|^lib\/(customer-reference|direction|fonts|inventory-pins|product-list|tokens|use-[a-z-]+)$/,
     {
       setTimeout: (run: () => void) => {
         const timer = {};

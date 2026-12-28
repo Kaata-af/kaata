@@ -1,167 +1,133 @@
-// Whole screens in a test. uiHooks() in ui-fixture.ts plays one component; here every
-// component of the tree keeps its own state and effects, as on a phone, and a list
-// draws its rows. What the app's files import from each other is compiled for real.
+// A small React for tests that render nested screens with their real effects.
+// ui-fixture's uiHooks renders one component at a time. This one also mounts and
+// unmounts the components inside it, which is where a form can get lost.
 import assert from "node:assert/strict";
-import { posix } from "node:path";
-import { compileUI, type UINode } from "./ui-fixture";
 
-type Slot = { value?: any; deps?: unknown[]; cleanup?: void | (() => void) };
-type Instance = { slots: Slot[]; alive: boolean };
-type Element = UINode & { key?: unknown };
+type Slot = any;
+type Instance = { slots: Slot[]; children: Map<string, Instance>; seen: boolean; dead: boolean };
+type Element = { type: any; props: Record<string, any>; key?: unknown };
 
-const same = (a: unknown[] | undefined, b: unknown[] | undefined) =>
-  !!a && !!b && a.length === b.length && a.every((value, at) => Object.is(value, b[at]));
-/** Keeps the key, which decides whether a component stays or begins again. */
-export const element = (type: any, props: Record<string, any>, key?: unknown): Element => ({
-  type,
-  props,
-  key,
-});
+const same = (a?: unknown[], b?: unknown[]) =>
+  !!a && !!b && a.length === b.length && a.every((value, i) => Object.is(value, b[i]));
+const instance = (): Instance => ({ slots: [], children: new Map(), seen: true, dead: false });
 
 export function uiTree() {
-  const instances = new Map<string, Instance>();
-  let current: Instance | undefined;
+  let current: Instance;
   let cursor = 0;
-  let changed = false;
+  let dirty = false;
+  let scheduled = false;
   let effects: (() => void)[] = [];
-  let lateWrites = 0;
-  let screen = (): unknown => null;
-  let tree: unknown = null;
+  let element: Element;
+  let tree: any;
+  const root = instance();
 
-  const slot = (make: () => Slot): Slot => {
-    assert.ok(current, "A hook outside of a component");
-    return (current.slots[cursor++] ??= make());
-  };
   const react = {
-    Activity: "Activity",
     useState(initial: any) {
-      const owner = current!;
-      const state = slot(() => ({ value: typeof initial === "function" ? initial() : initial }));
-      const set = (next: any) => {
-        if (!owner.alive) return void lateWrites++;
-        const value = typeof next === "function" ? next(state.value) : next;
-        if (Object.is(value, state.value)) return;
-        state.value = value;
-        changed = true;
-      };
-      return [state.value, set];
+      const own = current,
+        i = cursor++;
+      if (!(i in own.slots)) own.slots[i] = typeof initial === "function" ? initial() : initial;
+      return [
+        own.slots[i],
+        (value: any) => {
+          if (own.dead) return;
+          const next = typeof value === "function" ? value(own.slots[i]) : value;
+          if (Object.is(next, own.slots[i])) return;
+          own.slots[i] = next;
+          schedule();
+        },
+      ];
     },
-    useRef: (value: any) => slot(() => ({ value: { current: value } })).value,
-    useMemo(make: () => any, deps: unknown[]) {
-      const memo = slot(() => ({}));
-      if (!same(memo.deps, deps)) Object.assign(memo, { value: make(), deps });
-      return memo.value;
+    useRef(value: any) {
+      const i = cursor++;
+      return (current.slots[i] ??= { current: value });
     },
-    useCallback: (run: unknown, deps: unknown[]): any => react.useMemo(() => run, deps),
-    useEffect(run: () => void | (() => void), deps?: unknown[]) {
-      const effect = slot(() => ({}));
-      if (same(effect.deps, deps)) return;
-      effect.deps = deps;
+    useMemo(work: () => any, deps: unknown[]) {
+      const i = cursor++,
+        { slots } = current;
+      if (!(i in slots) || !same(slots[i].deps, deps)) slots[i] = { deps, value: work() };
+      return slots[i].value;
+    },
+    useCallback: (work: () => any, deps: unknown[]) => react.useMemo(() => work, deps),
+    useEffect(work: () => void | (() => void), deps?: unknown[]) {
+      const i = cursor++,
+        { slots } = current,
+        before = slots[i];
+      if (before && same(before.deps, deps)) return;
+      const slot: Slot = (slots[i] = { deps });
       effects.push(() => {
-        effect.cleanup?.();
-        effect.cleanup = run();
+        before?.cleanup?.();
+        slot.cleanup = work();
       });
     },
   };
-  const end = (id: string, instance: Instance) => {
-    instance.alive = false;
-    instance.slots.forEach(({ cleanup }) => cleanup?.());
-    instances.delete(id);
-  };
 
-  /** Only drawn things are left in the result: components have become what they return. */
-  function draw(node: any, path: string, seen: Set<string>): any {
-    if (Array.isArray(node))
-      return node.map((child, at) => draw(child, `${path}/${child?.key ?? at}`, seen));
-    if (!node?.props) return node;
-    const { type, props, key } = node as Element;
-    if (typeof type === "function") {
-      const id = `${path}<${type.name} ${key ?? ""}>`;
-      const own = instances.get(id) ?? { slots: [], alive: true };
-      instances.set(id, own);
-      seen.add(id);
-      const outer = { current, cursor };
-      current = own;
-      cursor = 0;
-      const drawn = type(props);
-      ({ current, cursor } = outer);
-      return draw(drawn, id, seen);
-    }
-    const place = `${path}/${type}`;
-    if (type === "Activity" && props.mode === "hidden") {
-      // A page in the background keeps what it was, and nobody sees or reaches it.
-      for (const id of instances.keys()) if (id.startsWith(place)) seen.add(id);
-      return element(type, { ...props, children: null }, key);
-    }
-    const children = props.renderItem
-      ? [
-          props.ListHeaderComponent,
-          props.data.length
-            ? props.data.map((item: unknown, index: number) => ({
-                ...props.renderItem({ item, index }),
-                key: props.keyExtractor(item, index),
-              }))
-            : props.ListEmptyComponent,
-          props.ListFooterComponent,
-        ]
-      : props.children;
-    return element(type, { ...props, children: draw(children, place, seen) }, key);
+  function unmount(own: Instance) {
+    own.children.forEach(unmount);
+    own.dead = true;
+    own.slots.forEach((slot) => slot?.cleanup?.());
   }
-
+  function sweep(own: Instance) {
+    own.children.forEach((child, id) => {
+      if (child.seen) return;
+      unmount(child);
+      own.children.delete(id);
+    });
+  }
+  function expand(node: any, parent: Instance, path: string): any {
+    if (Array.isArray(node))
+      return node.map((child, i) => expand(child, parent, `${path}.${child?.key ?? i}`));
+    if (!node || typeof node !== "object") return node;
+    const id = `${path}/${node.type.name ?? node.type}:${node.key ?? ""}`;
+    if (typeof node.type !== "function")
+      return {
+        ...node,
+        props: { ...node.props, children: expand(node.props?.children, parent, id) },
+      };
+    let own = parent.children.get(id);
+    if (!own) parent.children.set(id, (own = instance()));
+    own.seen = true;
+    const outer = [current, cursor] as const;
+    current = own;
+    cursor = 0;
+    const output = node.type(node.props);
+    [current, cursor] = outer;
+    own.children.forEach((child) => (child.seen = false));
+    const children = expand(output, own, "");
+    sweep(own);
+    return { type: node.type.name, props: { ...node.props, children } };
+  }
+  function flush() {
+    for (let count = 0; dirty; count++) {
+      assert.ok(count < 50, "Effect/render loop");
+      dirty = false;
+      root.children.forEach((child) => (child.seen = false));
+      tree = expand(element, root, "");
+      sweep(root);
+      const run = effects;
+      effects = [];
+      run.forEach((effect) => effect());
+    }
+  }
+  function schedule() {
+    dirty = true;
+    if (scheduled) return;
+    scheduled = true;
+    queueMicrotask(() => {
+      scheduled = false;
+      flush();
+    });
+  }
   return {
     react,
+    jsx: (type: any, props: Record<string, any>, key?: unknown): Element => ({ type, props, key }),
     get tree() {
       return tree;
     },
-    /** Something set its state after it was gone. */
-    get lateWrites() {
-      return lateWrites;
+    mount(next: Element) {
+      element = next;
+      dirty = true;
+      flush();
     },
-    render(next = screen) {
-      screen = next;
-      let rounds = 0;
-      do {
-        assert.ok(rounds++ < 20, "Effect/render loop");
-        changed = false;
-        const seen = new Set<string>();
-        tree = draw(screen(), "", seen);
-        for (const [id, instance] of instances) if (!seen.has(id)) end(id, instance);
-        const due = effects;
-        effects = [];
-        due.forEach((run) => run());
-      } while (changed);
-      return tree;
-    },
-    unmount() {
-      for (const [id, instance] of instances) end(id, instance);
-    },
+    unmount: () => unmount(root),
   };
-}
-
-/** The app's files as they import each other, by their path in apps/mobile. `played`
- *  has what the test stands in for, `real` is compiled around it, and what is left has
- *  to be plain rules from lib/, which run as they are. */
-export function appModules(
-  played: Record<string, unknown>,
-  real: RegExp,
-  globals: Record<string, unknown> = {},
-) {
-  const made = new Map<string, any>();
-  const load = (path: string): any => {
-    if (path in played) return played[path];
-    if (made.has(path)) return made.get(path);
-    if (!real.test(path)) {
-      assert.ok(path.startsWith("lib/"), `Unexpected dependency ${path}`);
-      return require("../" + path.slice(4));
-    }
-    const answers = new Proxy({} as Record<string, unknown>, {
-      has: () => true,
-      get: (_, name: string) =>
-        load(name.startsWith(".") ? posix.join(posix.dirname(path), name) : name),
-    });
-    const module = compileUI("../../" + path, answers, globals);
-    made.set(path, module);
-    return module;
-  };
-  return load;
 }

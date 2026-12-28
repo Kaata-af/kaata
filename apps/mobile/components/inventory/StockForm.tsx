@@ -78,12 +78,14 @@ export function StockForm({
   );
 }
 
-/** Today, unless somebody says otherwise. `children` stand beside it. */
+/** Today, unless somebody says otherwise. `children` stand beside it. Half a typed date
+ *  keeps the calendar open: without its keyboard the field says what is wrong. */
 export function DayPills({
   day,
   open,
   onOpen,
   onDay,
+  typing,
   onTyping,
   children,
 }: {
@@ -91,6 +93,7 @@ export function DayPills({
   open: boolean;
   onOpen: (open: boolean) => void;
   onDay: (day: string) => void;
+  typing: boolean;
   onTyping: (typing: boolean) => void;
   children?: ReactNode;
 }) {
@@ -108,8 +111,7 @@ export function DayPills({
           expanded={open}
           onPress={() => {
             Keyboard.dismiss();
-            onTyping(false);
-            onOpen(!open);
+            if (!typing) onOpen(!open);
           }}
         />
         {children}
