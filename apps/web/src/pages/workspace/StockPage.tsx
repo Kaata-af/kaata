@@ -152,18 +152,29 @@ function Goods({
 
   // On a small screen the product is a page of its own, and the list waits where it was.
   const alone = single && !!product;
-  const left = useRef(0);
+  const left = useRef<{ top: number; row: Element | null } | null>(null);
   useLayoutEffect(() => {
-    if (!alone) return;
-    scrollPage(0);
-    document.getElementById("stock-product-name")?.focus({ preventScroll: true });
-    return () => scrollPage(left.current);
+    if (alone) {
+      scrollPage(0);
+      document.getElementById("stock-product-name")?.focus({ preventScroll: true });
+      return;
+    }
+    // Only now the list is as long again as it was.
+    const place = left.current;
+    left.current = null;
+    if (!place) return;
+    scrollPage(place.top);
+    if (place.row instanceof HTMLElement) place.row.focus({ preventScroll: true });
   }, [alone]);
   const close = useCallback(() => setOpenID(undefined), []);
   useBackLayer(alone, close);
   useEffect(() => setUndone(new Set()), [openID]);
   function open({ id }: Product) {
-    if (!alone) left.current = pageTop();
+    if (single && !alone) {
+      left.current = { top: pageTop(), row: document.activeElement };
+      // The browser would go back to where this step of the history was made: the top.
+      window.history.scrollRestoration = "manual";
+    }
     setOpenID(id);
   }
 

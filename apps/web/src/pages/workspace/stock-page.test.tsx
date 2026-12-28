@@ -1,0 +1,169 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { ComponentProps } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { I18nProvider, type Lang } from "../../lib/i18n";
+import {
+  inventoryView,
+  type InventoryRecord,
+  type Movement,
+  type Product,
+} from "../../lib/mobile-domain";
+import { stockCopy } from "../../lib/mobile-stock";
+import { StockGoods } from "./StockGoods";
+import { StockProduct } from "./StockProduct";
+
+const languages: Lang[] = ["en", "fa", "ps"];
+const id = () => crypto.randomUUID();
+type Goods = InventoryRecord & { kind: "product" };
+const row = (name: string, more: Partial<Goods> = {}): Goods => ({
+  kind: "product",
+  id: id(),
+  revision: 1,
+  mutation_id: id(),
+  name,
+  sku: "",
+  category: "",
+  unit: "piece",
+  currency: "AFN",
+  price_minor: 5000,
+  cost_minor: 3000,
+  opening_milli: 10000,
+  low_milli: 0,
+  archived: false,
+  ...more,
+});
+// A carton of six trays, a tray of 30 eggs: 2 cartons and 3 trays are left.
+const eggs = row("Eggs", {
+  sku: "EGG-1",
+  unit: "carton",
+  price_minor: 180000,
+  cost_minor: 162000,
+  opening_milli: 2500,
+  low_milli: 1000,
+  sizes: [
+    { id: id(), name: "piece", factor: 1, price_minor: 1100 },
+    { id: id(), name: "tray", factor: 30 },
+    { id: id(), name: "carton", factor: 180 },
+  ],
+});
+const soap = row("Soap", { opening_milli: 1000, low_milli: 2000 });
+const tea = row("Tea", { opening_milli: 0, cost_minor: 0 });
+const gone = row("Old radio", { archived: true });
+const all = [eggs, soap, tea, gone];
+
+function stock(rows: readonly InventoryRecord[]) {
+  return inventoryView(
+    rows.map((record) => ({ ...record, status: "saved" as const })),
+    [] as never,
+  );
+}
+/** What somebody reads there, without the marks that only steer the direction. */
+const read = (html: string) =>
+  html
+    .replace(/<[^>]+>/g, " ")
+    .replace(/[\u2066-\u2069\u200e\u200f]/g, "")
+    .replaceAll("&quot;", '"')
+    .replaceAll("&#x27;", "'")
+    .replace(/[\s\u00a0]+/g, " ")
+    .trim();
+const show = (lang: Lang, page: React.ReactNode) =>
+  renderToStaticMarkup(<I18nProvider initial={lang}>{page}</I18nProvider>);
+const nothing = () => undefined;
+
+function goods(lang: Lang, more: Partial<ComponentProps<typeof StockGoods>> = {}) {
+  const { products, movements } = stock(all);
+  return show(
+    lang,
+    <StockGoods
+      products={products}
+      movements={movements}
+      pins={new Set()}
+      order="nameAsc"
+      photo={() => null}
+      onOpen={nothing}
+      onShown={nothing}
+      {...more}
+    />,
+  );
+}
+function page(
+  lang: Lang,
+  record: Goods,
+  more: Partial<ComponentProps<typeof StockProduct>> = {},
+  movements: readonly Movement[] = [],
+) {
+  const product = stock([record]).products[0] as Product;
+  return show(
+    lang,
+    <StockProduct
+      product={product}
+      photo={null}
+      verbs={["sell", "buy", "correct"]}
+      locked={() => false}
+      manageLocked={false}
+      pinned={false}
+      history={movements.length || null}
+      onVerb={nothing}
+      onClose={nothing}
+      {...more}
+    />,
+  );
+}
+
+test("the products page counts every filter and lists what is not removed", () => {
+  const text = read(goods("en"));
+  assert.match(text, /All 3 Low 1 Sold out 1/);
+  for (const name of ["Eggs", "Soap", "Tea"]) assert.ok(text.includes(name), name);
+  assert.ok(!text.includes("Old radio"));
+  assert.match(text, new RegExp(`${stockCopy.en.removed} 1$`));
+});
+
+test("pinned products come first and the open one is marked", () => {
+  const html = goods("en", { pins: new Set([tea.id]), openID: soap.id });
+  assert.ok(html.indexOf(">Tea<") < html.indexOf(">Eggs<"));
+  assert.equal(html.match(/aria-current="true"/g)?.length, 1);
+  assert.match(html, /aria-current="true"[^>]*><bdi>Soap/);
+});
+
+test("the value line says what its sum leaves out, and leads on only where it can", () => {
+  const html = goods("en");
+  // 2.5 cartons of 1,620 and one soap of 30. The tea has no cost, but none is left either.
+  assert.match(read(html), /4,080 AFN/);
+  assert.match(html, /<p class="stock-value">/);
+  assert.match(goods("en", { onValue: nothing }), /<button type="button" class="stock-value">/);
+  const { products, movements } = stock([row("Lamp", { cost_minor: 0 })]);
+  for (const lang of languages)
+    assert.ok(read(goods(lang, { products, movements })).includes(stockCopy[lang].valueNone));
+});
+
+test("a product shows each size with its own price and cost", () => {
+  const text = read(page("en", eggs));
+  assert.match(text, /2 cartons 3 trays 450 pieces altogether/);
+  assert.match(text, /carton = 6 trays 1,800 AFN 1,620 AFN/);
+  // A tray has no price of its own: it takes its share of the carton.
+  assert.match(text, /tray = 30 pieces 300 AFN 270 AFN/);
+  assert.match(text, /piece 11 AFN 9 AFN/);
+});
+
+test("a product without sizes has one price, and sizes are offered only where they can be set", () => {
+  assert.match(read(page("en", soap)), /piece 50 AFN 30 AFN/);
+  assert.ok(!read(page("en", soap)).includes(stockCopy.en.addUnits));
+  assert.ok(read(page("en", soap, { onSizes: nothing })).includes(stockCopy.en.addUnits));
+});
+
+test("no English and Persian digits side by side", () => {
+  for (const lang of languages) {
+    assert.doesNotMatch(read(goods(lang)), /[۰-۹٠-٩]/, lang);
+    for (const record of all) assert.doesNotMatch(read(page(lang, record)), /[۰-۹٠-٩]/, lang);
+  }
+});
+
+test("without Gold the buttons stay and say so, and nobody sees what isn't theirs", () => {
+  const locked = page("en", soap, { locked: () => true });
+  assert.equal(locked.split(stockCopy.en.needsGold).length - 1, 3);
+  const viewer = page("en", soap, { verbs: [] });
+  assert.ok(!viewer.includes("stock-verbs"));
+  assert.ok(!read(viewer).includes("Edit"));
+  assert.ok(read(page("en", soap, { onEdit: nothing })).includes("Edit"));
+});
