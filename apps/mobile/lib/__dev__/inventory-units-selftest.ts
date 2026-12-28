@@ -168,12 +168,12 @@ assert.deepEqual(transactionInput({ ...sale(), bill }).stock, mixed);
 assert.throws(() => transactionInput({ ...sale(), bill: { ...bill, items: items.reverse() } }));
 assert.deepEqual(
   inventoryDevices(
-    ["3.0.1", "3.1.1", "3.2.0", "3.3.0", ""].map((version) => ({
+    ["3.0.1", "3.1.1", "3.2.0", "3.2.1", "3.3.0", "4.0.0", ""].map((version) => ({
       account_id: eggs.id,
       platform: "android",
       version,
     })),
   ).map((d) => d.older),
-  [true, true, true, false, null],
+  [true, true, true, true, false, false, null],
 );
 console.log("Inventory units, mixed bills, tally quantities and exact costs passed");

@@ -1,4 +1,4 @@
-# Inventory sizes (after 3.2.0)
+# Inventory sizes (from 3.3.0)
 
 ## Product
 
@@ -28,7 +28,7 @@ On mobile check `hasInventorySizes(session, vault)`. On web check all confirmed 
 
 > **Turn on sizes for this kaata?**
 >
-> Sync every phone first. Update [names and phones on 3.2.0 or earlier] and check [phones with unknown versions]. Until each phone updates, Inventory and Transactions will stay closed on it for this kaata. Your records are safe.
+> Sync every phone first. Update [names and phones older than 3.3.0] and check [phones with unknown versions]. Until each phone updates, Inventory and Transactions will stay closed on it for this kaata. Your records are safe.
 >
 > Check phones · Turn on sizes
 

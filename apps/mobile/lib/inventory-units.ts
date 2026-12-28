@@ -256,10 +256,8 @@ export function inventoryDevices(value: unknown) {
     )
       throw new Error("Invalid device");
     const v = /^(\d+)\.(\d+)\.(\d+)$/.exec(d.version);
-    const older = v
-      ? Number(v[1]) < 3 ||
-        (Number(v[1]) === 3 && (Number(v[2]) < 2 || (Number(v[2]) === 2 && Number(v[3]) === 0)))
-      : null;
+    // Sizes came with 3.3.0. 3.2.1 is only 3.2.0 with a repair.
+    const older = v ? Number(v[1]) < 3 || (Number(v[1]) === 3 && Number(v[2]) < 3) : null;
     return { ...d, older };
   });
 }
