@@ -249,7 +249,7 @@ export const billBookCopy: Record<"en" | "fa" | "ps", typeof en> = {
     millimetres: "میلی‌متر",
     share: "ارسال PDF",
     failed: "بل آماده نشد. دوباره امتحان کنید.",
-    discard: "لغو تغییرات",
+    discard: "نادیده گرفتن تغییرات",
   },
   ps: {
     title: "د بېلونو کتاب",
@@ -368,6 +368,6 @@ export const billBookCopy: Record<"en" | "fa" | "ps", typeof en> = {
     millimetres: "ملي متره",
     share: "PDF لېږل",
     failed: "بېل چمتو نه شو. بیا هڅه وکړئ.",
-    discard: "بدلونونه لغوه کول",
+    discard: "بدلونونه پرېږدئ",
   },
 };

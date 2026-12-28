@@ -25,6 +25,8 @@ const spelling: Rules = {
     لیست: "فهرست",
     "حد اعتبار": "حد قرض",
     کاته: "کاتا",
+    // «لغو» beside it is the answer that stays.
+    "لغو تغییرات": "نادیده گرفتن تغییرات",
   },
   ps: {
     پېرېدونک: "پېرودونک",
@@ -33,6 +35,7 @@ const spelling: Rules = {
     خاوند: "مالک",
     "راکړ[هېو]+ ?ورکړ": "ثبت",
     کاته: "کاټه",
+    "بدلونونه لغوه": "بدلونونه پرېږدئ",
   },
 };
 /** These words have a second meaning elsewhere, so they are only wrong here. */
