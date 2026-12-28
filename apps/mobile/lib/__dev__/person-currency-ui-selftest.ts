@@ -88,6 +88,7 @@ function fixture({
         useRouter: () => ({
           back: () => routes.push("back"),
           replace: (to: any) => routes.push(to),
+          dismissTo: (to: any) => routes.push(`back to ${to}`),
           push: (to: any) => routes.push(to),
         }),
         useLocalSearchParams: () => params,
@@ -650,7 +651,8 @@ async function main() {
       f.removals.map(({ ids, asked: answered }) => [ids, answered]),
       [[["customer"], asked]],
     );
-    assert.deepEqual(f.routes, ["list is read again", "/"]);
+    // The Home that is open, not a second one on top of it.
+    assert.deepEqual(f.routes, ["list is read again", "back to /"]);
     f.hooks.unmount();
   }
   await checkFirstFrame();

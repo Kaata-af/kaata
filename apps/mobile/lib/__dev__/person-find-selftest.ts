@@ -458,6 +458,7 @@ const roleHooks = compile("../use-vault-role", {
   "expo-router": { useFocusEffect: (fn: any) => react.useEffect(fn, [fn, focusEpoch]) },
   "./db-tx": {
     getAccountIdSync: () => "account",
+    onAccountIdentityChanged: () => () => {},
     getDb: async () => ({
       getAllAsync: async () => {
         const capturedRole = role;

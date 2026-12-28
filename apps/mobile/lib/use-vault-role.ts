@@ -123,6 +123,9 @@ function useLiveRoleRefresh(
       if (!changedVaultId || changedVaultId === vaultId) refresh();
     };
     roleInvalidationListeners.add(invalidated);
+    // Signing out, or a sign-in that ended, with the page open: the last answer was
+    // for that account, and nothing else asks again.
+    const stopAccount = onAccountIdentityChanged(() => refresh());
     let previous = AppState.currentState;
     const sub = AppState.addEventListener("change", (next) => {
       const resumed = previous !== "active" && next === "active";
@@ -132,6 +135,7 @@ function useLiveRoleRefresh(
     return () => {
       latestCancel.current?.();
       roleInvalidationListeners.delete(invalidated);
+      stopAccount();
       sub.remove();
     };
   }, [vaultId, refresh]);
@@ -564,17 +568,6 @@ export function useTallyNoteAccess(vaultId: string | null): {
     [vaultId],
   );
   useLiveRoleRefresh(vaultId, reread);
-  useEffect(() => {
-    let cancel: (() => void) | undefined;
-    const unsubscribe = onAccountIdentityChanged(() => {
-      cancel?.();
-      cancel = reread();
-    });
-    return () => {
-      unsubscribe();
-      cancel?.();
-    };
-  }, [reread]);
   const current =
     snapshot && snapshot.vaultId === vaultId && snapshot.accountId === getAccountIdSync()
       ? snapshot

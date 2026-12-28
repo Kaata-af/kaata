@@ -305,7 +305,8 @@ async function rights() {
   let role = "editor";
   let custom: string[] | null = null;
   let hold: ReturnType<typeof deferred<void>> | null = null;
-  let account = "me";
+  let account: string | null = "me";
+  const accountChanged = new Set<() => void>();
   let reads = 0;
   const page = focus();
   const app = new Set<(state: string) => void>();
@@ -323,16 +324,19 @@ async function rights() {
     "expo-router": page,
     "./db-tx": {
       getAccountIdSync: () => account,
-      onAccountIdentityChanged: () => () => {},
+      onAccountIdentityChanged: (listener: () => void) => {
+        accountChanged.add(listener);
+        return () => accountChanged.delete(listener);
+      },
       getDb: async () => ({
         getAllAsync: async () => {
           reads++;
           await hold?.promise;
-          return [{ account_id: account, role, revoked_at: null }];
+          return [{ account_id: "me", role, revoked_at: null }];
         },
       }),
     },
-    "./effective-account": { resolveAccountIdCandidates: async (id: string) => [id] },
+    "./effective-account": { resolveAccountIdCandidates: async (id: string | null) => [id ?? "me"] },
     "./keep-same": require("../keep-same"),
     "./ledger-events": { useLedgerRefresh() {} },
     "./projection/role-gate": { invalidateRoleGateCache() {} },
@@ -398,6 +402,18 @@ async function rights() {
   seen.length = 0;
   await open();
   assert.ok(seen.every((caps) => caps.resolved && !caps.canAddPerson));
+
+  // Signed out while the page is open. Nothing else happens, and the owner of the
+  // phone may still add a customer: the button said only "Search" until a restart.
+  custom = null;
+  await act(() => rolesModule.invalidateVaultRoleCache());
+  assert.equal(last().canAddPerson, true);
+  await act(() => {
+    account = null;
+    accountChanged.forEach((tell) => tell());
+  });
+  await open(); // Home draws again, because whose customers it shows was read again.
+  assert.deepEqual([last().resolved, last().canAddPerson], [true, true]);
   // Another account on the same phone never sees them.
   await act(() => root.render(null));
   seen.length = 0;

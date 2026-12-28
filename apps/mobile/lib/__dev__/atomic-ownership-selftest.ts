@@ -96,6 +96,7 @@ function fixture() {
     getDb: async () => db,
     getInstallIdSync: () => DEVICE,
     getAccountIdSync: () => OWNER,
+    onAccountIdentityChanged: () => () => {},
     getActiveVaultIdSync: () => VAULT,
     getLocalSelfUserIdSync: () => "self",
     getAppMetaInTx: async (_: unknown, key: string) =>

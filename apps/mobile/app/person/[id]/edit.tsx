@@ -401,9 +401,11 @@ export default function EditPersonScreen() {
         setAsking(true);
       } else if (result.gone.length) {
         setAsking(false);
-        // Home shows the list without them, and the message over it.
+        // Home shows the list without them, and the message over it. Back to the
+        // Home that is open: a new one on top of it would leave both reading the
+        // whole list after every change.
         homePicture.forget();
-        router.replace("/");
+        router.dismissTo("/");
       } else {
         setAsking(false);
         setSaveError(result.problem ?? editText("failed"));
