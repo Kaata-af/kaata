@@ -793,12 +793,14 @@ async function seedSnapshot(snapshot: Snapshot, opts: RestoreOptions): Promise<b
       v.id,
     );
 
-    // An acknowledged local edit or deletion in the tail is newer than
-    // the base we just installed. A duplicate INSERT will not replay it.
+    // The seed overwrote edits and deletions in the tail from any device.
+    // Duplicate inserts cannot replay them. Keep membership proofs applied
+    // because the seed leaves the membership and device registers intact.
     if (!alreadyPopulated && snapshot.rial && snapshot.events.length) {
       await db.runAsync(
         `UPDATE event_log SET applied_at=NULL,quarantine_reason=NULL
-          WHERE vault_id=? AND origin='local' AND rejected_at IS NULL AND tombstone_reason IS NULL
+          WHERE vault_id=? AND rejected_at IS NULL AND tombstone_reason IS NULL
+          AND event_type NOT GLOB 'vault_member*' AND event_type NOT GLOB 'vault_device*'
           AND event_id IN (SELECT value FROM json_each(?))`,
         v.id, JSON.stringify(snapshot.events.map(event => event.event_id)),
       );

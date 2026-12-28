@@ -160,6 +160,29 @@ async function exercise() {
   const backup = path.join(process.argv[3], "..", "review.db");
   const prior = path.join(process.argv[3], "..", "answer.json");
   const review = lib("rial-review");
+  // The HTTP fixture supplies no signed membership chain. Mirror its owner
+  // and the other install's key before replaying that phone's real events.
+  function registerAuthor(wire: any) {
+    sql
+      .prepare(
+        "INSERT OR IGNORE INTO vault_device_registry(vault_id,device_pubkey,device_id,account_id,added_at_ms) VALUES(?,?,?,?,1)",
+      )
+      .run(v, wire.signer_device_pubkey, wire.device_id, page.account);
+    sql
+      .prepare(
+        `INSERT INTO event_log(event_id,event_type,vault_id,target_id,hlc_physical_ms,hlc_logical,hlc_device_id,device_id,author_user_id_local_only,actor_account_id,payload_json,payload_schema,appended_at,server_acked_at,origin,ingested_at,applied_at)
+      VALUES(?,'vault_member_added',?,?,1,0,?,?,'',?,?,1,1,1,'remote',1,1)`,
+      )
+      .run(
+        randomUUID(),
+        v,
+        page.account,
+        wire.device_id,
+        wire.device_id,
+        page.account,
+        JSON.stringify({ role: "owner", account_id: page.account }),
+      );
+  }
   if (mode.startsWith("import")) {
     phone.server = (_m, u) =>
       u === "/v1/vaults"
@@ -357,11 +380,35 @@ async function exercise() {
     assert.equal(one("SELECT count(*) n FROM entries WHERE is_deleted=0").n, 2);
     return;
   }
-  if (["tailEdit", "tailDelete", "late"].includes(mode)) {
+  if (
+    [
+      "tailEdit",
+      "tailDelete",
+      "remoteEdit",
+      "remoteDelete",
+      "writerEdit",
+      "writerDelete",
+      "late",
+    ].includes(mode)
+  ) {
+    const deleted = mode.endsWith("Delete");
     page = read("switched");
     await pull();
     const row = one("SELECT id FROM entries WHERE is_deleted=0");
-    if (mode === "tailDelete") await lib("db").softDeleteEntry(row.id);
+    const remote = mode.startsWith("remote");
+    const envelope = path.join(process.argv[3], "..", deleted ? "delete.json" : "edit.json");
+    if (remote) {
+      const wire = JSON.parse(fs.readFileSync(envelope, "utf8"));
+      assert.notEqual(wire.device_id, installId);
+      registerAuthor(wire);
+      const ingest = lib("projection/ingest-row");
+      await ingest.ingestPulledEvents([ingest.mapPulledWireToEvent(wire, v)], Date.now());
+      await lib("projection/sweep").sweepVaultNow(v);
+      assert.deepEqual(one("SELECT amount_afn,is_deleted FROM entries WHERE id=?", row.id), {
+        amount_afn: deleted ? 12.5 : 13,
+        is_deleted: Number(deleted),
+      });
+    } else if (deleted) await lib("db").softDeleteEntry(row.id);
     else if (mode === "late")
       await lib("db").createEntryDetailed(person, "debt", 77, null, {
         session,
@@ -369,17 +416,24 @@ async function exercise() {
         currency: "IRT",
       });
     else await lib("db").updateEntry(row.id, 13, null);
-    const r = one(
-      "SELECT * FROM event_log WHERE origin='local' AND server_acked_at IS NULL AND rejected_at IS NULL",
-    );
+    const r = remote
+      ? JSON.parse(fs.readFileSync(envelope, "utf8"))
+      : one(
+          "SELECT * FROM event_log WHERE origin='local' AND server_acked_at IS NULL AND rejected_at IS NULL",
+        );
     const seq = page.web.rial_version + 1;
     const event = {
       ...r,
+      account_id: r.actor_account_id,
       schema_version: r.payload_schema,
       server_seq: seq,
       payload: JSON.parse(r.payload_json),
       hlc: { pms: r.hlc_physical_ms, l: r.hlc_logical, did: r.hlc_device_id },
     };
+    if (mode.startsWith("writer")) {
+      fs.writeFileSync(envelope, JSON.stringify(event));
+      return;
+    }
     page["/v1/sync/snapshot"].events.push(event);
     page["/v1/sync/pull"].events.push(event);
     page["/v1/sync/pull"].next_after_server_seq = seq;
@@ -395,8 +449,8 @@ async function exercise() {
       r.target_id,
     );
     assert.deepEqual(actual, {
-      is_deleted: Number(mode === "tailDelete"),
-      amount_afn: mode === "tailDelete" ? 12.5 : mode === "late" ? 77 : 13,
+      is_deleted: Number(deleted),
+      amount_afn: deleted ? 12.5 : mode === "late" ? 77 : 13,
       currency: "IRT",
     });
     return;
@@ -930,6 +984,10 @@ function suite() {
             "importUnsent",
             "restoredUnsent",
             "partial",
+            "writerEdit",
+            "remoteEdit",
+            "writerDelete",
+            "remoteDelete",
             "tailEdit",
             "tailDelete",
             "late",
