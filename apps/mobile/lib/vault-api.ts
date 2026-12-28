@@ -95,7 +95,7 @@ async function httpThrowing(
             "Content-Type": "application/json",
             Authorization: `Bearer ${jwt}`,
             ...bookHeaders,
-            ...(path === "/v1/vaults" && { "X-Kaata-Inventory-Units": "1", "X-Kaata-Rial-Toman": "1" }),
+            ...(path === "/v1/vaults" && { "X-Kaata-Inventory-Units": "1", "X-Kaata-Rial-Toman": "1", "X-Kaata-Rial-Phone": "2" }),
           },
           body: body == null ? undefined : JSON.stringify(body),
           signal: controller.signal,

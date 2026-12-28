@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 )
 
@@ -40,6 +41,15 @@ func captureRialPhone(t *testing.T, f *webUsageFixture, stage string) {
 			req.Header.Set("X-Kaata-"+key, "1")
 		}
 		req.Header.Set("X-Kaata-Hawala", "2")
+		req.Header.Set("X-Kaata-Rial-Phone", "2")
+		if view.RialVersion > 0 && req.URL.Path == base+"transactions" {
+			stale := httptest.NewRecorder()
+			m.ServeHTTP(stale, req.Clone(req.Context()))
+			if stale.Code != 409 {
+				t.Fatalf("bill feed crossed versions: %d", stale.Code)
+			}
+		}
+		req.Header.Set("X-Kaata-Book-Version", strconv.FormatInt(view.RialVersion, 10))
 		if req.URL.Path == base+"hawalas" {
 			req.Header.Set("X-Kaata-Hawala", "5")
 		}

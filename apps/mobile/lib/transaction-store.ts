@@ -180,6 +180,9 @@ export async function withBookStore<T>(
     const { applyEventMutex } = require("./projection") as typeof import("./projection");
     const db = await getDb();
     return applyEventMutex.runExclusive(async () => {
+      if (mode === "sync" && "rialFeedVersion" in session &&
+          (await getAppMetaInTx(db, "rial_version:" + vault) ?? "0") !== session.rialFeedVersion)
+        throw new Error("book_changed");
       const caps =
         mode === "sync"
           ? await bookAccess(db, vault, session)

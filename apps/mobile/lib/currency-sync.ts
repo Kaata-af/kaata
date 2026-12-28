@@ -3,6 +3,7 @@
 const supported = new Map<string, number>();
 export const CURRENCY_SYNC_HEADERS = {
   "X-Kaata-Rial-Toman": "1",
+  "X-Kaata-Rial-Phone": "2",
   "X-Kaata-Hawala": "2",
   "X-Kaata-Currencies": "1",
   "X-Kaata-Entry-Currency-Edit": "1",

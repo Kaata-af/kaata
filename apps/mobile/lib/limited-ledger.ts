@@ -110,6 +110,7 @@ async function request<T>(session: SessionSnapshot, path: string, body?: unknown
         "Cache-Control": "no-store",
         "X-Kaata-Currencies": "1",
         "X-Kaata-Rial-Toman": "1",
+        "X-Kaata-Rial-Phone": "2",
         ...(version ? { "X-Kaata-Book-Version": String(version) } : {}),
         "X-Kaata-Entry-Currency-Edit": "1",
         "X-Kaata-Tab-Group": "1",

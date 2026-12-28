@@ -108,7 +108,17 @@ func WithUnswitchedBooks(ctx context.Context) context.Context {
 // kaata. Always acquire before vault/tab row locks, after account locks.
 func Lock(ctx context.Context, tx pgx.Tx, vaultID string) error {
 	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, "credit-vault:"+vaultID)
-	if b, ok := ctx.Value(versionKey{}).(bookVersion); ok && err == nil && (b.vault == "" || b.vault == vaultID) {
+	if err != nil {
+		return err
+	}
+	return CheckBookVersion(ctx, tx, vaultID)
+}
+
+// CheckBookVersion compares the preflight with the transaction's own view.
+// Readers already have a repeatable-read snapshot and need no write lock.
+func CheckBookVersion(ctx context.Context, tx pgx.Tx, vaultID string) error {
+	var err error
+	if b, ok := ctx.Value(versionKey{}).(bookVersion); ok && (b.vault == "" || b.vault == vaultID) {
 		var version int64
 		err = tx.QueryRow(ctx, "SELECT COALESCE(MAX(seq),0) FROM rial_switches WHERE vault_id=$1", vaultID).Scan(&version)
 		if err == nil && version != b.seq {

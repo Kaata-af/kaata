@@ -55,6 +55,9 @@ async function exercise() {
         one("SELECT last_pulled_server_seq AS n FROM sync_state WHERE vault_id=?", v)?.n ?? 0;
       return { ...wire, events: wire.events.filter((e: any) => e.server_seq > cursor) };
     }
+    if (!released && p.startsWith("/v1/vaults/") && page.web.rial_version &&
+        new Headers(init.headers).get("X-Kaata-Book-Version") !== String(page.web.rial_version))
+      return Response.json({error_code:"book_changed"},{status:409});
     if (p.endsWith("/hawala-settings")) return { revision: 0 };
     return page[p];
   };
@@ -182,6 +185,10 @@ async function exercise() {
       assert.equal(current(), "IRR");
       assert.equal(confirmed("book_transactions").currency, "IRT");
       console.log("mixed before pull");
+    }
+    if (stage==="switched" && mode==="online" && !released) {
+      await assert.rejects(secondary(),/book_changed/);
+      assert.equal(confirmed("book_transactions").currency,"IRR");
     }
     await pull();
     const unit = page.web.currency;
