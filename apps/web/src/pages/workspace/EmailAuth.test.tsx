@@ -56,6 +56,24 @@ test("the create account shortcut respects an email verification already in prog
   withPending("reset", () => assert.match(renderEmailAuth(false, true), /Choose a new password/));
 });
 
+test("returning from mail restores the code step in the same tab until the code expires", () => {
+  for (const purpose of ["signup", "reset"] as const) {
+    withPending(purpose, (storage) => {
+      for (let mount = 0; mount < 2; mount++) {
+        const form = renderEmailAuth();
+        assert.match(form, /person@example.com/);
+        assert.match(form, /one-time-code/);
+        assert.match(form, /new-password/);
+      }
+      const expired = JSON.parse(storage.get(pendingKey)!);
+      expired.sentAt = Date.now() - 15 * 60_000;
+      storage.set(pendingKey, JSON.stringify(expired));
+      assert.match(renderEmailAuth(), /Sign in with email/);
+      assert.equal(storage.has(pendingKey), false);
+    });
+  }
+});
+
 test("resumed password reset puts provider sign-in before the form and keeps its generic response", () => {
   withPending("reset", () => {
     const markup = renderEmailAuth(true);

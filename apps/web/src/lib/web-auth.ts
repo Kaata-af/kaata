@@ -35,6 +35,9 @@ export type WebSession = {
 
 type SignInResult = Omit<WebSession, "install_id">;
 let memorySession: WebSession | null | undefined;
+// A storage probe may fit even when the browser refuses the full session.
+// Only shadow the unchanged value. Another tab's sign-in or logout wins.
+let failedSessionWrite: { previous: string | null } | undefined;
 let memoryBrowser: string | undefined;
 let authenticationGeneration = 0;
 const observedWindows = new WeakSet<Window>();
@@ -139,6 +142,9 @@ export function getWebSession(): WebSession | null {
   observeSessionChanges();
   try {
     const raw = readWebBrowserValue(SESSION_KEY);
+    if (failedSessionWrite?.previous === raw)
+      return memorySession ? parseWebSession(JSON.stringify(memorySession)) : null;
+    failedSessionWrite = undefined;
     // The explicit "null" tombstone prevents another tab's older, tab-only
     // session from restoring a credential after a browser-wide sign-out.
     if (raw === null) {
@@ -185,6 +191,7 @@ function observeSessionChanges() {
   observedWindows.add(window);
   window.addEventListener("storage", (event) => {
     if (event.key !== SESSION_KEY && event.key !== null) return;
+    failedSessionWrite = undefined;
     cancelPendingWebSignIn();
     getWebSession();
     window.dispatchEvent(new Event(WEB_SESSION_EVENT));
@@ -193,14 +200,29 @@ function observeSessionChanges() {
 
 function saveSession(session: WebSession | null) {
   memorySession = session;
+  failedSessionWrite = undefined;
+  const previous = storedSessionValue();
   try {
     writeWebBrowserValue(SESSION_KEY, JSON.stringify(session));
+  } catch {
+    if (!session && previous && previous !== "null") {
+      // A full store can still allow removal. Never leave a usable credential
+      // behind on reload merely because writing the logout tombstone failed.
+      try {
+        if (storedSessionValue() === previous) removeWebBrowserValue(SESSION_KEY);
+      } catch {
+        // The in-memory logout below still applies to this tab.
+      }
+    }
+    if (previous !== undefined && storedSessionValue() === previous)
+      failedSessionWrite = { previous };
+  }
+  try {
     window.sessionStorage.removeItem(LEGACY_SESSION_KEY);
     for (const key of ["kaata_web_signing_v1", "kaata_web_pending_v1"])
       removeLegacyWebTabValue(key);
   } catch {
-    // Storage can be unavailable in private browsing. The session still works
-    // in memory and simply asks for sign-in again after a page reload.
+    // Legacy storage can be unavailable independently of browser storage.
   }
   if (typeof window !== "undefined") window.dispatchEvent(new Event(WEB_SESSION_EVENT));
 }
@@ -540,6 +562,23 @@ export async function loadWebAuthProviders(signal?: AbortSignal): Promise<WebAut
   };
 }
 
+// Older WebViews can supply secure random bytes without the UUID helper.
+function signInInstallID(): string {
+  if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
+  if (globalThis.isSecureContext === false) throw new Error("Sign-in requires a secure context");
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return [
+    hex.slice(0, 8),
+    hex.slice(8, 12),
+    hex.slice(12, 16),
+    hex.slice(16, 20),
+    hex.slice(20),
+  ].join("-");
+}
+
 async function authenticate(
   path: string,
   body: Record<string, string>,
@@ -552,7 +591,7 @@ async function authenticate(
   // A fresh identity per explicit login protects the phone and any previous
   // browser credential from rebinding. Reopening shares the saved identity. The
   // second step keeps it too: a code whose reply was lost works again only there.
-  const installID = crypto.randomUUID();
+  const installID = signInInstallID();
   const checkCurrent = () => {
     if (generation !== authenticationGeneration || storedSessionValue() !== previousSession)
       throw new WebApiError("This sign-in attempt has ended.", 409, "signin_cancelled");

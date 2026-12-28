@@ -94,6 +94,50 @@ function renewedSession(current: WebSession, changes: Record<string, unknown> = 
   return { ...current, session_jwt: token };
 }
 
+test("sign-in works in a browser with secure random bytes but no randomUUID", async () => {
+  const original = Object.getOwnPropertyDescriptor(crypto, "randomUUID");
+  Object.defineProperty(crypto, "randomUUID", { configurable: true, value: undefined });
+  try {
+    loginFetch();
+    const first = await signInWithEmail("fixture@example.com", "fixture-password");
+    const second = await signInWithGoogle("fixture-token", createWebAuthNonce());
+    for (const session of [first, second])
+      assert.match(
+        session.install_id,
+        /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/,
+      );
+    assert.notEqual(first.install_id, second.install_id);
+  } finally {
+    if (original) Object.defineProperty(crypto, "randomUUID", original);
+    else Reflect.deleteProperty(crypto, "randomUUID");
+  }
+});
+
+test("a browser that can read but cannot store a session stays signed in until logout", async () => {
+  const set = window.localStorage.setItem;
+  window.localStorage.setItem = (key, value) => {
+    if (key === "kaata_web_session_v2") throw new Error("storage quota exceeded");
+    set.call(window.localStorage, key, value);
+  };
+  try {
+    loginFetch();
+    const current = await signInWithEmail("fixture@example.com", "fixture-password");
+    assert.deepEqual(getWebSession(), current);
+    clearWebSession();
+    assert.equal(getWebSession(), null);
+    await signInWithEmail("fixture@example.com", "fixture-password");
+    storage.set("kaata_web_session_v2", "null");
+    storageChanged();
+    assert.equal(getWebSession(), null, "another tab can still sign this tab out");
+    storage.set("kaata_web_session_v2", JSON.stringify(current));
+    storageChanged();
+    clearWebSession();
+    assert.equal(storage.has("kaata_web_session_v2"), false, "remove a stale login on logout");
+  } finally {
+    window.localStorage.setItem = set;
+  }
+});
+
 test("server profile details update only the same live browser session and preserve authentication", () => {
   const initial = session();
   storage.set("kaata_web_session_v2", JSON.stringify(initial));
