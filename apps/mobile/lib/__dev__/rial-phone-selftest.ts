@@ -148,7 +148,7 @@ async function exercise() {
         }),
       ]);
     page = read("switched");
-    if (mode === "peer") {
+    if (mode === "peer" && released) {
       await pull();
       console.log(
         "peer left in switched book",

@@ -55,7 +55,7 @@ export async function beginRialSeed(db: SQLiteTx, s: Snapshot): Promise<boolean>
   const unsafe = await db.getFirstAsync(
     `SELECT 1 FROM (SELECT ? AS book_id) WHERE EXISTS (SELECT 1 FROM sync_state WHERE vault_id=book_id AND last_pulled_server_seq>?)
        OR EXISTS (SELECT 1 FROM event_log WHERE vault_id=book_id AND rejected_at IS NULL
-           AND (applied_at IS NULL OR (origin IN ('local','backfill') AND server_acked_at IS NULL)))
+           AND (applied_at IS NULL OR server_acked_at IS NULL))
        OR EXISTS (SELECT 1 FROM hawala_outbox WHERE vault_id=book_id)
        OR EXISTS (SELECT 1 FROM book_transactions WHERE vault_id=book_id AND pending IS NOT NULL)
        OR EXISTS (SELECT 1 FROM book_inventory WHERE vault_id=book_id AND pending IS NOT NULL)

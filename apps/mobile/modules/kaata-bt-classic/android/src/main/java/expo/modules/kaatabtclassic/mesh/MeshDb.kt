@@ -361,6 +361,8 @@ class MeshDb private constructor(private val db: SQLiteDatabase) {
   ) {
     db.beginTransaction()
     try {
+      // Check again under the SQLite writer lock, after any racing seed.
+      event.vaultId?.let { requirePeerBook(it) }
       db.execSQL(
         "INSERT OR IGNORE INTO event_log (" +
           "event_id, event_type, vault_id, target_id, relationship_id, " +
