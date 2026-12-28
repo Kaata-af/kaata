@@ -52,6 +52,19 @@ export function emitLedgerApplied(vaultId: string, origin: LedgerOrigin, eventTy
 // event in the burst rather than somewhere in the middle. Short enough that a
 // single local write still feels immediate.
 const REFRESH_COALESCE_MS = 150;
+const COVERED_HOME_MS = 1500;
+
+// The customer needs its balance first. Covered Home can wait for that
+// read, including one that overtook an earlier read of the same customer.
+let customerReads = 0;
+export async function trackCustomerRead<T>(reading: Promise<T>): Promise<T> {
+  customerReads++;
+  try {
+    return await reading;
+  } finally {
+    customerReads--;
+  }
+}
 
 /**
  * Re-run `reload` whenever the ledger projection changes for the visible vault.
@@ -69,7 +82,7 @@ const REFRESH_COALESCE_MS = 150;
 export function useLedgerRefresh(
   activeVaultId: string | null,
   reload: () => void,
-  enabled = true,
+  enabled: boolean | "covered" = true,
 ): void {
   const appState = useRef(AppState.currentState);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -81,12 +94,21 @@ export function useLedgerRefresh(
   useEffect(() => {
     if (!enabled) return;
     appState.current = AppState.currentState;
+    const refresh = () => {
+      timer.current = null;
+      if (appState.current !== "active") {
+        missedWhileAway.current = true;
+        return;
+      }
+      if (enabled === "covered" && customerReads) {
+        timer.current = setTimeout(refresh, REFRESH_COALESCE_MS);
+        return;
+      }
+      reloadRef.current();
+    };
     const schedule = () => {
       if (timer.current != null) clearTimeout(timer.current);
-      timer.current = setTimeout(() => {
-        timer.current = null;
-        reloadRef.current();
-      }, REFRESH_COALESCE_MS);
+      timer.current = setTimeout(refresh, enabled === "covered" ? COVERED_HOME_MS : REFRESH_COALESCE_MS);
     };
     const sub = AppState.addEventListener("change", (next) => {
       const wasAway = appState.current !== "active";

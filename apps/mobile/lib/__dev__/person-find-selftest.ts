@@ -131,6 +131,7 @@ let contactsReads = 0,
   permissionRequests = 0;
 let nextTimer = 0;
 const timers = new Map<number, () => void>();
+const delays = new Map<number, number>();
 const appListeners = new Set<(state: string) => void>();
 const same = (a?: unknown[], b?: unknown[]) =>
   !!a && !!b && a.length === b.length && a.every((value, index) => Object.is(value, b[index]));
@@ -432,8 +433,9 @@ function compile(file: string, mocks: Record<string, any>) {
       return mocks[name];
     },
     exports,
-    (fn: () => void) => {
+    (fn: () => void, ms: number) => {
       const id = ++nextTimer;
+      delays.set(id, ms);
       timers.set(id, fn);
       return id;
     },
@@ -1125,6 +1127,38 @@ const personRows = () =>
   );
 
 async function main() {
+  {
+    fixture(home, "owner");
+    await flush();
+    homeOwnerFocused = false;
+    dirty = true;
+    await flush();
+    const reads = homeReadScopes.length;
+    const waiting = () => [...timers.keys()].filter((id) => delays.get(id) === 1500);
+    ledgerEvents.emitLedgerApplied(vaultId, "local");
+    const first = waiting()[0];
+    assert.ok(first, "covered Home schedules a delayed read");
+    ledgerEvents.emitLedgerApplied(vaultId, "remote");
+    assert.equal(waiting().length, 1);
+    assert.ok(!timers.has(first), "the latest change restarts the delay");
+
+    let finish!: () => void;
+    const customer = ledgerEvents.trackCustomerRead(new Promise<void>((done) => { finish = done; }));
+    await runTimers();
+    assert.equal(homeReadScopes.length, reads, "Home waits for the customer's own read");
+    finish();
+    await customer;
+    await runTimers();
+    assert.equal(homeReadScopes.length, reads + 1, "one hidden read for the burst");
+
+    ledgerEvents.emitLedgerApplied(vaultId, "local");
+    homeOwnerFocused = true;
+    dirty = true;
+    await flush();
+    assert.equal(homeReadScopes.length, reads + 2, "Back reads immediately");
+    await runTimers();
+    assert.equal(homeReadScopes.length, reads + 2, "no delayed read after Back");
+  }
   for (const input of [deviceContacts[0], "Zarif Rahimi", "۰۰۹۳۷۸۸۱۱۱۱۱۱"]) {
     fixture(addOrFind, "owner");
     cachedAccountId = "signed-in";

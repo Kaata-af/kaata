@@ -879,7 +879,9 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
   // data was correct in SQLite the whole time; only this in-memory copy was
   // behind. useLedgerRefresh coalesces a burst into one reload, so widening
   // the filter does not multiply work during a sync.
-  useLedgerRefresh(null, load, focused);
+  // Prepare for Back (including a swipe preview), after the customer's own read.
+  // Focus cancels the delay and reads immediately above.
+  useLedgerRefresh(null, load, focused || "covered");
   // Sign-in, sign-out and a 401-cleared session change which account this
   // screen is scoped to. Reload so the add button and row taps follow it
   // without waiting for the next focus.

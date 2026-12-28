@@ -132,7 +132,7 @@ import {
   type ExportOptions,
 } from "../../lib/export";
 import { UnsentHawalaError } from "../../lib/hawala-queue";
-import { onLedgerApplied, useLedgerRefresh } from "../../lib/ledger-events";
+import { onLedgerApplied, trackCustomerRead, useLedgerRefresh } from "../../lib/ledger-events";
 import { exportFailureMessage } from "../../lib/export-feedback";
 import {
   getPersonNoteDetails,
@@ -2763,7 +2763,7 @@ export default function PersonDetailScreen() {
 
   const latestRead = useRef<Promise<TabLink | null> | null>(null);
   const load = useCallback(() => {
-    latestRead.current = readPage();
+    latestRead.current = trackCustomerRead(readPage());
     return latestRead.current;
   }, [readPage]);
   const loadLatest = useCallback(async () => {

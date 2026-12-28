@@ -643,6 +643,7 @@ const mocks: Record<string, any> = {
   }),
   "../../lib/export/shared-record": require("../export/shared-record"),
   "../../lib/ledger-events": {
+    trackCustomerRead: (reading: Promise<unknown>) => reading,
     onLedgerApplied(fn: (vault: string) => void) {
       ledgerListeners.add(fn);
       return () => ledgerListeners.delete(fn);

@@ -536,8 +536,9 @@ const mocks: Record<string, any> = {
   },
   "../lib/credit-policy-events": { onCreditPoliciesChanged: () => noop },
   "../lib/ledger-events": {
-    useLedgerRefresh: (_vault: string, work: () => Promise<void>, enabled = true) => {
-      reload = enabled ? work : async () => {};
+    useLedgerRefresh: (_vault: string, work: () => Promise<void>, enabled: boolean | "covered" = true) => {
+      // Immediate refresh only. person-find exercises the real covered timer.
+      reload = enabled === true ? work : async () => {};
     },
   },
   "../lib/sync": {
