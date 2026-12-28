@@ -125,7 +125,7 @@ func TestRialBookPostgres(t *testing.T) {
 	requireAccepted(t, f.push(t, f.signed(t, number, f.key)), 1)
 	entry := creditEntry(f.m1Fixture, rel, "debt", "125")
 	entry.Payload = json.RawMessage(`{"currency":"IRR","entry_id":"` + *entry.TargetID + `","relationship_id":"` + rel + `","type":"debt","amount_afn":125,"occurred_at_ms":1712345678000}`)
-	requireAccepted(t, f.push(t, entry), 1)
+	requireAccepted(t, f.push(t, f.signed(t, entry, f.key)), 1)
 	settled := f.event(nil)
 	settled.EventType = EventEntrySettled
 	settled.RelationshipID = &rel

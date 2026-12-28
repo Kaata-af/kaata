@@ -269,6 +269,23 @@ async function pullWithPriority(
           return { pulled: totalPulled };
         }
         if (ingestedAny) await apply(() => projectPending(vaultId, true, false));
+        // A lost push reply can leave the very same signed event in this
+        // page and in the outbox. Only the authenticated server, never a
+        // nearby peer or a matching amount, can supply this receipt.
+        await apply(() => applyEventMutex.runExclusive(async () => {
+          const db = await getDb();
+          await db.withTransactionAsync(async () => {
+            for (const e of batch.events) {
+              if (!e.event_sig_b64 || !e.signer_device_pubkey || e.server_seq >= barrier) continue;
+              await db.runAsync(
+                `UPDATE event_log SET server_acked_at=? WHERE vault_id=? AND event_id=?
+                  AND device_id=? AND event_sig_b64=? AND signer_device_pubkey=?
+                  AND event_type=? AND target_id=? AND server_acked_at IS NULL AND rejected_at IS NULL`,
+                Date.now(),vaultId,e.event_id,e.device_id,e.event_sig_b64,e.signer_device_pubkey,e.event_type,e.target_id,
+              );
+            }
+          });
+        }));
         const result = await restoreFromSnapshot(snapshot, { session, setActiveDefault: false });
         await apply(async () => { emitLedgerApplied(vaultId, "remote"); });
         cursor = await getLastPulledServerSeq(vaultId);

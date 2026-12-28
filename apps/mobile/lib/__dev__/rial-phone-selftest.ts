@@ -113,6 +113,26 @@ async function exercise() {
       .prepare("INSERT INTO customer_reminders VALUES(?,?,?,?,?,'{}',123,1,1,'UTC')")
       .run(randomUUID(), page.account, installId, v, person);
   }
+  if (mode === "receipt" || mode === "conflict") {
+    const row = page["/v1/sync/pull"].events.find((e:any)=>e.event_type==="entry_created" && e.event_sig_b64);
+    assert.ok(row?.event_sig_b64);
+    const ingest = lib("projection/ingest-row");
+    await ingest.ingestRowInTx(db,ingest.mapPulledWireToEvent(row,v),Date.now(),null);
+    sql.prepare("UPDATE event_log SET applied_at=1,origin='local' WHERE event_id=?").run(row.event_id);
+    if(mode==="conflict") sql.prepare("UPDATE event_log SET event_sig_b64='different' WHERE event_id=?").run(row.event_id);
+    sql.exec("UPDATE sync_state SET last_pulled_server_seq=1");
+    page=read("switched");
+    if(mode==="conflict"){
+      await assert.rejects(pull(),/rial_local_work_pending/);
+      assert.equal(current(),"IRR");
+    } else {
+      await pull();
+      assert.ok(one("SELECT server_acked_at FROM event_log WHERE event_id=?",row.event_id).server_acked_at);
+      assert.equal(one("SELECT count(*) n FROM entries WHERE is_deleted=0").n,1);
+      assert.equal(one("SELECT count(*) n FROM app_meta WHERE key GLOB 'rial_review:*'").n,0);
+    }
+    return;
+  }
   if (mode === "offline" || mode === "push" || mode === "peer") {
     await form();
     if (mode === "offline") {
@@ -264,7 +284,7 @@ async function exercise() {
 function suite() {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), "kaata-rial-"));
   try {
-    for (const name of ["online", "behind", "offline", "push", "form", "peer", "kill", "resume"]) {
+    for (const name of ["online", "behind", "offline", "push", "form", "peer", "kill", "resume", ...(released ? [] : ["receipt","conflict"])]) {
       const child = spawnSync(
         process.execPath,
         [...process.execArgv, __filename, name, path.join(base, name === "resume" ? "kill" : name)],
