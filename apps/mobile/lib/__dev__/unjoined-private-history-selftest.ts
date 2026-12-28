@@ -36,8 +36,10 @@ const sqlite = {
 const dbTx = {
   isLimitedVault: () => false,
   getDb: async () => sqlite,
-  getAppMetaInTx: async (tx: typeof sqlite, key: string) =>
-    (await tx.getFirstAsync("SELECT value FROM app_meta WHERE key=?", key))?.value ?? null,
+  getAppMetaInTx: async (tx: typeof sqlite, key: string) => {
+    const row = await tx.getFirstAsync("SELECT value FROM app_meta WHERE key=?", key);
+    return (row as { value: string } | null)?.value ?? null;
+  },
   getActiveVaultIdSyncMaybe: () => "vault",
   getAccountIdSync: () => "owner",
 };
