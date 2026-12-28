@@ -37,15 +37,21 @@ export function assertRialSnapshot(s: Snapshot, minimum = 0) {
     if (!markers.has(id)) throw new Error("missing_rial_period");
 }
 
-export async function hasWaitingReview(db:SQLiteTx,v:string){
-  return !!await db.getFirstAsync("SELECT 1 FROM app_meta WHERE key GLOB ? AND CASE WHEN json_valid(value) THEN json_type(value,'$.answered') IS NOT 'true' ELSE 1 END","rial_review:"+v+":*");
+export async function hasWaitingReview(db: SQLiteTx, v: string) {
+  return !!(await db.getFirstAsync(
+    `SELECT 1 FROM app_meta WHERE key GLOB ? AND CASE WHEN json_valid(value)
+       THEN json_type(value,'$.answered') IS NOT 'true' ELSE 1 END`,
+    "rial_review:" + v + ":*",
+  ));
 }
 
-export async function hasRialWork(db: SQLiteTx, v: string, through=Number.MAX_SAFE_INTEGER) {
+export async function hasRialWork(db: SQLiteTx, v: string, through = Number.MAX_SAFE_INTEGER) {
   const unsafe = await db.getFirstAsync(
     `SELECT 1 FROM (SELECT ? AS book_id) WHERE EXISTS (SELECT 1 FROM sync_state WHERE vault_id=book_id AND last_pulled_server_seq>?)
        OR EXISTS (SELECT 1 FROM event_log WHERE vault_id=book_id AND rejected_at IS NULL
-           AND tombstone_reason IS NULL AND (applied_at IS NULL OR server_acked_at IS NULL))
+           AND tombstone_reason IS NULL AND applied_at IS NULL)
+       OR EXISTS (SELECT 1 FROM event_log WHERE vault_id=book_id AND rejected_at IS NULL
+           AND tombstone_reason IS NULL AND server_acked_at IS NULL)
        OR EXISTS (SELECT 1 FROM hawala_outbox WHERE vault_id=book_id)
        OR EXISTS (SELECT 1 FROM book_transactions WHERE vault_id=book_id AND pending IS NOT NULL)
        OR EXISTS (SELECT 1 FROM book_inventory WHERE vault_id=book_id AND pending IS NOT NULL)
@@ -76,13 +82,15 @@ export async function beginRialSeed(db: SQLiteTx, s: Snapshot): Promise<boolean>
     );
     if (!interrupted) return false;
   }
-  if (previous !== s.rial.version && await hasWaitingReview(db,v)) throw new Error("rial_local_work_pending");
-  if (s.rial.from && previous !== s.rial.version && await hasRialWork(db,v,s.snapshot_server_seq)) {
-    const { stageRialReview } = await import("./rial-review");
-    await stageRialReview(db,s,previous);
+  const advancing = previous !== s.rial.version;
+  if (advancing && await hasWaitingReview(db, v)) throw new Error("rial_local_work_pending");
+  if (await hasRialWork(db, v, s.snapshot_server_seq)) {
+    if (advancing && s.rial.from) {
+      const { stageRialReview } = await import("./rial-review");
+      await stageRialReview(db, s, previous);
+    }
+    if (await hasRialWork(db, v, s.snapshot_server_seq)) throw new Error("rial_local_work_pending");
   }
-  const unsafe = await hasRialWork(db,v,s.snapshot_server_seq);
-  if (unsafe) throw new Error("rial_local_work_pending");
   // Secondary stores pull independently. Their former keys (especially cash
   // days by currency) cannot coexist with the new full feeds.
   for (const table of ["book_transactions", "book_cashbook", "book_inventory",
@@ -116,8 +124,9 @@ export async function finishRialSeed(db: SQLiteTx, s: Snapshot) {
   const v = s.vault.id;
   const choice = s.vault.default_entry_currency ?? s.vault.currency;
   await db.runAsync("DELETE FROM app_meta WHERE key=?", "rial_hold:" + v);
-  if (r.from && (r.from==="IRT"||r.from==="IRR"))
-    await db.runAsync("INSERT OR REPLACE INTO app_meta(key,value) VALUES(?,?)","rial_notice:"+v,r.version+":"+r.from);
+  if (r.from === "IRT" || r.from === "IRR")
+    await db.runAsync("INSERT OR REPLACE INTO app_meta(key,value) VALUES(?,?)",
+      "rial_notice:" + v, r.version + ":" + r.from);
   for (const [key, value] of [["currency", s.vault.currency],
     ["enabled_currencies", r.enabled], ["default_entry_currency", choice]]) {
     await db.runAsync(

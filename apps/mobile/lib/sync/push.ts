@@ -190,10 +190,10 @@ export type PushResult = {
 const pushing = new Map<string, number>();
 export function pushingBook(vault: string) { return pushing.has(vault); }
 export function pushEvents(vaultId: string): Promise<PushResult> {
-  pushing.set(vaultId, (pushing.get(vaultId) ?? 0)+1);
-  return withSyncPriority(() => pushWithPriority(vaultId)).finally(()=>{
-    const left = (pushing.get(vaultId) ?? 1)-1;
-    if (left) pushing.set(vaultId,left);
+  pushing.set(vaultId, (pushing.get(vaultId) ?? 0) + 1);
+  return withSyncPriority(() => pushWithPriority(vaultId)).finally(() => {
+    const left = (pushing.get(vaultId) ?? 1) - 1;
+    if (left) pushing.set(vaultId, left);
     else pushing.delete(vaultId);
   });
 }

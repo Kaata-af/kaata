@@ -281,7 +281,8 @@ async function pullWithPriority(
                 `UPDATE event_log SET server_acked_at=? WHERE vault_id=? AND event_id=?
                   AND device_id=? AND event_sig_b64=? AND signer_device_pubkey=?
                   AND event_type=? AND target_id=? AND server_acked_at IS NULL AND rejected_at IS NULL`,
-                Date.now(),vaultId,e.event_id,e.device_id,e.event_sig_b64,e.signer_device_pubkey,e.event_type,e.target_id,
+                Date.now(), vaultId, e.event_id, e.device_id, e.event_sig_b64,
+                e.signer_device_pubkey, e.event_type, e.target_id,
               );
             }
           });
@@ -367,8 +368,10 @@ async function fetchOnePage(
 ): Promise<PullResponse> {
   const currencyHeaders = await currencyRequestHeaders(await getDb(), vaultId);
   // Never let a failed readiness check interfere with ordinary pulls.
-  const waiting = await applyEventMutex.runExclusive(async () =>
-    await hasRialWork(await getDb(),vaultId) || await hasWaitingReview(await getDb(),vaultId)).catch(() => true);
+  const waiting = await applyEventMutex.runExclusive(async () => {
+    const db = await getDb();
+    return await hasRialWork(db, vaultId) || await hasWaitingReview(db, vaultId);
+  }).catch(() => true);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), PULL_TIMEOUT_MS);
 
