@@ -137,8 +137,8 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 	}
 	// This public route still stores the exact bytes older clients send.
 	// Only authenticated publishing can create file references.
-	if hasMediaFields(raw) {
-		httpx.Error(w, http.StatusBadRequest, "attachments require authenticated publishing")
+	if hasPrivateBillFields(raw) {
+		httpx.Error(w, http.StatusBadRequest, "bill contains private fields or unverified attachments")
 		return
 	}
 	token, err := h.svc.Create(r.Context(), raw)

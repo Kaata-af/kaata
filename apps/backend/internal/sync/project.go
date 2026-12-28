@@ -111,6 +111,7 @@ type LedgerEvent struct {
 	PayloadSchema         int             `json:"payload_schema"`
 	Payload               json.RawMessage `json:"payload"`
 	// Server-only metadata.
+	numberVerified bool
 	LegacyCurrency string `json:"-"`
 	ServerSeq      int64  `json:"server_seq,omitempty"`
 	ReceivedAt     int64  `json:"received_at,omitempty"`
@@ -217,6 +218,7 @@ type UserProjection struct {
 }
 
 type RelationshipProjection struct {
+	Number               *numberWrite   `json:"customer_number,omitempty"`
 	ID                   string         `json:"id"`
 	UserAID              string         `json:"user_a_id"`
 	UserBID              string         `json:"user_b_id"`
@@ -308,6 +310,7 @@ type MemberProjection struct {
 // Projection is the merged state. Maps are keyed by string ids; encoding/json
 // sorts string map keys alphabetically for deterministic output.
 type Projection struct {
+	AutoNumbers    *numberWrite                        `json:"auto_customer_numbers,omitempty"`
 	Rial           *rialState                          `json:"rial,omitempty"`
 	PeriodUnits    map[string]string                   `json:"period_units,omitempty"`
 	CustomerGroups map[string]*CustomerGroupProjection `json:"customer_groups,omitempty"`
@@ -355,6 +358,7 @@ func ApplyEvents(events []LedgerEvent) (Projection, error) {
 			continue
 		}
 	}
+	applyCustomerNumbers(&p, events)
 	return p, nil
 }
 
@@ -374,6 +378,7 @@ func ApplyEventsOnto(p *Projection, events []LedgerEvent) error {
 			continue
 		}
 	}
+	applyCustomerNumbers(p, events)
 	return nil
 }
 
@@ -819,6 +824,9 @@ func applyVaultSettingSet(p *Projection, e *LedgerEvent) error {
 	payload, err := decodeVaultSetting(e.Payload)
 	if err != nil {
 		return fmt.Errorf("decode vault_setting_set payload: %w", err)
+	}
+	if numberSetting(payload.Key) {
+		return nil // Only applyCustomerNumbers may project these private settings.
 	}
 	p.VaultSettings[payload.Key] = payload.Value
 

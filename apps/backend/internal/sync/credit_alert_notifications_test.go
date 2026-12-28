@@ -114,6 +114,11 @@ func creditJobs(t *testing.T, f *m1Fixture, want int) {
 func TestCreditPushExactCombinedCrossingOpaqueDeliveryAndRearm(t *testing.T) {
 	f := newM1Fixture(t)
 	rel := seedCreditContact(t, f)
+	if _, err := f.pool.Exec(t.Context(), `UPDATE events SET customer_number_verified=true,
+	    payload=payload || jsonb_build_object('customer_number',$3::text)
+	    WHERE vault_id=$1 AND relationship_id=$2 AND event_type='person_added'`, f.vaultID, rel, privateNumber); err != nil {
+		t.Fatal(err)
+	}
 	seedCreditPushInstall(t, f, f.deviceID)
 	payloads := fakeCreditProvider(t, f)
 	body := `{"relationship_id":"` + rel + `","groups":[{"direction":"collect","conditions":[{"currency":"USD","threshold_minor":1000000}]},{"direction":"collect","conditions":[{"currency":"AFN","threshold_minor":20000000}]},{"direction":"collect","conditions":[{"currency":"USD","threshold_minor":500000},{"currency":"AFN","threshold_minor":10000000}]}]}`
@@ -163,6 +168,7 @@ func TestCreditPushExactCombinedCrossingOpaqueDeliveryAndRearm(t *testing.T) {
 	if _, err := uuid.Parse(eventKey); err != nil {
 		t.Fatal(err)
 	}
+	assertNumberPrivate(t, sent)
 	all, _ := json.Marshal(sent)
 	if strings.Contains(string(all), f.accountID) || strings.Contains(string(all), f.vaultID) || strings.Contains(string(all), rel) || strings.Contains(string(all), "Customer") {
 		t.Fatalf("private routing/name escaped to provider: %s", all)

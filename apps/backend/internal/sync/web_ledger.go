@@ -71,6 +71,8 @@ func canonicalWebMoney(amount json.Number) (string, error) {
 // Browser writes still use signed events through Push, including its role and
 // credit admission checks. There is no second browser ledger or write authority.
 type WebLedger struct {
+	AutoCustomerNumbers    bool                   `json:"auto_customer_numbers,omitempty"`
+	MaxCustomerNumber      int                    `json:"max_customer_number,omitempty"`
 	RialVersion            int64                  `json:"rial_version,omitempty"`
 	HasRial                bool                   `json:"has_rial,omitempty"`
 	Visibility             *rolepolicy.Visibility `json:"visibility,omitempty"`
@@ -116,6 +118,10 @@ type webRateChoice struct {
 }
 
 type WebLedgerPerson struct {
+	CustomerNumber        string `json:"customer_number,omitempty"`
+	CustomerNumberHLC     *HLC   `json:"customer_number_hlc,omitempty"`
+	CustomerNumberEventID string `json:"customer_number_event_id,omitempty"`
+
 	RelationshipID       string           `json:"relationship_id"`
 	UserID               string           `json:"user_id"`
 	Name                 string           `json:"name"`
@@ -376,6 +382,7 @@ func (s *Service) WebLedger(ctx context.Context, accountID, installID, vaultID s
 		if err := populateWebLedger(view, &projection, events, linked); err != nil {
 			return nil, err
 		}
+		populateCustomerNumbers(view, &projection)
 		if err := populateWebSharedLedger(ctx, tx, view, &projection); err != nil {
 			return nil, err
 		}

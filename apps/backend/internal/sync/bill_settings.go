@@ -42,11 +42,11 @@ func isBillTextSetting(key string) bool {
 	return strings.HasPrefix(key, customerBillLanguagePrefix)
 }
 
-// A relayed update must be signed by the author whose permissions are
-// checked. Otherwise the web projection could show text a phone will reject.
-func admitBillSetting(ctx context.Context, tx pgx.Tx, vaultID, author uuid.UUID, anchor []byte, ev *PushEvent) (*RejectedEvent, error) {
+// A relayed setting or numbered add must be signed by the author whose
+// permissions are checked. Otherwise the web could show data a phone rejects.
+func admitSignedMetadata(ctx context.Context, tx pgx.Tx, vaultID, author uuid.UUID, anchor []byte, ev *PushEvent) (*RejectedEvent, error) {
 	signer := verifiedEventSigner(vaultID.String(), ev)
-	if signer == nil || derefStr(ev.TargetID) != vaultID.String() || ev.RelationshipID != nil {
+	if signer == nil || (ev.EventType == EventVaultSettingSet && (derefStr(ev.TargetID) != vaultID.String() || ev.RelationshipID != nil)) {
 		return &RejectedEvent{EventID: ev.EventID, Reason: "invalid_payload"}, nil
 	}
 	bound, err := billSignerBound(ctx, tx, vaultID, author, anchor, signer, ev)

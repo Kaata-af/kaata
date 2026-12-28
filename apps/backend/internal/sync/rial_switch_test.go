@@ -99,6 +99,10 @@ func TestRialBookPostgres(t *testing.T) {
 	exec(`INSERT INTO installs(install_id,account_id,platform) SELECT gen_random_uuid(),$2,'web' FROM vaults WHERE vault_id=$1`, other)
 	exec("UPDATE vaults SET currency='IRR',default_entry_currency='IRR' WHERE vault_id=$1")
 	rel := seedCreditContact(t, f.m1Fixture)
+	number := f.event(nil)
+	number.EventType, number.TargetID = EventVaultSettingSet, &v
+	number.Payload = settingEvent(v, numberPrefix+rel, privateNumber, HLC{}).Payload
+	requireAccepted(t, f.push(t, f.signed(t, number, f.key)), 1)
 	entry := creditEntry(f.m1Fixture, rel, "debt", "125")
 	entry.Payload = json.RawMessage(`{"currency":"IRR","entry_id":"` + *entry.TargetID + `","relationship_id":"` + rel + `","type":"debt","amount_afn":125,"occurred_at_ms":1712345678000}`)
 	requireAccepted(t, f.push(t, entry), 1)
@@ -172,6 +176,11 @@ func TestRialBookPostgres(t *testing.T) {
 	snap, err := f.svc.LatestSnapshot(ctx, v)
 	if err != nil {
 		t.Fatal(err)
+	}
+	converted, err := f.svc.WebLedger(ctx, f.accountID, f.deviceID, v)
+	if err != nil || len(converted.People) != 1 || converted.People[0].CustomerNumber != privateNumber ||
+		len(snap.CustomerNumberEvents) != 1 || snap.CustomerNumberEvents[0].EventID != number.EventID {
+		t.Fatalf("customer number lost in Toman ledger or restore: %v %+v", err, converted)
 	}
 	if snap.Rial == nil || snap.Rial.Periods[settled.EventID] != "IRT" || len(snap.Entries) != 1 || snap.Entries[0].Currency != "IRT" || snap.Entries[0].AmountAFN.String() != "12.50" {
 		t.Fatalf("bad snapshot %+v", snap)

@@ -742,7 +742,13 @@ func (s *Service) PushEvents(ctx context.Context, in PushInput) (*PushResponse, 
 			eventActor = *ev.ActorAccountID
 		}
 		policyActor := in.AccountID
-		if isTallyNoteEvent(ev.EventType) || isBillTextSetting(vss.Key) {
+		numberedAdd := ev.EventType == EventPersonAdded && initialNumber(ev.Payload) != ""
+		numberWrite := numberedAdd || numberSetting(vss.Key)
+		if numberWrite && (ev.SchemaVersion != 1 || (!numberedAdd && !validNumberSetting(ev.Payload))) {
+			rejected = append(rejected, RejectedEvent{EventID: ev.EventID, Reason: "invalid_payload"})
+			continue
+		}
+		if isTallyNoteEvent(ev.EventType) || isBillTextSetting(vss.Key) || numberWrite {
 			author := accountUUID
 			if storedActor != nil {
 				author = *storedActor
@@ -750,8 +756,10 @@ func (s *Service) PushEvents(ctx context.Context, in PushInput) (*PushResponse, 
 			var refusal *RejectedEvent
 			if isTallyNoteEvent(ev.EventType) {
 				refusal, err = admitTallyNote(ctx, tx, vaultUUID, author, &ev)
+			} else if numberedAdd {
+				refusal, err = admitNumberedAdd(ctx, tx, vaultUUID, author, vaultAnchor, &ev)
 			} else {
-				refusal, err = admitBillSetting(ctx, tx, vaultUUID, author, vaultAnchor, &ev)
+				refusal, err = admitSignedMetadata(ctx, tx, vaultUUID, author, vaultAnchor, &ev)
 			}
 			if err != nil {
 				return nil, fmt.Errorf("%s admission: %w", ev.EventType, err)
@@ -943,7 +951,7 @@ func (s *Service) PushEvents(ctx context.Context, in PushInput) (*PushResponse, 
 				target_id, relationship_id,
 				author_seq,
 				event_sig_b64, signer_device_pubkey,
-				payload, server_received_at, local_target_id
+				payload, server_received_at, local_target_id, customer_number_verified
 			) VALUES (
 				$1::uuid, $2::uuid, $3,
 				$4, $5,
@@ -952,7 +960,7 @@ func (s *Service) PushEvents(ctx context.Context, in PushInput) (*PushResponse, 
 				$11, $12,
 				$13,
 				$14, $15,
-				$16::jsonb, NOW(), $17
+				$16::jsonb, NOW(), $17, NULLIF($18::boolean, false)
 			)
 			ON CONFLICT (event_id) DO NOTHING
 		`,
@@ -963,7 +971,7 @@ func (s *Service) PushEvents(ctx context.Context, in PushInput) (*PushResponse, 
 			targetID, relID,
 			authorSeq,
 			eventSig, signerPubkey,
-			string(ev.Payload), localTargetID,
+			string(ev.Payload), localTargetID, numberWrite,
 		)
 		if err != nil {
 			return nil, fmt.Errorf("insert event %s: %w", ev.EventID, err)

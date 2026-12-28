@@ -869,6 +869,7 @@ func main() {
 		pr.With(httpx.RateLimitPerAccount(300, time.Hour)).Get("/v1/sync/history-check", syncH.HistoryCheck)
 		pr.Get("/v1/sync/capabilities", syncH.CurrencyCapabilities)
 		pr.With(httpx.RateLimitPerAccount(600, time.Hour)).Get("/v1/sync/person-notes", syncH.PersonNotes)
+		pr.With(httpx.RateLimitPerAccount(600, time.Hour)).Get("/v1/sync/customer-numbers", syncH.CustomerNumbers)
 		pr.With(httpx.RateLimitPerAccount(600, time.Hour)).Get("/v1/sync/tally-notes", syncH.TallyNotes)
 		pr.Get("/v1/sync/snapshot", syncH.Snapshot)
 		// Desktop workspace reads a fresh projection instead of a stale snapshot.

@@ -18,38 +18,31 @@ import (
 	"github.com/matee/kaata-backend/internal/httpx"
 )
 
-var mediaFieldCandidate = regexp.MustCompile(`(?i)"attachments"|\\u`)
+var privateFieldCandidate = regexp.MustCompile(`(?i)"attachments"|"(?:auto_|max_)?customer_?number|\\u`)
 
-// The old public endpoint must not claim that an arbitrary file was published.
-// Inspect the exact JSON shape, including escaped keys. The typed struct alone
-// cannot catch differently cased duplicate keys when we keep the original bytes.
-func hasMediaFields(raw []byte) bool {
-	if !mediaFieldCandidate.Match(raw) {
+// The public endpoint stores original bytes, including unknown and duplicate
+// fields. Inspect every key, even inside an object a later duplicate hides.
+func hasPrivateBillFields(raw []byte) bool {
+	if !privateFieldCandidate.Match(raw) {
 		return false
 	}
-	var data any
-	if json.Unmarshal(raw, &data) != nil {
-		return true
-	}
-	var contains func(any) bool
-	contains = func(v any) bool {
-		switch value := v.(type) {
-		case map[string]any:
-			for key, item := range value {
-				if strings.EqualFold(key, "attachments") || contains(item) {
-					return true
-				}
-			}
-		case []any:
-			for _, item := range value {
-				if contains(item) {
-					return true
-				}
-			}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	for {
+		token, err := dec.Token()
+		if err != nil {
+			return err != io.EOF
 		}
-		return false
+		key, ok := token.(string)
+		if !ok || !bytes.HasPrefix(bytes.TrimLeft(raw[dec.InputOffset():], " \n\r\t"), []byte(":")) {
+			continue
+		}
+		switch strings.ToLower(key) {
+		case "attachments", "customer_number", "customernumber", "customer_number_events",
+			"customer_number_hlc", "customer_number_event_id", "auto_customer_numbers", "max_customer_number":
+			return true
+		}
 	}
-	return contains(data)
 }
 
 type publishedFile struct {
@@ -91,7 +84,7 @@ func ReadAttachmentBill(w http.ResponseWriter, r *http.Request) (*AttachmentBill
 	}
 	b := &AttachmentBill{CustomerID: envelope.CustomerID, Attachments: envelope.Attachments, entries: make(map[string]*shareEntry)}
 	if json.Unmarshal(envelope.Bill, &b.Bill) != nil || (b.Bill.V != 2 && b.Bill.V != 3) ||
-		validateSharePayload(b.Bill) != nil || hasMediaFields(envelope.Bill) {
+		validateSharePayload(b.Bill) != nil || hasPrivateBillFields(envelope.Bill) {
 		return nil, ErrAttachmentUnavailable
 	}
 	scopes := make(map[string]string)

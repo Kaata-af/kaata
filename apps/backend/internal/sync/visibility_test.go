@@ -112,7 +112,8 @@ func TestLimitedClerkCannotReadRawLedgerOrWriteAsAnotherDevice(t *testing.T) {
 	h := NewHandler(f.svc)
 	for name, serve := range map[string]http.HandlerFunc{
 		"pull": h.Pull, "snapshot": h.Snapshot, "vector": h.Vector, "notes": h.PersonNotes, "tally": h.TallyNotes,
-		"credit": h.CreditLimits, "alerts": h.CreditAlerts, "thresholds": h.CreditLimitNotifications,
+		"customer numbers": h.CustomerNumbers,
+		"credit":           h.CreditLimits, "alerts": h.CreditAlerts, "thresholds": h.CreditLimitNotifications,
 		"refusals": h.CreditRefusals, "push": h.CreditAlertNotifications,
 	} {
 		req := httptest.NewRequest(http.MethodGet, "/?vault_id="+f.vaultID, strings.NewReader("{}"))
@@ -158,7 +159,13 @@ func TestLimitedClerkCannotReadRawLedgerOrWriteAsAnotherDevice(t *testing.T) {
 	if err != nil || len(retry.Duplicates) != 2 {
 		t.Fatalf("lost signed retry: %+v %v", retry, err)
 	}
+	for key, value := range map[string]string{numberPrefix + rel: privateNumber, autoNumbers: "true"} {
+		e := f.membershipEvent(EventVaultSettingSet, f.anchorDeviceID, f.ownerAcct, f.vaultID, map[string]any{"key": key, "value": value})
+		f.signEvent(t, &e, f.anchorPriv)
+		requireAccepted(t, f.pushAs(t, f.ownerAcct, e), 1)
+	}
 	view, err := f.svc.WebLedger(ctx, clerk, device, f.vaultID)
+	assertNumberPrivate(t, view)
 	if err != nil || view.Visibility == nil || !view.Visibility.OwnEntriesOnly || !view.Visibility.HideTotals ||
 		view.MemberRegistered == nil || !*view.MemberRegistered || !view.DeviceRegistered || len(view.Entries) != 1 ||
 		view.Permissions == nil || len(*view.Permissions) != 2 {

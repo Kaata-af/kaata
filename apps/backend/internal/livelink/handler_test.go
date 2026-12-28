@@ -145,7 +145,8 @@ func TestLiveLink(t *testing.T) {
   VALUES(gen_random_uuid(),$1,$2,0,$3,$3,$4,$5,$6,$7,$8,$9)`, book, int64(10000+seq), device, owner, target, relation, kind, raw, seq)
 	}
 	type obj = map[string]any
-	event("person_added", user, rel, obj{"user_id": user, "name": "Aziz", "phone_e164": "+93777123456"})
+	event("person_added", user, rel, obj{"user_id": user, "name": "Aziz", "phone_e164": "+93777123456", "customer_number": "947263"})
+	exec(`UPDATE events SET customer_number_verified=true WHERE vault_id=$1 AND relationship_id=$2`, book, rel)
 	event("person_added", otherUser, other, obj{"user_id": otherUser, "name": "SecretNeighbor"})
 	event("person_note_set", rel, rel, obj{"note": "SecretInstructions"})
 	entry := func(relation, side, currency, amount, note string, at int, fields obj) string {
@@ -341,7 +342,7 @@ func TestLiveLink(t *testing.T) {
 			if w.Code != 200 || !strings.Contains(body, "Aziz") || !strings.Contains(body, "sale") || !strings.Contains(body, "7.35") {
 				t.Fatalf("statement status %d, expected sale", w.Code)
 			}
-			for _, bad := range []string{"93777123456", "Secret", owner, member, book, rel, user, sale, "Old words", "<script>", "ThirdParty", strings.TrimPrefix(live, publicPath)} {
+			for _, bad := range []string{"93777123456", "947263", "customer_number", "Secret", owner, member, book, rel, user, sale, "Old words", "<script>", "ThirdParty", strings.TrimPrefix(live, publicPath)} {
 				if strings.Contains(body, bad) {
 					t.Fatalf("private field %s", bad)
 				}

@@ -81,7 +81,8 @@ type SnapshotResponse struct {
 	PersonCurrencyEvents []PulledEvent `json:"person_currency_events,omitempty"`
 	// Private staff notes retain their signed authority and explicit clears.
 	// Do not synthesize this metadata from unsigned relationship snapshot rows.
-	PersonNoteEvents []PulledEvent `json:"person_note_events,omitempty"`
+	PersonNoteEvents     []PulledEvent `json:"person_note_events,omitempty"`
+	CustomerNumberEvents []PulledEvent `json:"customer_number_events,omitempty"`
 	// Keep original signed note creations and sticky removals apart from the
 	// financial projection. Older clients can ignore this additive field.
 	TallyNoteEvents []PulledEvent `json:"tally_note_events,omitempty"`
@@ -283,6 +284,10 @@ func (s *Service) LatestSnapshot(ctx context.Context, vaultID string) (*Snapshot
 		return nil, fmt.Errorf("read person note events: %w", err)
 	}
 	s.resolveBindingsOnPulled(ctx, vaultID, personNotes)
+	numbers, err := pullSnapshotNoteEvents(ctx, s.pool, vaultID, numberFilter)
+	if err != nil {
+		return nil, fmt.Errorf("read customer number events: %w", err)
+	}
 	tallyNotes, err := pullSnapshotNoteEvents(ctx, s.pool, vaultID, tallyNoteFilter)
 	if err != nil {
 		return nil, fmt.Errorf("read tally note events: %w", err)
@@ -302,6 +307,11 @@ func (s *Service) LatestSnapshot(ctx context.Context, vaultID string) (*Snapshot
 	hlcLast := snapshotMaxHLC(&projection, tail)
 	if projection.Rial != nil && CompareHLC(projection.Rial.Clock, hlcLast) > 0 {
 		hlcLast = projection.Rial.Clock
+	}
+	for _, event := range numbers {
+		if CompareHLC(event.HLC, hlcLast) > 0 {
+			hlcLast = event.HLC
+		}
 	}
 	for _, event := range personNotes {
 		if CompareHLC(event.HLC, hlcLast) > 0 {
@@ -371,6 +381,7 @@ func (s *Service) LatestSnapshot(ctx context.Context, vaultID string) (*Snapshot
 		BillLinkEvents:        billLinks,
 		PersonCurrencyEvents:  personCurrencies,
 		PersonNoteEvents:      personNotes,
+		CustomerNumberEvents:  numbers,
 		TallyNoteEvents:       tallyNotes,
 		SettlementEvents:      settlements,
 	}
@@ -1152,7 +1163,8 @@ func loadVaultEvents(ctx context.Context, q EventQuerier, vaultID string, throug
 			payload,
 			server_seq,
 			schema_version,
-			(SELECT legacy_currency FROM vaults WHERE vault_id=$1::uuid)
+			(SELECT legacy_currency FROM vaults WHERE vault_id=$1::uuid),
+			customer_number_verified IS TRUE
 		FROM events
 		WHERE vault_id = $1::uuid
 		  AND redacted_at IS NULL
@@ -1190,6 +1202,7 @@ func loadVaultEvents(ctx context.Context, q EventQuerier, vaultID string, throug
 			&ev.ServerSeq,
 			&schemaVersion,
 			&ev.LegacyCurrency,
+			&ev.numberVerified,
 		); err != nil {
 			return nil, 0, fmt.Errorf("scan event: %w", err)
 		}

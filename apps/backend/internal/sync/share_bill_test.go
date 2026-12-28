@@ -49,7 +49,8 @@ func testBillAttachments(t *testing.T, media *testMediaStore, cutover bool) {
 		exec(`INSERT INTO events(event_id,vault_id,hlc_physical_ms,hlc_logical,hlc_device_id,device_id,account_id,event_type,target_id,relationship_id,payload,server_seq)
 		      VALUES($1,$2,$3,0,$4,$4,$5,$6,$7,$8,$9::jsonb,$3)`, uuid.NewString(), book, seq, f.anchorDeviceID, actor, kind, id, relationship, p)
 	}
-	event(1, EventPersonAdded, person, rel, object{"user_id": person, "name": "Amir"})
+	event(1, EventPersonAdded, person, rel, object{"user_id": person, "name": "Amir", "customer_number": privateNumber})
+	exec(`UPDATE events SET customer_number_verified=true WHERE vault_id=$1 AND relationship_id=$2`, book, rel)
 	event(2, EventPersonAdded, person, closedRel, object{"user_id": person, "name": "Amir"})
 	// Identical display names and bill amounts must not authorize another customer.
 	event(3, EventPersonAdded, otherPerson, otherRel, object{"user_id": otherPerson, "name": "Amir"})
@@ -178,6 +179,10 @@ func testBillAttachments(t *testing.T, media *testMediaStore, cutover bool) {
 	}
 	call(400, "POST", "", "/v1/shared", "application/json", []byte(`{"person":"Amir","entries":[{"attach\u006dents":[{"id":"bad"}]}]}`))
 	call(400, "POST", "", "/v1/shared", "application/json", []byte(`{"person":"Amir","entries":[{"AtTaChMeNtS":[{"data":"bad"}]}]}`))
+	call(400, "POST", "", "/v1/shared", "application/json", []byte(`{"person":"Amir","entries":[],"extra":{"customer_\u006eumber":"`+privateNumber+`"},"extra":{}}`))
+	bill["customer_number"] = privateNumber
+	post(400, actor)
+	delete(bill, "customer_number")
 	call(200, "POST", "", "/v1/shared", "application/json", []byte(`{"person":"Amir","entries":[]}`))
 	post(401, "")
 	post(403, f.seedAccount(t, "outsider@example.test"))
@@ -220,7 +225,7 @@ func testBillAttachments(t *testing.T, media *testMediaStore, cutover bool) {
 	get := func(token string) string {
 		t.Helper()
 		raw := call(200, "GET", "", "/v1/shared/"+token, "", nil).Body.String()
-		for _, secret := range []string{person, book, photoID, voiceID, otherID, "uploader_id", `"entry_id"`, "can_delete"} {
+		for _, secret := range []string{person, book, photoID, voiceID, otherID, "uploader_id", `"entry_id"`, "can_delete", "customer_number", `"` + privateNumber + `"`} {
 			if strings.Contains(raw, secret) {
 				t.Fatalf("private field in public snapshot: %s", secret)
 			}
