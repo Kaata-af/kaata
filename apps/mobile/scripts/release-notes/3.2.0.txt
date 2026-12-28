@@ -1,8 +1,8 @@
-• Record hawalas, sales, stock and cash without internet. Kaata sends them when you are back online.
+• Edit or delete your records more easily, and undo a mistake.
+• Correct an entry in a shared account. The other person approves it.
+• Send a customer a live link to their account. Turn it off any time.
+• Record hawalas, sales, stock and cash without internet.
 • See on Home whether your accounts are saved.
-• See what was left after each entry.
+• See this year's sales, and what was left after each entry.
 • Gold and silver accounts are free for everyone.
 • See what you really earned, after the cost of the goods you sold.
-• Type a date by hand, and remove an empty customer with one tap.
-• Show today's exchange rates, if you switch them on.
-• Add a second code to your sign-in for more security.
