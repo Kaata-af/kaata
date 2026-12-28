@@ -600,6 +600,10 @@ export async function setRecurringPaused(id: string, paused: boolean): Promise<v
   const scope = await capture();
   await writeScoped(scope, async (db) => {
     const plan = await readOwned(db, scope, id);
+    if (!paused && (plan.template.currency === "IRR" || plan.template.currency === "IRT") &&
+        await getAppMetaInTx(db, "rial_version:" + scope.vaultId) &&
+        !(await getEnabledCurrencies(scope.vaultId)).includes(plan.template.currency))
+      throw new Error("currency_disabled");
     plan.paused = paused;
     plan.revision = (plan.revision ?? 0) + 1;
     await setAppMetaInTx(db, key(scope.vaultId, id), JSON.stringify(plan));

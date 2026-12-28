@@ -236,7 +236,11 @@ async function exercise() {
       const plan = JSON.parse(
         one("SELECT value FROM app_meta WHERE key LIKE 'recurring_plan:%'").value,
       );
-      assert.equal(plan.paused, false);
+      assert.equal(plan.paused, !released);
+      assert.equal(plan.schedule.amountMinor, 12500);
+      if (!released) await assert.rejects(
+        lib("recurring-store").setRecurringPaused(plan.id, false), /currency_disabled/,
+      );
       if (mode === "form") {
         if (released) {
           await form();

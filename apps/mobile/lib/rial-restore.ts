@@ -78,6 +78,18 @@ export async function beginRialSeed(db: SQLiteTx, s: Snapshot): Promise<boolean>
     await db.runAsync("DELETE FROM app_meta WHERE key=?", prefix + ":" + v);
   await db.runAsync("DELETE FROM app_meta WHERE key GLOB ? OR key GLOB ?",
     "book_costs_cursor:" + v + ":*", "exchange_rates:*:" + v);
+  // Preserve the original schedule and every amount. Its owner must
+  // review and edit it before resuming in an enabled unit.
+  for (const code of ["IRR", "IRT"]) {
+    if (requireEnabledCurrencies(s.rial.enabled).includes(code)) continue;
+    await db.runAsync(
+      `UPDATE app_meta SET value=json_set(value,'$.paused',json('true'),
+         '$.revision',COALESCE(json_extract(value,'$.revision'),0)+1)
+       WHERE key GLOB ? AND CASE WHEN json_valid(value) THEN
+         json_extract(value,'$.template.currency')=? AND json_extract(value,'$.paused')=0 END`,
+      "recurring_plan:" + v + ":*", code,
+    );
+  }
   return true;
 }
 
