@@ -15,7 +15,7 @@ const words = {
     backHint: "همهٔ مبلغ‌های تومان، از جمله ثبت‌های تازه، به ریال تبدیل می‌شوند.",
     saved: "واحد پول تغییر کرد.", wait: "در حال بررسی…", retry: "بررسی دوباره",
     failed: "نتیجه روشن نیست. دوباره بررسی کنید.", blocked: "پیش از تبدیل این موارد را بررسی کنید.",
-    phone: "گوشی‌های زیر را بررسی کنید.",
+    phone: "کاتا را در گوشی‌ها به‌روز یا همگام کنید.",
     webOnly: "پیش از تبدیل، کاتا را با اینترنت در همهٔ گوشی‌ها باز کنید تا همهٔ ثبت‌ها فرستاده شوند.",
     update: "کاتا را به نسخهٔ 3.3.2 یا تازه‌تر به‌روز کنید.", sync: "همگام‌سازی کنید و دوباره بررسی کنید.",
     ready: "آماده", unused: "بیش از 90 روز استفاده نشده", unknown: "نامعلوم", last: "آخرین همگام‌سازی",
@@ -40,7 +40,7 @@ const words = {
     back: "Convert all to Rial", undo: "Undo conversion", undoHint: "Undo is available until the next financial or settings change.",
     backHint: "All Toman amounts will change to Rial, including new entries.",
     saved: "Currency changed.", wait: "Checking…", retry: "Check again", failed: "The result is uncertain. Check again.",
-    blocked: "Review these items before converting.", phone: "Check the phones below.",
+    blocked: "Review these items before converting.", phone: "Update or sync the listed phones.",
     webOnly: "Before converting, open Kaata on every phone with internet and let all work sync.",
     update: "Update Kaata to 3.3.2 or newer.", sync: "Sync and check again.", ready: "Ready",
     unused: "No activity for 90 days", unknown: "Unknown", last: "Last sync",
@@ -71,7 +71,7 @@ const words = {
     retired: "تاییدوم چې غیر فعال موبایلونه نور نه کارول کېږي.",
     closed: "په موبایلونو کې بدلون لا فعال نه دی.",
     checkFailed: "کتنه ونه شوه. بیا هڅه وکړئ.", more: "نور",
-    blocked: "دا توکي وګورئ.", phone: "لاندې موبایلونه وګورئ.",
+    blocked: "دا توکي وګورئ.", phone: "په موبایلونو کې کاتا تازه یا همغږې کړئ.",
     shared: "دا پېرودونکی ګډ حساب لري. ټوله کاتا نشي بدلېدای.", fraction: "دا اندازه له دوو ډېرو اعشاري ځایونو ته اړتیا لري.",
     opposite: "د دې پېرودونکي حساب دواړو خواوو ته بیلانس لري.", exchange: "دواړه خواوې یو واحد کېږي.",
     policy: "د پور حد او خبرتیاوې وګورئ.", collision: "د نغدو پیسو شمېر یا د پور حد وګورئ.", stock: "بیه او شمېر وګورئ.",
@@ -102,8 +102,8 @@ export function RialPreviewDetails({ lang, preview, blocks, vault, undo }: {
   const source = preview.change.from;
   const target = otherUnit(source) as "IRR" | "IRT";
   return <>
-    <p>{preview.entries.toLocaleString(lang)} {c.entries} · {preview.customers.toLocaleString(lang)} {c.customers}
-      {!!preview.records && <> · {preview.records.toLocaleString(lang)} {c.records}</>}</p>
+    <p>{preview.entries.toLocaleString("en-US")} {c.entries} · {preview.customers.toLocaleString("en-US")} {c.customers}
+      {!!preview.records && <> · {preview.records.toLocaleString("en-US")} {c.records}</>}</p>
     {(["collect", "pay"] as const).map(key => {
       const value = preview.before[key] ?? "0";
       return <div key={key} className={"rial-total " + key}>
@@ -127,7 +127,7 @@ export function RialPreviewDetails({ lang, preview, blocks, vault, undo }: {
         return <li key={i}>{id && id !== vault && <><bdi>{name || id}</bdi>{" · "}</>}
           {c[reason as keyof typeof c] ?? c.proof}</li>;
       })}</ul>
-      {blocks.length > blockerLimit && <p>{(blocks.length - blockerLimit).toLocaleString(lang)} {c.more}</p>}
+      {blocks.length > blockerLimit && <p>{(blocks.length - blockerLimit).toLocaleString("en-US")} {c.more}</p>}
     </div> : <>
       <p>{source === "IRT" && !undo ? c.backHint : c.undoHint}</p>
     </>}

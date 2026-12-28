@@ -45,7 +45,7 @@ test("preview isolates English money in all languages and warns before confirmat
     const blocked = render(27);
     assert.equal(blocked.match(/<li>/g)?.length, 20);
     assert.ok(!blocked.includes("entry-20"));
-    assert.ok(blocked.includes("<p>" + (7).toLocaleString(lang) + " "));
+    assert.ok(blocked.includes("<p>" + (7).toLocaleString("en-US") + " "));
   }
 });
 
