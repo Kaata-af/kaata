@@ -6,7 +6,7 @@ import type { Movement, Product } from "../inventory-model";
 import { unitSuggestions, validateSizeChange, validateSizes } from "../inventory-units";
 import { heldSizes, startLadder } from "../size-ladder";
 import { stockCopy } from "../stock-copy";
-import { compileUI, nodes, type UINode } from "./ui-fixture";
+import { compileUI, nodes, settleUI, type UINode } from "./ui-fixture";
 import { uiTree } from "./ui-tree";
 
 const c = stockCopy.fa;
@@ -357,4 +357,81 @@ assert.equal(
   );
 }
 
-console.log("size setup: every start gets to carton, tray and piece ok");
+// Before the first size of a kaata the owner sees every phone, each with a name: also of
+// somebody who has only joined on the website and whom this phone hasn't heard of.
+async function phones() {
+  const ui = uiTree();
+  type Someone = { id: string; name: string; self?: boolean; email?: string };
+  const here: Someone[] = [{ id: "me", name: "", self: true }];
+  let people = here;
+  let asked: unknown;
+  let answers = true;
+  const Named = (name: string) => ({ [name]: name });
+  const { SizesSheet } = compileUI("../../components/inventory/SizesSheet", {
+    "react/jsx-runtime": { jsx: ui.jsx, jsxs: ui.jsx, Fragment: "Fragment" },
+    react: { ...ui.react, useSyncExternalStore: (_: unknown, read: () => unknown) => read() },
+    "react-native": { Keyboard: { dismiss() {} }, Platform: { OS: "android" }, View: "View" },
+    "expo-application": { nativeApplicationVersion: "3.3.0" },
+    "expo-constants": { __esModule: true, default: {} },
+    "expo-crypto": { randomUUID },
+    "../../lib/auth": { captureCurrentSession: async () => ({}) },
+    "../../lib/edit-text": { editText: (key: string) => key },
+    "../../lib/expo-go": { IS_EXPO_GO: false },
+    "../../lib/i18n": { t: (key: string) => key },
+    "../../lib/inventory-copy": { inventoryCopy: { fa: {} } },
+    "../../lib/inventory-store": { hasInventorySizes: async () => false },
+    "../../lib/member-lines": { callName: (one: Someone) => one.name || one.email },
+    "../../lib/members-store": {
+      loadMembers: async () => "loaded",
+      membersFresh: () => false,
+      peekMembers: () => ({ myRole: "owner", people }),
+      refreshMembers: async () => {
+        if (!answers) throw new Error("offline");
+        people = [...here, { id: "web", name: "کریم" }, { id: "mail", name: "", email: "a@b.c" }];
+      },
+      subscribeMembers: () => () => {},
+    },
+    "../../lib/size-ladder": require("../size-ladder"),
+    "../../lib/transaction-sync": {
+      checkInventoryDevices: async (_: string, phone: unknown) => {
+        asked = phone;
+        return ["me", "web", "mail", "nobody"].map((account_id) => ({
+          account_id,
+          platform: "",
+          version: "",
+          older: null,
+        }));
+      },
+    },
+    "../PageSheet": Named("SheetKeyboardAvoidingView"),
+    "../ProtectedModal": Named("ProtectedModal"),
+    "../SettingsScreen": Named("ScreenHeader"),
+    "../SheetBackdrop": { useSheetMotionPreference: () => true },
+    "../SheetSurface": Named("SheetSurface"),
+    "../Toast": { queuePendingToast() {} },
+    "../useDraftDismissal": { useDraftDismissal: () => ({ sheet: "dismissible", dismiss() {} }) },
+    "./FirstSizeStep": { ...Named("FirstSizeStep"), ...Named("AskOwnerStep") },
+    "./parts": { p: {}, useLocaleText: () => ({ c, rtl: true, locale: "fa" }) },
+    "./SizeSetup": Named("SizeSetup"),
+  });
+  const product = goods("کارتن");
+  const inventory = { vaultId: "shop", records: [], movements: [], canManage: true };
+  ui.mount(ui.jsx(SizesSheet, { inventory, product, close() {} }));
+  await settleUI();
+  const find = (type: string) => nodes(ui.tree).find((node) => node.type === type)?.props;
+  find("SizeSetup")!.onSave([]);
+  await settleUI();
+  const names = () => find("FirstSizeStep")!.check.phones.map((phone: Someone) => phone.name);
+  assert.deepEqual(names(), ["entry.by.you", "کریم", "a@b.c", "members.nameUnavailable"]);
+  assert.deepEqual(asked, { platform: "android", version: "3.3.0" });
+  // The names alone never keep the owner from the list.
+  people = here;
+  answers = false;
+  find("FirstSizeStep")!.onCheck();
+  await settleUI();
+  assert.equal(find("FirstSizeStep")!.check.state, "done");
+  assert.equal(names()[1], "members.nameUnavailable");
+  ui.unmount();
+}
+
+void phones().then(() => console.log("size setup: every start gets to carton, tray and piece ok"));

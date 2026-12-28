@@ -244,9 +244,16 @@ export function stockInCurrentUnits(
 }
 
 export type UnitDevice = { account_id: string; platform: string; version: string };
-export function inventoryDevices(value: unknown) {
+/** `here` is the phone that asks. The server may not have heard from it yet, for example
+ *  right after starting fresh, but the app itself knows its own version. */
+export function inventoryDevices(value: unknown, here?: UnitDevice) {
   if (!Array.isArray(value)) throw new Error("Device check unavailable");
-  return value.map((d: UnitDevice) => {
+  const own = value.filter((d: UnitDevice | null) => here && d?.account_id === here.account_id);
+  const unheard = own.some((d) => d.version === here?.version)
+    ? undefined
+    : own.find((d) => !d.version && (!d.platform || d.platform === here?.platform));
+  return value.map((row: UnitDevice) => {
+    const d = here && row && row === unheard ? here : row;
     if (
       !d ||
       typeof d.account_id !== "string" ||

@@ -176,4 +176,33 @@ assert.deepEqual(
   ).map((d) => d.older),
   [true, true, true, true, false, false, null],
 );
+{
+  // The phone in your hand knows its version before the server has heard it.
+  const me = eggs.id;
+  const other = "00000000-0000-4000-8000-0000000000ff";
+  const row = (account_id: string, platform = "", version = "") => ({
+    account_id,
+    platform,
+    version,
+  });
+  const here = row(me, "android", "3.3.0");
+  const seen = (...rows: ReturnType<typeof row>[]) =>
+    inventoryDevices(rows, here).map((d) => [d.platform, d.version, d.older]);
+  assert.deepEqual(seen(row(me)), [["android", "3.3.0", false]]);
+  assert.deepEqual(seen(row(me, "android"), row(other), row(other, "android")), [
+    ["android", "3.3.0", false],
+    ["", "", null],
+    ["android", "", null],
+  ]);
+  // It never speaks for another phone of the same person.
+  assert.deepEqual(seen(row(me, "android", "3.2.0"), row(me, "ios")), [
+    ["android", "3.2.0", true],
+    ["ios", "", null],
+  ]);
+  assert.deepEqual(seen(row(me, "android"), row(me, "android", "3.3.0")), [
+    ["android", "", null],
+    ["android", "3.3.0", false],
+  ]);
+  assert.throws(() => inventoryDevices([null], here), /Invalid device/);
+}
 console.log("Inventory units, mixed bills, tally quantities and exact costs passed");

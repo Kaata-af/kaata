@@ -96,12 +96,15 @@ async function request(
   }
 }
 
-export async function checkInventoryDevices(vault: string) {
+export async function checkInventoryDevices(
+  vault: string,
+  here: { platform: string; version: string },
+) {
   const { inventoryDevices } = await import("./inventory-units");
   const session = await captureCurrentSession();
   const devices = await request(session, vault, "?unit_check=1", undefined, "inventory");
   await applyForCurrentSession(session, async () => {});
-  return inventoryDevices(devices);
+  return inventoryDevices(devices, { ...here, account_id: session.accountId ?? "" });
 }
 
 export function requestAdjustmentUndo(

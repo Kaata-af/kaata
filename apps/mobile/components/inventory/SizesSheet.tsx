@@ -1,15 +1,24 @@
+import * as Application from "expo-application";
+import Constants from "expo-constants";
 import { randomUUID } from "expo-crypto";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Keyboard, Platform, View } from "react-native";
 import { captureCurrentSession } from "../../lib/auth";
 import { editText } from "../../lib/edit-text";
+import { IS_EXPO_GO } from "../../lib/expo-go";
 import { t } from "../../lib/i18n";
 import { inventoryCopy } from "../../lib/inventory-copy";
 import type { Product } from "../../lib/inventory-model";
 import { hasInventorySizes } from "../../lib/inventory-store";
 import { unitSuggestions } from "../../lib/inventory-units";
 import { callName } from "../../lib/member-lines";
-import { loadMembers, peekMembers, subscribeMembers } from "../../lib/members-store";
+import {
+  loadMembers,
+  membersFresh,
+  peekMembers,
+  refreshMembers,
+  subscribeMembers,
+} from "../../lib/members-store";
 import { heldSizes, startLadder, unevenMilli } from "../../lib/size-ladder";
 import { checkInventoryDevices } from "../../lib/transaction-sync";
 import type { Inventory } from "../InventoryControls";
@@ -26,6 +35,12 @@ import { SizeSetup } from "./SizeSetup";
 
 type Sizes = NonNullable<Product["sizes"]>;
 const platforms: Record<string, string> = { android: "Android", ios: "iPhone" };
+/** Expo Go's native version belongs to Expo Go. */
+const thisPhone = () => ({
+  platform: Platform.OS as string,
+  version:
+    (IS_EXPO_GO ? Constants.expoConfig?.version : Application.nativeApplicationVersion) ?? "",
+});
 
 /** Carton, tray and piece of one product. The first size of a whole kaata closes its
  *  Inventory on old phones for good, so the owner sees every phone before that. */
@@ -81,7 +96,12 @@ export function SizesSheet({
   const look = useCallback(async () => {
     setCheck({ state: "checking" });
     try {
-      const phones = await checkInventoryDevices(vault);
+      // Somebody who has only joined on the website is not on this phone yet. The server
+      // knows their name, as the members page does.
+      const [phones] = await Promise.all([
+        checkInventoryDevices(vault, thisPhone()),
+        membersFresh(60_000) ? undefined : refreshMembers(vault, false).catch(() => {}),
+      ]);
       const people = peekMembers()?.people ?? [];
       setCheck({
         state: "done",
