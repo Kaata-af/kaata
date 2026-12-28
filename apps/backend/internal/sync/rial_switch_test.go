@@ -435,3 +435,41 @@ func exerciseRialBook(t *testing.T, long bool) {
 		t.Fatal("member should see the shared customer, without private stores", member)
 	}
 }
+
+func TestRialReadinessNeverWithholdsPull(t *testing.T) {
+	f := newWebUsageFixture(t)
+	h := NewHandler(f.svc)
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := f.pool.Exec(t.Context(), q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec("UPDATE installs SET platform='android' WHERE install_id=$1", f.deviceID)
+	check := func(want int) {
+		t.Helper()
+		req := httptest.NewRequest("GET", "/v1/sync/pull?vault_id="+f.vaultID+"&rial_pending=0", nil)
+		req.Header.Set("Authorization", "Bearer "+f.token)
+		req.Header.Set("X-Kaata-Rial-Phone", "2")
+		req.Header.Set("X-Kaata-Currencies", "1")
+		req.Header.Set("X-Kaata-Rial-Toman", "1")
+		rr := httptest.NewRecorder()
+		auth.RequireSession(testJWTSecret)(h.RialGate(http.HandlerFunc(h.Pull))).ServeHTTP(rr, req)
+		if rr.Code != 200 {
+			t.Errorf("pull status %d", rr.Code)
+		}
+		var count int
+		if err := f.pool.QueryRow(t.Context(), "SELECT count(*) FROM rial_phone_sync WHERE vault_id=$1", f.vaultID).Scan(&count); err != nil || count != want {
+			t.Errorf("observations %d, want %d: %v", count, want, err)
+		}
+	}
+	check(0)
+	f.svc.EnableRialPhones(true)
+	check(0)
+	exec("UPDATE vaults SET currency='IRT' WHERE vault_id=$1", f.vaultID)
+	check(1)
+	exec("DELETE FROM rial_phone_sync WHERE vault_id=$1", f.vaultID)
+	exec("ALTER TABLE rial_phone_sync ADD CONSTRAINT fixture_no_write CHECK(false) NOT VALID")
+	defer exec("ALTER TABLE rial_phone_sync DROP CONSTRAINT fixture_no_write")
+	check(0)
+}

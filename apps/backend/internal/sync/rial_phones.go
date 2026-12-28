@@ -2,6 +2,8 @@ package sync
 
 import (
 	"context"
+	"log"
+	"net/http"
 	"regexp"
 	"strconv"
 	"strings"
@@ -115,4 +117,26 @@ func rialPhones(ctx context.Context, tx pgx.Tx, vault string, seq int64) ([]rial
 		result = append(result, p)
 	}
 	return result, rows.Err()
+}
+
+// A readiness observation is advisory. Even if a first insert waits for a
+// vault lock, return the already-authorized page within a bounded time.
+func (s *Service) noteRialPull(r *http.Request, vault, account, device string, seq int64) {
+	if !s.rialPhones || r.Header.Get("X-Kaata-Rial-Phone") != "2" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), time.Second)
+	defer cancel()
+	var used bool
+	err := s.pool.QueryRow(ctx, `SELECT currency IN ('IRR','IRT') OR legacy_currency IN ('IRR','IRT')
+ OR default_entry_currency IN ('IRR','IRT') OR EXISTS(SELECT 1 FROM rial_switches WHERE vault_id=$1)
+ OR EXISTS(SELECT 1 FROM events WHERE vault_id=$1 AND (payload->>'currency' IN ('IRR','IRT') OR payload->'changes'->>'currency' IN ('IRR','IRT')))
+ OR (`+rialUsedSQL+`) OR (`+strings.ReplaceAll(rialUsedSQL, "IRR", "IRT")+`)
+ FROM vaults WHERE vault_id=$1`, vault).Scan(&used)
+	if err == nil && used {
+		err = s.observeRialPhone(ctx, vault, account, device, seq, r.URL.Query().Get("rial_pending") != "0")
+	}
+	if err != nil {
+		log.Print("phone readiness unavailable")
+	}
 }
