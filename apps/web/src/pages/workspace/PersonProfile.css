@@ -1,5 +1,5 @@
-/* One sheet for a person: who they are, what you have together in the open
-   kaata, and their year. */
+/* One sheet for a person: who they are, their year, and what you have together
+   in the open kaata. */
 .profile {
   --pad: clamp(16px, 4.4cqi, 32px);
   position: relative;

@@ -346,6 +346,7 @@ export default function PeopleProfileScreen() {
               </View>
             ) : (
               <>
+                {/* The friendship, the calendar, then what you can do together. */}
                 <View style={profileStyles.group}>
                   <SectionHeader label={t("peopleProfile.connection")} isRTL={rtl} />
                   <View style={styles.friendship}>
@@ -446,6 +447,9 @@ export default function PeopleProfileScreen() {
                     ) : null}
                   </View>
                 </View>
+                {profile.activity_calendar ? (
+                  <ProfileActivity key={accountId} calendar={profile.activity_calendar} />
+                ) : null}
                 <View style={profileStyles.group}>
                   <PeopleProfileActions
                     person={profile.person}
@@ -461,11 +465,8 @@ export default function PeopleProfileScreen() {
                 </View>
               </>
             )}
-            {/* The person, what you can do together, then the calendar. */}
             {own ? (
               <MyProfileActivity key={viewer} accountId={viewer} active={focused && !offline} />
-            ) : profile.activity_calendar ? (
-              <ProfileActivity key={accountId} calendar={profile.activity_calendar} />
             ) : null}
           </>
         )}

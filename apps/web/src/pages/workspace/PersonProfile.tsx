@@ -264,6 +264,11 @@ export function PersonProfile({
             </div>
           )}
         </header>
+        {profile.activityCalendar && (
+          <section className="profile-section">
+            <ActivityCalendar calendar={profile.activityCalendar} />
+          </section>
+        )}
         {kaata && !own && (
           <ProfileInKaata
             profile={profile}
@@ -273,11 +278,6 @@ export function PersonProfile({
             online={online}
             onChanged={reread}
           />
-        )}
-        {profile.activityCalendar && (
-          <section className="profile-section">
-            <ActivityCalendar calendar={profile.activityCalendar} />
-          </section>
         )}
       </article>
       {removing && (

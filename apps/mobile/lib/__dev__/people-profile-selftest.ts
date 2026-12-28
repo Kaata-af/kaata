@@ -985,10 +985,10 @@ async function main() {
       nodes(f.hooks.tree)
         .map((node) => node.type?.name ?? node.type)
         .filter((type) =>
-          ["ProfileIdentity", "PeopleProfileActions", "ProfileActivity"].includes(type),
+          ["ProfileIdentity", "Button", "PeopleProfileActions", "ProfileActivity"].includes(type),
         ),
-      ["ProfileIdentity", "PeopleProfileActions", "ProfileActivity"],
-      "the person, what you can do together, then the calendar",
+      ["ProfileIdentity", "Button", "ProfileActivity", "PeopleProfileActions"],
+      "the person, Add friend, the calendar, then what you can do together",
     );
     f.setGet(undefined);
     f.setRoute(jane);
