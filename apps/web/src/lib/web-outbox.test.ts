@@ -48,6 +48,7 @@ let lastRevision: number;
 let signed: Map<string, string>;
 /** A kaata that was deleted on the server. */
 let deleted: string | undefined;
+let lostSeat: string | undefined;
 
 /** How far this computer's clock is ahead. */
 let ahead = 0;
@@ -152,6 +153,8 @@ const lost = () => "lost" as const;
 
 async function server(url: string, init?: RequestInit): Promise<Response> {
   const { pathname: route, searchParams } = new URL(url);
+  if (route === "/v1/sync/ledger" && lostSeat === searchParams.get("vault_id"))
+    return status(403, "not_member")();
   if (route === "/v1/sync/ledger")
     return deleted === searchParams.get("vault_id")
       ? Response.json({ error_code: "vault_archived" }, { status: 403 })
@@ -255,6 +258,7 @@ beforeEach(async () => {
   lastRevision = 0;
   signed = new Map();
   deleted = undefined;
+  lostSeat = undefined;
   ahead = 0;
   vault = crypto.randomUUID();
   const person = (id: string) => ({
@@ -727,6 +731,19 @@ test("a strict credit limit keeps an amount out of the balance until the answer"
   assert.ok(unsent.has(ledger.people[0].relationship_id));
   await online();
   assert.deepEqual(amounts().sort(), [100, 7]);
+});
+
+test("losing membership in one kaata still sends the next kaata's offline tally", async () => {
+  offline();
+  await tally();
+  const other = { ...ledger, vault_id: crypto.randomUUID(), people: ledger.people.slice(1) };
+  await client.createWebEntry(other, other.people[0], input("9"));
+  lostSeat = vault;
+  await online();
+  assert.equal(outbox.outboxProblem(), undefined);
+  assert.deepEqual(states(), ["not_member", "sent"]);
+  assert.equal(pushes.length, 1);
+  assert.equal(JSON.parse(pushes[0].body).vault_id, other.vault_id);
 });
 
 test("a deleted kaata does not hold up another one, nor its answers", async () => {

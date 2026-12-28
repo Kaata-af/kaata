@@ -985,21 +985,6 @@ async function drain(session: WebSession) {
       waiting.set(item.id, closed);
       continue;
     }
-    // An offline browser can wake up after another owner session switched units.
-    // Keep its original signed intent out of the new book until reviewed.
-    let current = ledgers.get(item.vault);
-    if (!current) {
-      try {
-        current = await getWebLedger(item.vault);
-        ledgers.set(item.vault, current);
-      } catch {
-        return report("network");
-      }
-    }
-    if ((item.rial_version ?? 0) !== (current.rial_version ?? 0)) {
-      waiting.set(item.id, "book_changed");
-      continue;
-    }
     const { action } = item.op;
     if (action === "entries-delete" && item.deletion_group && (item.deletion_count ?? 0) > 1) {
       const result = await sendDeletions(session, item, waiting, ledgers);
@@ -1204,6 +1189,14 @@ async function sendItem(
   }
 }
 
+// Signed ledger operations check their own fresh ledger. Other stores need
+// the same version check inside their normal error handling before sending.
+async function sameBookVersion(item: OutboxItem, ledgers: Map<string, WebLedger>) {
+  const current = ledgers.get(item.vault) ?? await getWebLedger(item.vault);
+  ledgers.set(item.vault, current);
+  return (item.rial_version ?? 0) === (current.rial_version ?? 0);
+}
+
 // The server knows a record by its mutation, so the same request goes again
 // unchanged, and nothing has to be compared before.
 async function sendRecords(
@@ -1216,6 +1209,7 @@ async function sendRecords(
   // the same, and by that it knows whether the earlier request arrived.
   const resigned = !!item.events?.some((event) => event.hlc.device_id !== session.install_id);
   try {
+    if (!await sameBookVersion(item, ledgers)) return { do: "hold", reason: "book_changed" };
     if (!tried || resigned) {
       // Without this look, every sale of a day offline would say that it may
       // have been saved.
@@ -1304,7 +1298,7 @@ async function keepSaved(session: WebSession, item: OutboxItem, revision?: numbe
 
 // The server knows a tally of a shared account by its id, and gives the same
 // answer to the same request. Nothing is signed, and nothing has to be compared.
-async function sendShared(session: WebSession, item: OutboxItem): Promise<Verdict | undefined> {
+async function sendShared(session: WebSession, item: OutboxItem, ledgers: Map<string, WebLedger>): Promise<Verdict | undefined> {
   const tried = item.state === "uncertain";
   const op = tried ? (item.op as SharedOperation) : sharedOnTime(item.op as SharedOperation);
   const { tab, change } = op;
@@ -1313,6 +1307,7 @@ async function sendShared(session: WebSession, item: OutboxItem): Promise<Verdic
       addToTabCopy(store, item.vault, tab.id, shared),
     );
   try {
+    if (!await sameBookVersion(item, ledgers)) return { do: "hold", reason: "book_changed" };
     if (!tried) {
       if (!navigator.onLine) return { do: "stop", problem: "network" };
       await checkUnanswered(tab, change);
