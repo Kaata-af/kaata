@@ -192,6 +192,61 @@ async function exercise() {
       .prepare("INSERT INTO customer_reminders VALUES(?,?,?,?,?,'{}',123,1,1,'UTC')")
       .run(randomUUID(), page.account, installId, v, person);
   }
+  if (mode === "refusedEdit" || mode === "refusedMove") {
+    const wire=page["/v1/sync/pull"].events.find((e:any)=>e.event_type==="entry_created" && e.event_sig_b64);
+    const ingest=lib("projection/ingest-row");
+    await ingest.ingestRowInTx(db,ingest.mapPulledWireToEvent(wire,v),Date.now(),Date.now());
+    await db.runAsync("UPDATE event_log SET applied_at=1 WHERE event_id=?",wire.event_id);
+    page=read("switched"); await pull();
+    const id=wire.target_id;
+    const value=()=>one("SELECT amount_afn,currency FROM entries WHERE id=?",id);
+    assert.deepEqual(value(),{amount_afn:12.5,currency:"IRT"});
+    if(mode==="refusedEdit"){
+      await lib("db").updateEntry(id,20,null);
+      const edit=one("SELECT event_id FROM event_log WHERE target_id=? AND event_type='entry_amended'",id);
+      assert.ok(await lib("credit-admission").revertRefusedClerkTally(db,edit.event_id,"credit_limit_exceeded",Date.now()));
+    }else{
+      await lib("db").createPerson("Destination",null,null);
+      sql.exec("UPDATE event_log SET server_acked_at=1 WHERE event_type='person_added'");
+      await lib("entry-corrections").moveEntryToPerson(id,one("SELECT id FROM users WHERE display_name='Destination'").id);
+      const move=one("SELECT event_id FROM event_log WHERE target_id=? AND event_type='entry_deleted'",id);
+      await lib("entry-move-pair").revertEntryMove(db,v,move.event_id,"entry_move_changed",Date.now());
+    }
+    assert.deepEqual(value(),{amount_afn:12.5,currency:"IRT"});
+    await lib("db").updateEntry(id,13,null);
+    assert.deepEqual(value(),{amount_afn:13,currency:"IRT"});
+    await lib("db").softDeleteEntry(id);
+    assert.deepEqual(value(),{amount_afn:13,currency:"IRT"});
+    return;
+  }
+  if (["other","mixed","skippedUndo","absorbed"].includes(mode)) {
+    if(mode==="mixed") await form();
+    const currency=mode==="skippedUndo"?"IRR":mode==="other"?"IRT":"AFN";
+    const amount=mode==="skippedUndo"?1.23:500;
+    const saved=await lib("db").createEntryDetailed(person,"debt",amount,null,{session,vaultId:v,currency});
+    const source=()=>one("SELECT event_id,payload_json,event_sig_b64 FROM event_log WHERE target_id=? AND rejected_at IS NULL",saved.entry_id);
+    const original=source();
+    page=read("switched");
+    if (mode==="absorbed"){
+      const snapshot=page["/v1/sync/snapshot"];
+      const period=snapshot.settlement_events[0];
+      snapshot.rial.periods[period.event_id]=currency;
+      period.payload.settled_at_ms=Date.now()+100;
+      await assert.rejects(pull(),/rial_local_work_pending/);
+      return;
+    }
+    if(mode==="skippedUndo"){
+      await assert.rejects(pull(),/rial_local_work_pending/);
+      page=read("undo");
+    }
+    await pull();
+    assert.deepEqual(source(),original);
+    assert.equal(current(),mode==="skippedUndo"?"IRR":"IRT");
+    assert.deepEqual(one("SELECT amount_afn,currency FROM entries WHERE id=?",saved.entry_id),{amount_afn:amount,currency});
+    assert.equal((await lib("rial-review").readRialReview(v)).waiting.length,mode==="mixed"?1:0);
+    assert.ok(await lib("rial-restore").hasRialWork(db,v));
+    return;
+  }
   if (mode === "reissue" || mode === "fraction" || mode === "twice" || mode === "damaged") {
     await form();
     if (mode === "fraction")
@@ -546,6 +601,7 @@ function suite() {
       ...(released
         ? []
         : [
+            "refusedEdit","refusedMove","other","mixed","skippedUndo","absorbed",
             "receipt",
             "conflict",
             "reissue",
@@ -559,6 +615,7 @@ function suite() {
             "reopen",
           ]),
     ]) {
+      if(process.env.KAATA_RIAL_CASES && !process.env.KAATA_RIAL_CASES.split(",").includes(name)) continue;
       const child = spawnSync(
         process.execPath,
         [

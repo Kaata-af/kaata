@@ -7,6 +7,7 @@ export type RialSnapshot = {
   from?: string;
   previous?: number;
   undo?: boolean;
+  undo_base?: number;
   version: number;
   enabled: string;
   people: Record<string, string>;
@@ -45,13 +46,14 @@ export async function hasWaitingReview(db: SQLiteTx, v: string) {
   ));
 }
 
-export async function hasRialWork(db: SQLiteTx, v: string, through = Number.MAX_SAFE_INTEGER) {
+export async function hasRialWork(db: SQLiteTx, v: string, through = Number.MAX_SAFE_INTEGER, keep: string[] = []) {
   const unsafe = await db.getFirstAsync(
     `SELECT 1 FROM (SELECT ? AS book_id) WHERE EXISTS (SELECT 1 FROM sync_state WHERE vault_id=book_id AND last_pulled_server_seq>?)
        OR EXISTS (SELECT 1 FROM event_log WHERE vault_id=book_id AND rejected_at IS NULL
            AND tombstone_reason IS NULL AND applied_at IS NULL)
        OR EXISTS (SELECT 1 FROM event_log WHERE vault_id=book_id AND rejected_at IS NULL
-           AND tombstone_reason IS NULL AND server_acked_at IS NULL)
+           AND tombstone_reason IS NULL AND server_acked_at IS NULL
+           AND event_id NOT IN (SELECT value FROM json_each(?)))
        OR EXISTS (SELECT 1 FROM hawala_outbox WHERE vault_id=book_id)
        OR EXISTS (SELECT 1 FROM book_transactions WHERE vault_id=book_id AND pending IS NOT NULL)
        OR EXISTS (SELECT 1 FROM book_inventory WHERE vault_id=book_id AND pending IS NOT NULL)
@@ -59,7 +61,7 @@ export async function hasRialWork(db: SQLiteTx, v: string, through = Number.MAX_
        OR EXISTS (SELECT 1 FROM credit_alert_policies WHERE vault_id=book_id AND sync_pending=1)
        OR EXISTS (SELECT 1 FROM customer_credit_limits WHERE vault_id=book_id AND sync_pending=1)
        OR EXISTS (SELECT 1 FROM customer_credit_limit_notifications WHERE vault_id=book_id AND sync_pending=1)`,
-    v, through,
+    v, through, JSON.stringify(keep),
   );
   return !!unsafe;
 }
@@ -85,11 +87,12 @@ export async function beginRialSeed(db: SQLiteTx, s: Snapshot): Promise<boolean>
   const advancing = previous !== s.rial.version;
   if (advancing && await hasWaitingReview(db, v)) throw new Error("rial_local_work_pending");
   if (await hasRialWork(db, v, s.snapshot_server_seq)) {
+    let keep: string[] = [];
     if (advancing && s.rial.from) {
       const { stageRialReview } = await import("./rial-review");
-      await stageRialReview(db, s, previous);
+      keep = await stageRialReview(db, s, previous) ?? [];
     }
-    if (await hasRialWork(db, v, s.snapshot_server_seq)) throw new Error("rial_local_work_pending");
+    if (await hasRialWork(db, v, s.snapshot_server_seq, keep)) throw new Error("rial_local_work_pending");
   }
   // Secondary stores pull independently. Their former keys (especially cash
   // days by currency) cannot coexist with the new full feeds.

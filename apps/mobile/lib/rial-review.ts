@@ -16,6 +16,7 @@ import { readCurrentTallyNoteRole } from "./tally-note-policy";
 import { isValidEntryDate } from "./entry-date";
 import { fromMinorUnits, toMinorUnits } from "./money";
 import { otherUnit, scaleMinor } from "./rial-toman";
+import { isValidCurrencyCode } from "./currency-scope";
 import { requireEnabledCurrencies } from "./currency-settings";
 import type { Snapshot } from "./restore";
 import { uuidv5 } from "./uuid-v5";
@@ -75,10 +76,12 @@ export async function stageRialReview(db: SQLiteTx, s: Snapshot, previous: numbe
   const r = s.rial!,
     v = s.vault.id,
     account = getSessionAccountIdSync();
+  const held = await getAppMetaInTx(db, "rial_hold:" + v);
+  const skipped = r.undo === true && r.undo_base === previous && !!r.previous &&
+    held === r.previous + ":" + otherUnit(r.from ?? "");
   if (
     !account ||
-    r.previous !== previous ||
-    r.undo !== false ||
+    (!skipped && (r.previous !== previous || r.undo !== false)) ||
     !r.from ||
     !otherUnit(r.from) ||
     !requireEnabledCurrencies(r.enabled).includes(otherUnit(r.from)) ||
@@ -97,7 +100,7 @@ export async function stageRialReview(db: SQLiteTx, s: Snapshot, previous: numbe
        AND e.server_acked_at IS NULL AND e.event_sig_b64 IS NOT NULL AND e.signer_device_pubkey IS NOT NULL
        AND t.relationship_id=e.relationship_id AND t.disputed_at IS NULL AND t.is_settled=0
        AND t.amount_afn=json_extract(e.payload_json,'$.amount_afn') AND t.type=json_extract(e.payload_json,'$.type')
-       AND t.is_deleted=0 AND t.deleted_at IS NULL AND t.currency=? AND rel.archived_at IS NULL
+       AND t.is_deleted=0 AND t.deleted_at IS NULL AND t.currency=json_extract(e.payload_json,'$.currency') AND rel.archived_at IS NULL
        AND NOT EXISTS (SELECT 1 FROM tally_media_outbox WHERE vault_id=e.vault_id AND entry_id=t.id)
        AND NOT EXISTS (SELECT 1 FROM credit_admission_intents WHERE event_id=e.event_id)
        AND NOT EXISTS (SELECT 1 FROM book_inventory WHERE vault_id=e.vault_id AND id=t.id)
@@ -106,9 +109,9 @@ export async function stageRialReview(db: SQLiteTx, s: Snapshot, previous: numbe
     v,
     account,
     getInstallIdSync(),
-    r.from,
   );
   if (!drafts.length) return;
+  const keep: string[] = [];
   const known = new Set(s.entries.map((e) => e.id));
   const people = new Map(s.relationships.map((p) => [p.id, p]));
   for (const row of drafts) {
@@ -134,6 +137,7 @@ export async function stageRialReview(db: SQLiteTx, s: Snapshot, previous: numbe
       ).valid
     )
       throw hold();
+    const convert = !skipped && p.currency === r.from;
     const rel = people.get(row.relationship_id);
     const next = replacement(row.event_id);
     // Never infer non-acceptance from an amount. A deleted or amended row,
@@ -149,7 +153,7 @@ export async function stageRialReview(db: SQLiteTx, s: Snapshot, previous: numbe
       s.events.some((e) => e.target_id === row.target_id || e.target_id === next.entryId) ||
       p.entry_id !== row.target_id ||
       p.relationship_id !== row.relationship_id ||
-      p.currency !== r.from ||
+      !isValidCurrencyCode(p.currency) ||
       !["debt", "payment"].includes(p.type) ||
       !isValidEntryDate(p.occurred_at_ms) ||
       !isValidEntryDate(p.recorded_at_ms) ||
@@ -171,7 +175,7 @@ export async function stageRialReview(db: SQLiteTx, s: Snapshot, previous: numbe
         (e) =>
           e.event_type === "entry_settled" &&
           e.relationship_id === row.relationship_id &&
-          r.periods?.[e.event_id] === otherUnit(p.currency) &&
+          (r.periods?.[e.event_id] ?? e.payload.currency) === (convert ? otherUnit(p.currency) : p.currency) &&
           Number(e.payload.settled_at_ms) >= p.recorded_at_ms,
       )
     )
@@ -179,6 +183,13 @@ export async function stageRialReview(db: SQLiteTx, s: Snapshot, previous: numbe
     let minor: number, converted: number;
     try {
       minor = toMinorUnits(p.amount_afn);
+      // Unchanged tallies keep their IDs, signatures and original outbox
+      // slots. Exempt only these validated IDs during this one seed.
+      if (!convert) {
+        if (minor <= 0) throw hold();
+        keep.push(row.event_id);
+        continue;
+      }
       converted = scaleMinor(p.currency, minor);
       if (converted <= 0) throw hold();
     } catch {
@@ -217,6 +228,7 @@ export async function stageRialReview(db: SQLiteTx, s: Snapshot, previous: numbe
       draft.id,
     );
   }
+  return keep;
 }
 
 function check(v: string, account: string | null): asserts account is string {
