@@ -8,10 +8,16 @@ import { convertMilli, originalFactor, unitSuggestions } from "../../lib/invento
 import { fromMinorUnits } from "../../lib/money";
 import {
   growLadder,
+  insertUnit,
   ladderSizes,
-  shrinkLadder,
+  likelyName,
+  misfit,
+  nameChoices,
+  removeUnit,
   stepHeld,
   suggestedSizePrice,
+  writeStep,
+  type LadderUnit,
   type SizeLadder,
 } from "../../lib/size-ladder";
 import {
@@ -41,6 +47,8 @@ import {
 } from "./parts";
 
 const NOTHING: ReadonlySet<string> = new Set();
+/** More than a product can have. */
+const MOST = 12;
 
 /** One line is one sentence: «1 کارتن = 6 پتنوس». Nobody meets a factor here. */
 export function SizeSetup({
@@ -84,27 +92,29 @@ export function SizeSetup({
   const [naming, setNaming] = useState<string | null>(null);
   const sizes = ladderSizes(ladder, product);
   const names = ladder.units.map((unit) => unit.name.trim());
-  const free = unitSuggestions[locale].filter((name) => !names.includes(name));
   const last = ladder.units.length - 1;
+  const twice = names.some((name, i) => name && names.indexOf(name) !== i);
   const asked = ladder.steps.findIndex((step, i) => !step.trim() && names[i] && names[i + 1]);
+  const wrong = misfit(ladder, held);
   const large = fontScale > LARGE_TEXT;
+  const free = nameChoices(names, unitSuggestions[locale]);
   const rename = (id: string, name: string) =>
     onChange({
       ...ladder,
       units: ladder.units.map((unit) => (unit.id === id ? { ...unit, name } : unit)),
     });
-  const grow = (end: "smaller" | "bigger") => {
-    // The next smaller word is the likely one: carton, tray, box, piece.
-    const order = unitSuggestions[locale] as readonly string[];
-    const at = order.indexOf(names[end === "smaller" ? last : 0]);
-    const likely =
-      end === "smaller"
-        ? (free.find((name) => order.indexOf(name) > at) ?? "")
-        : ([...free].reverse().find((name) => order.indexOf(name) < at) ?? "");
-    const id = newId();
-    onChange(growLadder(ladder, end, { id, name: likely, price: "" }));
-    setNaming(id);
+  /** A new unit comes in with its names open, the likely one already chosen. */
+  const add = (above: string | undefined, below: string | undefined, step?: number) => {
+    const name = likelyName(above, below, names, unitSuggestions[locale]);
+    const unit = { id: newId(), name, price: "" };
+    onChange(
+      step === undefined
+        ? growLadder(ladder, above ? "smaller" : "bigger", unit)
+        : insertUnit(ladder, step, unit),
+    );
+    setNaming(unit.id);
   };
+  const more = ladder.units.length + ladder.retired.length < MOST;
   // The last extra size may go again as long as nothing was sold in it.
   const least = product.sizes ? 1 : 2;
   const complete = !!sizes && sizes.length >= least && !uneven;
@@ -127,108 +137,124 @@ export function SizeSetup({
         </View>
 
         <View style={s.ladder}>
-          {!!names[0] && (
-            <Add label={say(locale, "bigger", { unit: names[0] })} onPress={() => grow("bigger")} />
+          {more && !!names[0] && (
+            <Add
+              label={say(locale, "bigger", { unit: names[0] })}
+              onPress={() => add(undefined, names[0])}
+            />
           )}
           {ladder.steps.map((step, i) => {
-            const small = ladder.units[i + 1];
-            // The original unit keeps its name, so the other one of the pair is named.
-            const named = small.name === product.unit ? ladder.units[i] : small;
-            const end = i === last - 1 ? "smaller" : i === 0 ? "bigger" : null;
-            const gone = end === "smaller" ? small : ladder.units[i];
-            const own = gone.name === product.unit;
+            const [big, small] = [ladder.units[i], ladder.units[i + 1]];
+            // Every unit is named and removed in one place: the largest one in the first
+            // line, any other where it is counted. The original unit stays as it is.
+            const top = i === 0 && big.id !== ladder.original;
+            const mine = [...(top ? [big] : []), ...(small.id !== ladder.original ? [small] : [])];
+            const named = mine.find((unit) => unit.id === naming);
             const fixed = stepHeld(ladder, held, i);
-            // Without the smallest one, all that was counted in it would be wrong.
-            const removable = end && !own && (end === "bigger" || !held.size);
+            const loose = !!big.within || !!small.within;
+            const name = (unit: LadderUnit) => (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={c.unitName}
+                accessibilityValue={{ text: unit.name }}
+                accessibilityState={{ expanded: naming === unit.id }}
+                onPress={() => setNaming(naming === unit.id ? null : unit.id)}
+                style={({ pressed }) => [
+                  s.unit,
+                  p.grow,
+                  row,
+                  large && s.ownLine,
+                  pressed && p.pressed,
+                ]}
+              >
+                <Text numberOfLines={1} style={[s.unitText, p.grow, dir]}>
+                  {unit.name || c.unitName}
+                </Text>
+                <Ionicons name="chevron-down" size={16} color={colors.textSubtle} />
+              </Pressable>
+            );
+            const remove = (unit: LadderUnit) => {
+              const at = ladder.units.indexOf(unit);
+              // Without the smallest one, all that was counted in it would be wrong.
+              if (at === last && held.size) return null;
+              const saved = held.has(unit.id)
+                ? product.sizes?.find((size) => size.id === unit.id)
+                : undefined;
+              return (
+                <IconButton
+                  name="close"
+                  label={say(locale, "removeUnit", { unit: unit.name || c.unitName })}
+                  color={colors.textSubtle}
+                  onPress={() => onChange(removeUnit(ladder, at, saved))}
+                />
+              );
+            };
+            const one = (
+              <Text style={[s.one, dir]}>
+                {countDigits(1)}
+                {!top && <Text style={s.oneUnit}>{" " + (big.name || "…")}</Text>}
+              </Text>
+            );
+            const count = (
+              <>
+                <Text style={s.equals}>=</Text>
+                {fixed && !loose ? (
+                  <Text style={s.fixedCount}>{countDigits(step)}</Text>
+                ) : (
+                  <CalculatorTextInput
+                    value={step}
+                    onChangeText={(value) => onChange(writeStep(ladder, held, i, value))}
+                    accessibilityLabel={`${c.howMany} ${small.name}`}
+                    calculatorPrecision={0}
+                    keyboardType="number-pad"
+                    maxLength={7}
+                    placeholder="0"
+                    placeholderTextColor={colors.textMuted}
+                    selectTextOnFocus
+                    style={[LTR_INPUT, s.count, middle(step, 60, fontScale)]}
+                  />
+                )}
+              </>
+            );
             return (
               <View key={small.id} style={s.step}>
+                {/* Two names and their buttons don't fit beside each other. */}
+                {mine.length > 1 && (
+                  <View style={[s.equation, row]}>
+                    {one}
+                    {name(big)}
+                    {remove(big)}
+                  </View>
+                )}
                 <View style={[s.equation, row, large && s.wraps]}>
-                  <Text style={[s.one, dir]}>
-                    {countDigits(1) + " "}
-                    <Text style={s.oneUnit}>{ladder.units[i].name || "…"}</Text>
-                  </Text>
-                  <Text style={s.equals}>=</Text>
-                  {fixed ? (
-                    <Text style={s.fixedCount}>{countDigits(step)}</Text>
+                  {mine.length < 2 && one}
+                  {mine.length < 2 && top && name(big)}
+                  {count}
+                  {small.id === ladder.original ? (
+                    <Text style={[s.oneUnit, !top && p.grow, dir]}>{small.name}</Text>
                   ) : (
-                    <CalculatorTextInput
-                      value={step}
-                      onChangeText={(value) =>
-                        onChange({
-                          ...ladder,
-                          steps: ladder.steps.map((old, at) => (at === i ? value : old)),
-                        })
-                      }
-                      accessibilityLabel={`${c.howMany} ${small.name}`}
-                      calculatorPrecision={0}
-                      keyboardType="number-pad"
-                      maxLength={7}
-                      placeholder="0"
-                      placeholderTextColor={colors.textMuted}
-                      selectTextOnFocus
-                      style={[LTR_INPUT, s.count, middle(step, 60, fontScale)]}
-                    />
+                    name(small)
                   )}
-                  {small.name === product.unit ? (
-                    <Text style={[s.oneUnit, p.grow, dir]}>{small.name}</Text>
-                  ) : (
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel={c.unitName}
-                      accessibilityValue={{ text: small.name }}
-                      accessibilityState={{ expanded: naming === small.id }}
-                      onPress={() => setNaming(naming === small.id ? null : small.id)}
-                      style={({ pressed }) => [
-                        s.unit,
-                        p.grow,
-                        row,
-                        large && s.ownLine,
-                        pressed && p.pressed,
-                      ]}
-                    >
-                      <Text numberOfLines={1} style={[s.unitText, p.grow, dir]}>
-                        {small.name || c.unitName}
-                      </Text>
-                      <Ionicons name="chevron-down" size={16} color={colors.textSubtle} />
-                    </Pressable>
-                  )}
-                  {removable ? (
-                    <IconButton
-                      name="close"
-                      label={say(locale, "removeUnit", { unit: gone.name })}
-                      color={colors.textSubtle}
-                      onPress={() =>
-                        onChange(
-                          shrinkLadder(
-                            ladder,
-                            end,
-                            held.has(gone.id)
-                              ? product.sizes?.find((size) => size.id === gone.id)
-                              : undefined,
-                          ),
-                        )
-                      }
-                    />
-                  ) : null}
+                  {mine.length > 0 && remove(mine[mine.length - 1])}
                 </View>
-                {naming === named.id && (
+                {named && (
                   <View style={[s.names, row]}>
-                    {free.map((name) => (
+                    {free.map((choice) => (
                       <Pressable
-                        key={name}
+                        key={choice}
                         accessibilityRole="button"
                         onPress={() => {
-                          rename(named.id, name);
+                          rename(named.id, choice);
                           setNaming(null);
                         }}
                         style={({ pressed }) => [s.name, pressed && p.pressed]}
                       >
-                        <Text style={p.body}>{name}</Text>
+                        <Text style={p.body}>{choice}</Text>
                       </Pressable>
                     ))}
                     <TextInput
                       value={named.name}
-                      onChangeText={(name) => rename(named.id, name)}
+                      onChangeText={(value) => rename(named.id, value)}
                       accessibilityLabel={c.unitName}
                       placeholder={c.unitName}
                       placeholderTextColor={colors.textMuted}
@@ -237,13 +263,20 @@ export function SizeSetup({
                     />
                   </View>
                 )}
+                {/* What was counted already holds one new unit at a time. */}
+                {more && !!names[i] && !!names[i + 1] && !(fixed && loose) && (
+                  <Add
+                    label={say(locale, "between", { big: names[i], small: names[i + 1] })}
+                    onPress={() => add(names[i], names[i + 1], i)}
+                  />
+                )}
               </View>
             );
           })}
-          {!held.size && !!names[last] && (
+          {more && !held.size && !!names[last] && (
             <Add
               label={say(locale, "smaller", { unit: names[last] })}
-              onPress={() => grow("smaller")}
+              onPress={() => add(names[last], undefined)}
             />
           )}
           {held.size > 0 && <Text style={[p.small, dir, s.counted]}>{c.counted}</Text>}
@@ -283,7 +316,7 @@ export function SizeSetup({
               {ladder.units.map((unit) => (
                 <View key={unit.id} style={[s.price, row]}>
                   <Text style={[p.body, p.grow, dir]}>{unit.name}</Text>
-                  {unit.name === product.unit ? (
+                  {unit.id === ladder.original ? (
                     <Text style={[p.amount, s.fixedPrice]}>
                       {product.price_minor ? moneyText(product.price_minor) : c.noPrice}
                     </Text>
@@ -317,12 +350,22 @@ export function SizeSetup({
           // The question stands where its answer will stand.
           ladder.steps.length > 0 && (
             <View style={[s.result, s.question]} accessibilityLiveRegion="polite">
-              <Text style={[asked >= 0 ? s.sentence : p.body, dir]}>
-                {asked >= 0
-                  ? howManyText(locale, names[asked], names[asked + 1])
-                  : names.includes("")
-                    ? c.nameIt
-                    : c.unfinished}
+              <Text style={[asked >= 0 && !twice && wrong < 0 ? s.sentence : p.body, dir]}>
+                {twice
+                  ? c.sameName
+                  : wrong >= 0
+                    ? say(locale, "misfit", {
+                        sentence: `${countOf(locale, names[wrong - 1], 1000)} = ${countOf(
+                          locale,
+                          names[wrong + 1],
+                          Number(ladder.units[wrong].within!.count) * 1000,
+                        )}`,
+                      })
+                    : asked >= 0
+                      ? howManyText(locale, names[asked], names[asked + 1])
+                      : names.includes("")
+                        ? c.nameIt
+                        : c.unfinished}
               </Text>
             </View>
           )

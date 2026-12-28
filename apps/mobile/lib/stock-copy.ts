@@ -137,6 +137,21 @@ const words = {
   original: ["واحد اصلی", "Original unit", "اصلي واحد"],
   smaller: ["واحد خردتر از {unit}", "Smaller than {unit}", "تر {unit} کوچنی واحد"],
   bigger: ["واحد کلان‌تر از {unit}", "Bigger than {unit}", "تر {unit} لوی واحد"],
+  between: [
+    "واحد بین {big} و {small}",
+    "Between {big} and {small}",
+    "د {big} او {small} ترمنځ واحد",
+  ],
+  sameName: [
+    "هر واحد باید نام جدا داشته باشد.",
+    "Each size needs its own name.",
+    "هر واحد باید بېل نوم ولري.",
+  ],
+  misfit: [
+    "{sentence} است. با این تعداد پوره نمی‌شود.",
+    "{sentence}, and this number doesn’t fit into it.",
+    "{sentence} دی. په دې شمېر نه پوره کېږي.",
+  ],
   nameIt: ["نام واحد را انتخاب کنید.", "Choose a name for the size.", "د واحد نوم وټاکئ."],
   removeUnit: ["حذف {unit}", "Remove {unit}", "{unit} لرې کول"],
   stockThen: ["موجودی شما: {count}", "Your stock: {count}", "ستاسو زېرمه: {count}"],

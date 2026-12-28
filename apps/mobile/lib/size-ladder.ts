@@ -12,8 +12,18 @@ import { fromMinorUnits } from "./money";
 
 // What somebody fills in to set up sizes: the units from large to small, and how
 // many of the next one each of them holds. Factors are only worked out here.
-export type LadderUnit = { id: string; name: string; price: string };
+export type LadderUnit = {
+  id: string;
+  name: string;
+  price: string;
+  /** It was put between two others. `count` is how many of the unit below the one above
+   *  it holds, so one of the two new numbers gives the other. `led` is the step that
+   *  somebody wrote: the one above this unit or the one below it. */
+  within?: { count: string; led?: "above" | "below" };
+};
 export type SizeLadder = {
+  /** The unit the product began with. Its name and price belong to the product. */
+  original: string;
   units: LadderUnit[];
   /** steps[i]: how many units[i + 1] are in one units[i]. */
   steps: string[];
@@ -24,9 +34,17 @@ type Goods = Pick<Product, "unit" | "sizes" | "price_minor" | "cost_minor">;
 
 export function openLadder(product: Goods, newId: () => string): SizeLadder {
   const active = (product.sizes ?? []).filter((size) => !size.retired).reverse();
-  if (!active.length)
-    return { units: [{ id: newId(), name: product.unit, price: "" }], steps: [], retired: [] };
+  if (!active.length) {
+    const id = newId();
+    return {
+      original: id,
+      units: [{ id, name: product.unit, price: "" }],
+      steps: [],
+      retired: [],
+    };
+  }
   return {
+    original: active.find((size) => size.name === product.unit)!.id,
     units: active.map(({ id, name, price_minor }) => ({
       id,
       name,
@@ -75,20 +93,123 @@ export function growLadder(
     : { ...ladder, units: [unit, ...ladder.units], steps: ["", ...ladder.steps] };
 }
 
-/** Only the ends can go: a unit in the middle is what its neighbours count in. A size
- *  that stands on old bills is kept as `retired`, so that they can still be read. */
-export function shrinkLadder(
-  ladder: SizeLadder,
-  end: "smaller" | "bigger",
-  retired?: InventorySize,
-): SizeLadder {
-  const cut = <T>(items: T[]) => (end === "smaller" ? items.slice(0, -1) : items.slice(1));
+/** The names to choose from, for goods by weight with their own two first. */
+export function nameChoices(names: readonly string[], order: readonly string[]): string[] {
+  const weights = names.flatMap((name) => byWeight[name]?.name ?? []);
+  return [...new Set([...weights, ...order])].filter((name) => !names.includes(name));
+}
+
+/** The word somebody most likely means for a new unit. `above` is missing for one on top,
+ *  `below` for one at the bottom. `order` is large to small: carton, tray, box, piece. */
+export function likelyName(
+  above: string | undefined,
+  below: string | undefined,
+  taken: readonly string[],
+  order: readonly string[],
+): string {
+  const weight = byWeight[above ?? below ?? ""];
+  if (weight || byWeight[below ?? ""]) {
+    const fits = weight && !(above && below) && weight.end === (above ? "smaller" : "bigger");
+    return fits && !taken.includes(weight.name) ? weight.name : "";
+  }
+  const from = above ? order.indexOf(above) : -1;
+  const at = below ? order.indexOf(below) : -1;
+  const to = at < 0 ? order.length : at;
+  const free = order.filter((name, i) => i > from && i < to && !taken.includes(name));
+  return (above && !below ? free.at(-1) : free[0]) ?? "";
+}
+
+const whole = (text: string) => {
+  const typed = toAsciiDigits(text.trim());
+  return /^\d{1,7}$/.test(typed) && Number(typed) > 0 ? Number(typed) : undefined;
+};
+const put = <T>(items: readonly T[], at: number, gone: number, ...added: T[]) => [
+  ...items.slice(0, at),
+  ...added,
+  ...items.slice(at + gone),
+];
+/** This unit no longer stands between the same two. */
+const apart = ({ within: _, ...unit }: LadderUnit): LadderUnit => unit;
+
+/** Puts a new unit between units[step] and units[step + 1]. */
+export function insertUnit(ladder: SizeLadder, step: number, unit: LadderUnit): SizeLadder {
+  const count = ladder.steps[step];
   return {
-    units: cut(ladder.units),
-    steps: cut(ladder.steps),
+    ...ladder,
+    units: put(
+      ladder.units,
+      step,
+      2,
+      apart(ladder.units[step]),
+      { ...unit, ...(whole(count) && { within: { count } }) },
+      apart(ladder.units[step + 1]),
+    ),
+    steps: put(ladder.steps, step, 1, "", ""),
+  };
+}
+
+/** Takes one unit away. Its neighbours then count in each other: a carton of 6 trays of
+ *  30 becomes a carton of 180. A size that stands on old bills is kept as `retired`, so
+ *  that they can still be read. */
+export function removeUnit(ladder: SizeLadder, at: number, retired?: InventorySize): SizeLadder {
+  const { units, steps } = ladder;
+  const [above, below] = [whole(steps[at - 1] ?? ""), whole(steps[at] ?? "")];
+  const joined = units[at].within?.count ?? (above && below ? String(above * below) : "");
+  /** The neighbour now stands between a wider pair, or at an end. */
+  const beside = (unit: LadderUnit, more?: number) => {
+    const count = more && whole(unit.within?.count ?? "");
+    return count
+      ? { ...unit, within: { ...unit.within, count: String(count * more) } }
+      : apart(unit);
+  };
+  const end = at === 0 || at === units.length - 1;
+  return {
+    ...ladder,
+    units: units.flatMap((unit, i) =>
+      i === at
+        ? []
+        : i === at - 1
+          ? beside(unit, below)
+          : i === at + 1
+            ? beside(unit, above)
+            : unit,
+    ),
+    steps: end ? put(steps, Math.max(0, at - 1), 1) : put(steps, at - 1, 2, joined),
     retired: retired ? [...ladder.retired, { ...retired, retired: true }] : ladder.retired,
   };
 }
+
+/** Writes how many units[step + 1] are in one units[step]. Next to a unit that was put
+ *  between two others the second number follows from it, until somebody writes that one
+ *  too. What stock was counted in stays, so there the second one always follows. */
+export function writeStep(
+  ladder: SizeLadder,
+  held: ReadonlySet<string>,
+  step: number,
+  value: string,
+): SizeLadder {
+  const steps = put(ladder.steps, step, 1, value);
+  const led = ladder.units[step + 1].within ? "above" : "below";
+  const at = led === "above" ? step + 1 : step;
+  const unit = ladder.units[at];
+  if (!unit.within) return { ...ladder, steps };
+  if (unit.within.led && unit.within.led !== led && !stepHeld(ladder, held, at - 1))
+    return { ...ladder, units: put(ladder.units, at, 1, apart(unit)), steps };
+  const other = whole(unit.within.count)! / (whole(value) ?? Infinity);
+  steps[led === "above" ? at : at - 1] = Number.isInteger(other) && other > 1 ? String(other) : "";
+  const next = { ...unit, within: { ...unit.within, led } as const };
+  return { ...ladder, units: put(ladder.units, at, 1, next), steps };
+}
+
+/** The unit whose new number doesn't fit into what its neighbour already holds. */
+export const misfit = (ladder: SizeLadder, held: ReadonlySet<string>) =>
+  ladder.units.findIndex(
+    ({ within }, i) =>
+      !!within?.led &&
+      stepHeld(ladder, held, i - 1) &&
+      !!ladder.steps[within.led === "above" ? i - 1 : i].trim() &&
+      !ladder.steps[within.led === "above" ? i : i - 1],
+  );
 
 /** The saved sizes that stock was counted in. How much they hold can't change any more. */
 export function heldSizes(

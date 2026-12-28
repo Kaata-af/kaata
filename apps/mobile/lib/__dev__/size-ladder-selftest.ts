@@ -4,10 +4,13 @@ import type { Product } from "../inventory-model";
 import { validateSizes } from "../inventory-units";
 import {
   growLadder,
+  insertUnit,
   heldSizes,
   ladderSizes,
+  likelyName,
+  nameChoices,
   openLadder,
-  shrinkLadder,
+  removeUnit,
   startLadder,
   stepHeld,
   suggestedSizePrice,
@@ -91,7 +94,7 @@ const again = openLadder({ ...eggs, sizes }, randomUUID);
 assert.deepEqual(again.steps, ["6", "30"]);
 assert.deepEqual(ladderSizes(again, eggs), sizes);
 assert.deepEqual(
-  shrinkLadder(again, "smaller").units.map((u) => u.name),
+  removeUnit(again, 2).units.map((u) => u.name),
   ["کارتن", "پتنوس"],
 );
 
@@ -141,7 +144,7 @@ larger.steps[0] = "10";
 assert.equal(ladderSizes(larger, sized)?.at(-1)?.factor, 1800);
 // Taking a sold size away keeps it for the old bills.
 const wide: Product = { ...sized, unit: "دانه", opening_milli: 0 };
-const without = shrinkLadder(openLadder(wide, randomUUID), "bigger", wide.sizes![2]);
+const without = removeUnit(openLadder(wide, randomUUID), 0, wide.sizes![2]);
 assert.deepEqual(
   ladderSizes(without, wide)?.map((s) => [s.name, s.retired]),
   [
@@ -150,6 +153,44 @@ assert.deepEqual(
     ["کارتن", true],
   ],
 );
+// One in the middle goes too. Its neighbours keep what they hold, and so do old bills.
+const middle = removeUnit(openLadder(wide, randomUUID), 1, wide.sizes![1]);
+assert.deepEqual(middle.steps, ["180"]);
+assert.deepEqual(
+  ladderSizes(middle, wide)?.map((s) => [s.name, s.factor, s.retired]),
+  [
+    ["دانه", 1, undefined],
+    ["کارتن", 180, undefined],
+    ["پتنوس", 30, true],
+  ],
+);
+// A saved unit goes while a new one stands beside it: the carton still holds 180.
+const beside = removeUnit(insertUnit(openLadder(wide, randomUUID), 0, unit("قطی")), 2);
+assert.deepEqual([beside.steps, beside.units[1].within], [["", ""], { count: "180" }]);
+
+// The likely name for a new unit, from large to small.
+const order = ["کارتن", "پتنوس", "قطی", "دانه"];
+const likely = (above: string | undefined, below: string | undefined, ...taken: string[]) =>
+  likelyName(above, below, taken, order);
+assert.equal(likely("کارتن", "دانه"), "پتنوس");
+assert.equal(likely("کارتن", "دانه", "پتنوس"), "قطی");
+assert.equal(likely("پتنوس", "دانه"), "قطی");
+assert.equal(likely(undefined, "قطی"), "کارتن", "a pack comes in cartons, not in trays");
+assert.equal(likely(undefined, "بوتل"), "کارتن");
+assert.equal(likely("بوتل", undefined), "دانه", "nothing larger below a bottle");
+assert.equal(likely(undefined, "کارتن"), "", "nobody knows what comes above a carton");
+assert.equal(likely("دانه", undefined), "");
+assert.equal(likely("بوجی", undefined), "کیلو");
+assert.equal(likely(undefined, "کیلو"), "بوجی");
+for (const [above, below] of [
+  ["بوجی", "کیلو"],
+  ["کارتن", "کیلو"],
+  ["کیلو", undefined],
+  [undefined, "بوجی"],
+])
+  assert.equal(likely(above, below), "", `${above} ${below}`);
+assert.deepEqual(nameChoices(["کارتن", "دانه"], order), ["پتنوس", "قطی"]);
+assert.deepEqual(nameChoices(["کیلو"], order), ["بوجی", ...order]);
 
 // 2.5 cartons are 15 trays of a carton of 6, and no whole number of a carton of 7.
 const half = (step: string) => {
