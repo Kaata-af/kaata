@@ -272,8 +272,60 @@ async function exercise() {
     }
     return;
   }
-  if (mode === "offline" || mode === "push" || mode === "peer") {
+  // Phone A goes offline after sharing a signed tally. Phone B goes online
+  // before A receives the switch. Use the actual peer storage and projection
+  // boundaries without assuming the two phones share a key or a database.
+  const nearby = path.join(process.argv[3], "..", "nearby.json");
+  if (mode === "sender") {
     await form();
+    const r = one("SELECT * FROM event_log WHERE origin='local' AND server_acked_at IS NULL");
+    fs.writeFileSync(
+      nearby,
+      JSON.stringify({
+        event_id: r.event_id,
+        event_type: r.event_type,
+        vault_id: r.vault_id,
+        target_id: r.target_id,
+        relationship_id: r.relationship_id,
+        device_id: r.device_id,
+        author_seq: r.author_seq,
+        actor_account_id: r.actor_account_id,
+        schema_version: r.payload_schema,
+        event_sig_b64: r.event_sig_b64,
+        signer_device_pubkey: r.signer_device_pubkey,
+        payload: JSON.parse(r.payload_json),
+        hlc: { pms: r.hlc_physical_ms, l: r.hlc_logical, did: r.hlc_device_id },
+      }),
+    );
+    return;
+  }
+  if (mode === "offline" || mode === "push" || mode === "peer") {
+    if (mode === "peer") {
+      const wire = JSON.parse(fs.readFileSync(nearby, "utf8"));
+      const event = {
+        ...wire,
+        author_user_id_local_only: "",
+        origin: "remote",
+        payload_schema: wire.schema_version,
+      };
+      assert.notEqual(installId, event.device_id);
+      assert.ok(
+        lib("event-sig").verifyEventSignature(
+          event,
+          event.event_sig_b64,
+          event.signer_device_pubkey,
+        ).valid,
+      );
+      await db.withTransactionAsync(async () => {
+        assert.ok(await lib("projection/ingest-row").ingestRowInTx(db, event, Date.now(), null));
+        await lib("projection/entries").applyEntryCreated(db, event);
+        await db.runAsync("UPDATE event_log SET applied_at=1 WHERE event_id=?", event.event_id);
+      });
+      assert.equal(
+        one("SELECT amount_afn FROM entries WHERE id=?", event.target_id).amount_afn,
+        125,
+      );
+    } else await form();
     if (mode === "offline") {
       const { kind, amount_minor, currency, date, category, note, payment_method, bill } =
         confirmed("book_transactions");
@@ -292,10 +344,6 @@ async function exercise() {
           "UPDATE book_cashbook SET account_id=?,pending=json_set(confirmed,'$.counted_minor',14000)",
         )
         .run(page.account);
-    }
-    if (mode === "peer") {
-      // A remote mesh row is already applied but its author has not pushed.
-      sql.exec("UPDATE event_log SET origin='remote' WHERE server_acked_at IS NULL");
     }
     const before = () =>
       sql
@@ -316,10 +364,9 @@ async function exercise() {
     page = read("switched");
     if (mode === "peer" && released) {
       await pull();
-      console.log(
-        "peer left in switched book",
-        one("SELECT count(*) n FROM entries WHERE is_deleted=0 AND currency='IRR'").n,
-      );
+      const left = one("SELECT count(*) n FROM entries WHERE is_deleted=0 AND currency='IRR'").n;
+      assert.equal(left, 1);
+      console.log("peer left in switched book", left);
       return;
     }
     await assert.rejects(pull(), /rial_local_work_pending/);
@@ -481,6 +528,7 @@ function suite() {
       "offline",
       "push",
       "form",
+      "sender",
       "peer",
       "kill",
       "resume",

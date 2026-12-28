@@ -52,7 +52,7 @@ class MeshDb private constructor(private val db: SQLiteDatabase) {
 
   /** Peer frontiers cannot prove a matching switch snapshot. */
   fun requirePeerBook(vaultId: String) {
-    db.rawQuery("SELECT 1 FROM app_meta WHERE key=?", arrayOf("rial_version:" + vaultId)).use {
+    db.rawQuery("SELECT 1 FROM app_meta WHERE key IN (?,?)", arrayOf("rial_version:" + vaultId, "rial_hold:" + vaultId)).use {
       if (it.moveToFirst()) throw MeshHandshake.HandshakeError("Sync this converted book through the server")
     }
   }
