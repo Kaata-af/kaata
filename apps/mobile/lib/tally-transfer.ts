@@ -57,6 +57,7 @@ export async function reviewTallyTransfer(
   return { from, to, draft, after, warning };
 }
 
+/** Only for the question before saving. It names customers by number, so it is never saved or sent. */
 export function transferDescription({ draft, from, to, after, warning }: TallyReview) {
   const copy = transferCopy[draft.locale];
   const unit = getCurrencyUnitForLocale(draft.fromCurrency, draft.locale);
@@ -70,7 +71,7 @@ export function transferDescription({ draft, from, to, after, warning }: TallyRe
           ltrIsolate(formatAmount(Math.abs(balance)) + " " + unit);
     return (
       verb + " · " + bidiIsolate(account.name) + " " +
-      customerReference({ id: account.id, phone: account.phone }, codes) + "\n" + result
+      customerReference(account, codes) + "\n" + result
     );
   };
   return [

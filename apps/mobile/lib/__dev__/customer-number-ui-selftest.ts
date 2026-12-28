@@ -415,7 +415,8 @@ async function exercise(folder: string) {
     after: { from: 0, to: 0 }, warning: false,
     draft: { locale: "en", fromCurrency: "AFN", fromAmount: 10 },
   });
-  assert.doesNotMatch(description, /#25|#26/, "Keep private numbers out of transfer text");
+  assert.match(bare(description), /#25[^]*#26/, "Two customers with one name are told apart");
+  assert.doesNotMatch(description, /No phone number/);
   const { PersonRow } = page("components/PersonRow");
   const inList = (over: object, showReference = false, codes?: ReadonlySet<string>) => {
     screen = show(PersonRow.type, {
