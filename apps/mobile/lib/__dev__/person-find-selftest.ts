@@ -530,6 +530,7 @@ const sharedMocks: Record<string, any> = {
   },
 };
 const libMocks: Record<string, any> = {
+  "account-deletion-backup": { phoneOnlyWork: async () => ({ count: 0 }) },
   "people-search": {
     usePeopleSearch: (query: string, enabled: boolean) => {
       directoryQuery = query;
