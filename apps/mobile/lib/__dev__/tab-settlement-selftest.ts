@@ -199,6 +199,7 @@ function harness(options: Options = {}) {
         return result;
       },
     },
+    "../undo-new-customer": { freeNewCustomer: forbiddenWrite },
     "./db": {
       getTabLink: async (id: string) => {
         trace.push("link");
