@@ -34,7 +34,7 @@ func captureRialPhone(t *testing.T, f *webUsageFixture, stage string) {
 	}
 	data := map[string]any{"web": view, "account": f.accountID}
 	base := "/v1/vaults/" + v + "/"
-	for _, path := range []string{"/v1/sync/pull?vault_id=" + v, "/v1/sync/snapshot?vault_id=" + v, base + "inventory", base + "transactions", base + "cashbook", base + "hawalas?notes="} {
+	for _, path := range []string{"/v1/sync/pull?vault_id=" + v + "&limit=1000", "/v1/sync/snapshot?vault_id=" + v, base + "inventory", base + "transactions", base + "cashbook", base + "hawalas?notes="} {
 		req := httptest.NewRequest("GET", path, nil)
 		req.Header.Set("Authorization", "Bearer "+f.token)
 		for _, key := range []string{"Rial-Toman", "Currencies", "Entry-Currency-Edit", "Balance-Exchange", "Tab-Group", "Inventory-Units"} {

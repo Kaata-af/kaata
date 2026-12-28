@@ -80,7 +80,10 @@ func TestRialGateUnswitched(t *testing.T) {
 	}
 }
 
-func TestRialBookPostgres(t *testing.T) {
+func TestRialBookPostgres(t *testing.T) { exerciseRialBook(t, false) }
+func TestRialLongHistory(t *testing.T)  { exerciseRialBook(t, true) }
+
+func exerciseRialBook(t *testing.T, long bool) {
 	f := newWebUsageFixture(t)
 	ctx := t.Context()
 	v := f.vaultID
@@ -161,6 +164,50 @@ func TestRialBookPostgres(t *testing.T) {
 	submit := func(ev PushEvent, undo bool) error {
 		_, err := f.svc.rialSwitch(ctx, v, f.accountID, f.deviceID, "IRR", undo, 270, &ev)
 		return err
+	}
+	if long {
+		// A web owner with an Android install, more than one ordinary pull
+		// page of signed history and balanced payments across many dates.
+		for batch := 0; batch < 6; batch++ {
+			var history []PushEvent
+			for i := 0; i < 50; i++ {
+				kind := []string{"debt", "payment"}[i%2]
+				row := creditEntry(f.m1Fixture, rel, kind, "1.20")
+				row.Payload = json.RawMessage(`{"currency":"IRR","entry_id":"` + *row.TargetID + `","relationship_id":"` + rel + `","type":"` + kind + `","amount_afn":1.20,"occurred_at_ms":` + jsonNumber(1712345678000+int64(batch*50+i)*86400000) + `}`)
+				history = append(history, f.signed(t, row, f.key))
+			}
+			requireAccepted(t, f.push(t, history...), len(history))
+		}
+		phone := uuid.NewString()
+		exec("INSERT INTO installs(install_id,account_id,app_version,platform) SELECT $2,$3,'3.3.2','android' FROM vaults WHERE vault_id=$1", phone, f.accountID)
+		var cursor int64
+		if err := f.pool.QueryRow(ctx, "SELECT max(server_seq) FROM events WHERE vault_id=$1", v).Scan(&cursor); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.svc.observeRialPhone(ctx, v, f.accountID, phone, cursor, false); err != nil {
+			t.Fatal(err)
+		}
+		if !preview(false).PhonesClosed {
+			t.Fatal("rollout must default to closed")
+		}
+		f.svc.EnableRialPhones(true)
+		if err := generateSnapshotForVault(ctx, f.pool, snapshotCandidate{vaultID: v}); err != nil {
+			t.Fatal(err)
+		}
+		captureRialPhone(t, f, "long-initial")
+		p := preview(false)
+		if len(p.Phones) != 1 || p.Phones[0].Status != "ready" || len(p.Blocks) > 0 || p.Before["collect"] != "12500" {
+			t.Fatal("long preview", p.Blocks)
+		}
+		if err := submit(sign(p), false); err != nil {
+			t.Fatal(err)
+		}
+		snapshot, err := f.svc.LatestSnapshot(ctx, v)
+		if err != nil || len(snapshot.Entries) != 302 {
+			t.Fatal("long snapshot", err)
+		}
+		captureRialPhone(t, f, "long-switched")
+		return
 	}
 	if err := generateSnapshotForVault(ctx, f.pool, snapshotCandidate{vaultID: v}); err != nil {
 		t.Fatal(err)

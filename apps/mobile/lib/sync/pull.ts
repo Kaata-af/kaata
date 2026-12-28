@@ -13,7 +13,7 @@
 
 import { getBackendUrl } from "../api";
 import { currencyRequestHeaders } from "../currency-sync";
-import { assertRialSnapshot, hasRialWork, switchSequence } from "../rial-restore";
+import { assertRialSnapshot, hasRialWork, hasWaitingReview, switchSequence } from "../rial-restore";
 import { needsHawalaRecovery, recoverHawalaTallies } from "../hawala-recovery";
 import { syncCustomerNumbersHistory, syncPersonNotesHistory, syncTallyNotesHistory } from "../person-note-sync";
 import { applyForCurrentSession, captureCurrentSession, type SessionSnapshot } from "../auth";
@@ -368,7 +368,7 @@ async function fetchOnePage(
   const currencyHeaders = await currencyRequestHeaders(await getDb(), vaultId);
   // Never let a failed readiness check interfere with ordinary pulls.
   const waiting = await applyEventMutex.runExclusive(async () =>
-    hasRialWork(await getDb(),vaultId)).catch(() => true);
+    await hasRialWork(await getDb(),vaultId) || await hasWaitingReview(await getDb(),vaultId)).catch(() => true);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), PULL_TIMEOUT_MS);
 

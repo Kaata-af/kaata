@@ -1,0 +1,351 @@
+import { applyForCurrentSession, captureCurrentSession } from "./auth";
+import {
+  getActiveVaultIdSyncMaybe,
+  getAppMetaInTx,
+  getDb,
+  getInstallIdSync,
+  getSessionAccountIdSync,
+  isLimitedVault,
+  setAppMetaInTx,
+  type SQLiteTx,
+} from "./db-tx";
+import { isRecurringTallyId } from "./entry-correction-ids";
+import { readCurrentTallyNoteRole } from "./tally-note-policy";
+import { isValidEntryDate } from "./entry-date";
+import { fromMinorUnits, toMinorUnits } from "./money";
+import { otherUnit, scaleMinor } from "./rial-toman";
+import { requireEnabledCurrencies } from "./currency-settings";
+import type { Snapshot } from "./restore";
+import { uuidv5 } from "./uuid-v5";
+
+type Draft = {
+  id: string;
+  entry: string;
+  relationship: string;
+  name: string;
+  minor: number;
+  direction: "debt" | "payment";
+  note: string | null;
+  date: number;
+  recorded: number;
+  from: string;
+  converted: number;
+  version: number;
+  answered: boolean;
+};
+type Source = {
+  event_id: string;
+  target_id: string;
+  relationship_id: string;
+  payload_json: string;
+  name: string;
+  person: string;
+  recorded: number;
+  event_sig_b64: string;
+};
+const prefix = (v: string, account: string) =>
+  "rial_review:" + v + ":" + account + ":" + getInstallIdSync() + ":";
+const replacement = (id: string) => ({
+  entryId: uuidv5(id, "rial:entry"),
+  eventId: uuidv5(id, "rial:event"),
+});
+const hold = () => new Error("rial_local_work_pending");
+
+// Called only inside the seed transaction. If any other work remains, the
+// caller rolls everything back, including the archived original and review.
+export async function stageRialReview(db: SQLiteTx, s: Snapshot, previous: number) {
+  const r = s.rial!,
+    v = s.vault.id,
+    account = getSessionAccountIdSync();
+  if (
+    !account ||
+    r.previous !== previous ||
+    r.undo !== false ||
+    !r.from ||
+    !otherUnit(r.from) ||
+    !requireEnabledCurrencies(r.enabled).includes(otherUnit(r.from)) ||
+    (await import("./sync/push")).pushingBook(v)
+  )
+    return;
+  const drafts = await db.getAllAsync<Source>(
+    `SELECT e.event_id,e.target_id,e.relationship_id,e.payload_json,u.display_name name,
+            u.id person,e.hlc_physical_ms recorded,e.event_sig_b64
+       FROM event_log e JOIN entries t ON t.vault_id=e.vault_id AND t.id=e.target_id AND t.current_event_id=e.event_id
+       JOIN relationships rel ON rel.id=e.relationship_id AND rel.vault_id=e.vault_id
+       JOIN users u ON u.id=rel.user_b_id
+      WHERE e.vault_id=? AND e.actor_account_id=? AND e.device_id=? AND e.origin='local'
+       AND e.event_type='entry_created' AND e.applied_at IS NOT NULL AND e.rejected_at IS NULL
+       AND e.server_acked_at IS NULL AND e.event_sig_b64 IS NOT NULL AND e.signer_device_pubkey IS NOT NULL
+       AND t.is_deleted=0 AND t.deleted_at IS NULL AND t.currency=? AND rel.archived_at IS NULL
+       AND NOT EXISTS (SELECT 1 FROM tally_media_outbox WHERE vault_id=e.vault_id AND entry_id=t.id)
+       AND NOT EXISTS (SELECT 1 FROM credit_admission_intents WHERE event_id=e.event_id)
+       AND NOT EXISTS (SELECT 1 FROM book_inventory WHERE vault_id=e.vault_id AND id=t.id)
+       AND NOT EXISTS (SELECT 1 FROM book_cashbook WHERE vault_id=e.vault_id AND id=t.id)
+       AND NOT EXISTS (SELECT 1 FROM tab_links WHERE vault_id=e.vault_id AND relationship_id=e.relationship_id)`,
+    v,
+    account,
+    getInstallIdSync(),
+    r.from,
+  );
+  if (!drafts.length) return;
+  const known = new Set(s.entries.map((e) => e.id));
+  const people = new Map(s.relationships.map((p) => [p.id, p]));
+  for (const row of drafts) {
+    const p = JSON.parse(row.payload_json);
+    const rel = people.get(row.relationship_id);
+    const next = replacement(row.event_id);
+    // Never infer non-acceptance from an amount. A deleted or amended row,
+    // restored copy, attached receipt or incomplete chain needs review.
+    if (
+      !rel ||
+      rel.archived_at != null ||
+      rel.user_b_id !== row.person ||
+      !row.event_sig_b64 ||
+      known.has(row.target_id) ||
+      known.has(next.entryId) ||
+      isRecurringTallyId(row.event_id) ||
+      s.events.some((e) => e.target_id === row.target_id || e.target_id === next.entryId) ||
+      p.entry_id !== row.target_id ||
+      p.relationship_id !== row.relationship_id ||
+      p.currency !== r.from ||
+      !["debt", "payment"].includes(p.type) ||
+      !isValidEntryDate(p.occurred_at_ms) ||
+      !isValidEntryDate(p.recorded_at_ms) ||
+      (p.note !== null && typeof p.note !== "string") ||
+      Object.keys(p).some(
+        (k) =>
+          ![
+            "entry_id",
+            "relationship_id",
+            "type",
+            "amount_afn",
+            "note",
+            "currency",
+            "occurred_at_ms",
+            "recorded_at_ms",
+          ].includes(k),
+      ) ||
+      (s.settlement_events ?? []).some(
+        (e) =>
+          e.event_type === "entry_settled" &&
+          e.relationship_id === row.relationship_id &&
+          r.periods?.[e.event_id] === otherUnit(p.currency) &&
+          Number(e.payload.settled_at_ms) >= p.recorded_at_ms,
+      )
+    )
+      throw hold();
+    let minor: number, converted: number;
+    try {
+      minor = toMinorUnits(p.amount_afn);
+      converted = scaleMinor(p.currency, minor);
+      if (converted <= 0) throw hold();
+    } catch {
+      throw hold();
+    }
+    const draft: Draft = {
+      id: row.event_id,
+      entry: row.target_id,
+      relationship: row.relationship_id,
+      name: row.name,
+      minor,
+      converted,
+      version: r.version,
+      from: r.from,
+      direction: p.type,
+      note: p.note,
+      date: p.occurred_at_ms,
+      recorded: p.recorded_at_ms,
+      answered: false,
+    };
+    const key = prefix(v, account) + draft.id;
+    if (await getAppMetaInTx(db, key)) throw hold();
+    await setAppMetaInTx(db, key, JSON.stringify(draft));
+    // Suppress retries using the ordinary terminal outbox state. Leave the
+    // complete original envelope and signature intact as evidence.
+    await db.runAsync(
+      "UPDATE event_log SET rejected_at=?,last_reject_reason='book_changed' WHERE vault_id=? AND event_id=?",
+      Date.now(),
+      v,
+      draft.id,
+    );
+    await db.runAsync(
+      "DELETE FROM entries WHERE vault_id=? AND id=? AND current_event_id=?",
+      v,
+      draft.entry,
+      draft.id,
+    );
+  }
+}
+
+function check(v: string, account: string | null): asserts account is string {
+  if (
+    !account ||
+    getSessionAccountIdSync() !== account ||
+    v !== getActiveVaultIdSyncMaybe() ||
+    isLimitedVault(v)
+  )
+    throw hold();
+}
+
+export type HeldItem = {
+  kind: "tally" | "bill" | "cash" | "hawala" | "stock" | "other";
+  name: string;
+  unit?: string;
+  minor?: number;
+};
+async function heldItems(db: SQLiteTx, v: string, account: string): Promise<HeldItem[]> {
+  const lines: HeldItem[] = [];
+  const events = await db.getAllAsync<{ name: string | null; kind: string; payload: string }>(
+    `SELECT u.display_name name,e.event_type kind,e.payload_json payload FROM event_log e
+       LEFT JOIN relationships r ON r.vault_id=e.vault_id AND r.id=e.relationship_id
+       LEFT JOIN users u ON u.id=r.user_b_id
+     WHERE e.vault_id=? AND e.rejected_at IS NULL AND e.tombstone_reason IS NULL
+       AND e.server_acked_at IS NULL AND (e.actor_account_id=? OR e.origin='remote')`,
+    v,
+    account,
+  );
+  for (const e of events) {
+    const data = JSON.parse(e.payload);
+    if (e.kind === "entry_created" && typeof data.amount_afn === "number")
+      lines.push({
+        kind: "tally",
+        name: e.name ?? "",
+        unit: data.currency,
+        minor: toMinorUnits(data.amount_afn),
+      });
+    else lines.push({ kind: "other", name: e.name ?? "" });
+  }
+  const stores = await db.getAllAsync<{ kind: HeldItem["kind"]; data: string }>(
+    `SELECT 'bill' kind,pending data FROM book_transactions WHERE vault_id=? AND account_id=? AND pending IS NOT NULL
+     UNION ALL SELECT 'cash',pending FROM book_cashbook WHERE vault_id=? AND account_id=? AND pending IS NOT NULL
+     UNION ALL SELECT 'stock',pending FROM book_inventory WHERE vault_id=? AND account_id=? AND pending IS NOT NULL
+     UNION ALL SELECT 'hawala',input FROM hawala_outbox WHERE vault_id=? AND account_id=?`,
+    v,
+    account,
+    v,
+    account,
+    v,
+    account,
+    v,
+    account,
+  );
+  for (const { kind, data } of stores) {
+    const row = JSON.parse(data);
+    const day = kind === "cash" && row.kind === "day";
+    const name = day
+      ? row.id.slice(4)
+      : row.bill?.customer ||
+        row.name ||
+        row.category ||
+        (row.number ? "#" + row.number + " · " + (row.recipient?.name ?? "") : "");
+    lines.push({
+      kind,
+      name,
+      unit: day ? row.id.slice(0, 3) : (row.currency ?? row.from_currency),
+      minor: day
+        ? (row.counted_minor ?? row.opening_minor)
+        : (row.amount_minor ?? row.price_minor ?? row.from_minor),
+    });
+  }
+  return lines;
+}
+
+export async function dismissRialNotice(v: string, notice: string) {
+  const session = await captureCurrentSession();
+  await applyForCurrentSession(session, async () => {
+    const { applyEventMutex } = await import("./projection");
+    await applyEventMutex.runExclusive(async () => {
+      check(v, session.accountId);
+      await (
+        await getDb()
+      ).runAsync("DELETE FROM app_meta WHERE key=? AND value=?", "rial_notice:" + v, notice);
+    });
+  });
+}
+
+export async function readRialReview(v: string) {
+  const session = await captureCurrentSession();
+  return applyForCurrentSession(session, async () => {
+    const db = await getDb();
+    check(v, session.accountId);
+    if (!(await readCurrentTallyNoteRole(db, v, session.accountId))) throw hold();
+    const rows = await db.getAllAsync<{ value: string }>(
+      "SELECT value FROM app_meta WHERE key GLOB ? ORDER BY key",
+      prefix(v, session.accountId) + "*",
+    );
+    const drafts: Draft[] = rows.map((row) => JSON.parse(row.value));
+    const status = await getAppMetaInTx(db, "rial_hold:" + v);
+    const notice = await getAppMetaInTx(db, "rial_notice:" + v);
+    const held = status ? await heldItems(db, v, session.accountId) : [];
+    const version = await getAppMetaInTx(db, "rial_version:" + v);
+    return {
+      status,
+      notice,
+      held,
+      version,
+      waiting: drafts.filter((d) => !d.answered),
+      answered: drafts.filter((d) => d.answered),
+    };
+  });
+}
+
+// Each save and its answer share a transaction. Retrying the whole page
+// after a crash skips committed rows and uses the same IDs for the rest.
+export async function postRialReview(v: string, seen: Draft[]) {
+  const session = await captureCurrentSession();
+  const { appendEntryCreated } = await import("./event-log");
+  for (const draft of seen) {
+    await applyForCurrentSession(session, async () => {
+      check(v, session.accountId);
+      const key = prefix(v, session.accountId) + draft.id;
+      const raw = await getAppMetaInTx(await getDb(), key);
+      if (!raw) throw hold();
+      const stored: Draft = JSON.parse(raw);
+      if (stored.answered) return;
+      if (raw !== JSON.stringify(draft) || draft.converted !== scaleMinor(draft.from, draft.minor))
+        throw hold();
+      const currency = otherUnit(draft.from);
+      const guard = () => check(v, session.accountId);
+      await appendEntryCreated({
+        relationshipId: draft.relationship,
+        type: draft.direction,
+        note: draft.note,
+        currency,
+        amountAfn: fromMinorUnits(draft.converted),
+        occurredAtMs: draft.date,
+        guard,
+        preflight: async (tx) => {
+          guard();
+          const role = await readCurrentTallyNoteRole(tx, v, session.accountId);
+          if (
+            !role ||
+            role === "viewer" ||
+            (await getAppMetaInTx(tx, "vault_restore:" + v)) ||
+            (await getAppMetaInTx(tx, "rial_hold:" + v)) ||
+            (await getAppMetaInTx(tx, key)) !== raw ||
+            (await getAppMetaInTx(tx, "rial_version:" + v)) !== String(draft.version) ||
+            !(await tx.getFirstAsync(
+              `SELECT 1 FROM relationships WHERE id=? AND vault_id=? AND archived_at IS NULL
+              AND NOT EXISTS(SELECT 1 FROM settlements WHERE vault_id=? AND relationship_id=? AND currency=? AND settled_at_ms>=?)`,
+              draft.relationship,
+              v,
+              v,
+              draft.relationship,
+              currency,
+              draft.recorded,
+            ))
+          )
+            throw hold();
+        },
+        occurrence: {
+          ...replacement(draft.id),
+          target: "private",
+          onPosted: async (tx) => {
+            guard();
+            await setAppMetaInTx(tx, key, JSON.stringify({ ...draft, answered: true }));
+          },
+        },
+      });
+    });
+  }
+}

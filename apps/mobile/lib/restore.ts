@@ -402,7 +402,26 @@ export async function restoreFromSnapshot(
     // Serialize the complete seed, including the populated-book check. A sweep
     // starting a nested transaction on the shared handle can roll back ours.
     const alreadyPopulated = await applyEventMutex.runExclusive(() => seedSnapshot(snapshot, opts));
-    return await restoreFromSnapshotInner(snapshot, opts, alreadyPopulated);
+    const result=await restoreFromSnapshotInner(snapshot, opts, alreadyPopulated);
+    if(snapshot.rial && !alreadyPopulated && snapshot.rial.from){
+      const {emitLedgerApplied}=await import("./ledger-events");
+      emitLedgerApplied(snapshot.vault.id,"remote","rial_toman_switched");
+      const {notifyTransactions}=await import("./transaction-sync");
+      notifyTransactions(snapshot.vault.id,"refresh");
+    }
+    return result;
+  } catch(error) {
+    if(snapshot.rial?.from && error instanceof Error && error.message==="rial_local_work_pending"){
+      const v=snapshot.vault.id;
+      await applyEventMutex.runExclusive(async ()=>{
+        const db=await getDb();
+        if(Number(await getAppMetaInTx(db,"rial_version:"+v)??0)<snapshot.rial!.version)
+          await setAppMetaInTx(db,"rial_hold:"+v,snapshot.rial!.version+":"+snapshot.rial!.from);
+      });
+      const {emitLedgerApplied}=await import("./ledger-events");
+      emitLedgerApplied(v,"remote","rial_hold");
+    }
+    throw error;
   } finally {
     try {
       await applyEventMutex.runExclusive(async () => clearCreditAlertRestoreLatches(await getDb()));

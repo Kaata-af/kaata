@@ -4,6 +4,9 @@ import { requireEnabledCurrencies } from "./currency-settings";
 import { isValidCurrencyCode } from "./currency-scope";
 
 export type RialSnapshot = {
+  from?: string;
+  previous?: number;
+  undo?: boolean;
   version: number;
   enabled: string;
   people: Record<string, string>;
@@ -32,6 +35,10 @@ export function assertRialSnapshot(s: Snapshot, minimum = 0) {
   const markers = new Set((s.settlement_events ?? []).map(e => e.event_id));
   for (const id of Object.keys(r.periods ?? {}))
     if (!markers.has(id)) throw new Error("missing_rial_period");
+}
+
+export async function hasWaitingReview(db:SQLiteTx,v:string){
+  return !!await db.getFirstAsync("SELECT 1 FROM app_meta WHERE key GLOB ? AND json_extract(value,'$.answered')=0","rial_review:"+v+":*");
 }
 
 export async function hasRialWork(db: SQLiteTx, v: string, through=Number.MAX_SAFE_INTEGER) {
@@ -69,6 +76,11 @@ export async function beginRialSeed(db: SQLiteTx, s: Snapshot): Promise<boolean>
     );
     if (!interrupted) return false;
   }
+  if (previous !== s.rial.version && await hasWaitingReview(db,v)) throw new Error("rial_local_work_pending");
+  if (s.rial.from && previous !== s.rial.version && await hasRialWork(db,v,s.snapshot_server_seq)) {
+    const { stageRialReview } = await import("./rial-review");
+    await stageRialReview(db,s,previous);
+  }
   const unsafe = await hasRialWork(db,v,s.snapshot_server_seq);
   if (unsafe) throw new Error("rial_local_work_pending");
   // Secondary stores pull independently. Their former keys (especially cash
@@ -103,6 +115,9 @@ export async function finishRialSeed(db: SQLiteTx, s: Snapshot) {
   if (!r) return;
   const v = s.vault.id;
   const choice = s.vault.default_entry_currency ?? s.vault.currency;
+  await db.runAsync("DELETE FROM app_meta WHERE key=?", "rial_hold:" + v);
+  if (r.from && (r.from==="IRT"||r.from==="IRR"))
+    await db.runAsync("INSERT OR REPLACE INTO app_meta(key,value) VALUES(?,?)","rial_notice:"+v,r.version+":"+r.from);
   for (const [key, value] of [["currency", s.vault.currency],
     ["enabled_currencies", r.enabled], ["default_entry_currency", choice]]) {
     await db.runAsync(

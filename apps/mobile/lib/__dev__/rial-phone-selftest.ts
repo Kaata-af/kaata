@@ -14,7 +14,9 @@ const mode = process.argv[2];
 const released = process.env.RIAL_RELEASE_PROBE === "1";
 async function exercise() {
   const { installId } = await startApp(process.argv[3]);
-  let page = read("initial");
+  const prefix = mode === "long" ? "long-" : "";
+  let page = read(prefix + "initial");
+  let delaying = false;
   const v = page.web.vault_id;
   const person = page.web.people[0].user_id;
   const one = (q: string, ...args: unknown[]): any => sql.prepare(q).get(...args);
@@ -43,6 +45,13 @@ async function exercise() {
   });
   phone.server = async (_, p, init) => {
     if (p === "/v1/sync/capabilities") return { multi_currency: true };
+    if (delaying && p.endsWith("/transactions")) {
+      const old = page[p];
+      delaying = false;
+      start();
+      await paused;
+      return old;
+    }
     if (p === "/v1/sync/push") {
       assert.equal(new Headers(init.headers).get("X-Kaata-Book-Version"), null);
       start();
@@ -55,9 +64,13 @@ async function exercise() {
         one("SELECT last_pulled_server_seq AS n FROM sync_state WHERE vault_id=?", v)?.n ?? 0;
       return { ...wire, events: wire.events.filter((e: any) => e.server_seq > cursor) };
     }
-    if (!released && p.startsWith("/v1/vaults/") && page.web.rial_version &&
-        new Headers(init.headers).get("X-Kaata-Book-Version") !== String(page.web.rial_version))
-      return Response.json({error_code:"book_changed"},{status:409});
+    if (
+      !released &&
+      p.startsWith("/v1/vaults/") &&
+      page.web.rial_version &&
+      new Headers(init.headers).get("X-Kaata-Book-Version") !== String(page.web.rial_version)
+    )
+      return Response.json({ error_code: "book_changed" }, { status: 409 });
     if (p.endsWith("/hawala-settings")) return { revision: 0 };
     return page[p];
   };
@@ -113,23 +126,79 @@ async function exercise() {
       .prepare("INSERT INTO customer_reminders VALUES(?,?,?,?,?,'{}',123,1,1,'UTC')")
       .run(randomUUID(), page.account, installId, v, person);
   }
+  if (mode === "reissue" || mode === "fraction" || mode === "twice") {
+    await form();
+    if (mode === "fraction")
+      await lib("db").createEntryDetailed(person, "debt", 1.23, null, {
+        session,
+        vaultId: v,
+        currency: "IRR",
+      });
+    else await form();
+    const signed = () =>
+      sql
+        .prepare(
+          "SELECT event_id,payload_json,event_sig_b64 FROM event_log WHERE origin='local' AND json_extract(payload_json,'$.currency')='IRR' ORDER BY event_id",
+        )
+        .all();
+    const originals = signed();
+    assert.equal(originals.length, 2);
+    page = read(mode === "twice" ? "undo" : "switched");
+    if (mode !== "reissue") {
+      await assert.rejects(pull(), /rial_local_work_pending/);
+      assert.equal(current(), "IRR");
+      assert.deepEqual(signed(), originals);
+      return;
+    }
+    await pull();
+    const review = lib("rial-review");
+    const rows = await review.readRialReview(v);
+    assert.equal(rows.waiting.length, 2);
+    assert.equal(rows.waiting[0].minor, 12500);
+    assert.equal(rows.waiting[0].converted, 1250);
+    assert.equal(one("SELECT count(*) n FROM entries WHERE is_deleted=0").n, 1);
+    await review.postRialReview(v, rows.waiting);
+    await review.postRialReview(v, rows.waiting);
+    assert.deepEqual(signed(), originals);
+    assert.equal((await review.readRialReview(v)).answered.length, 2);
+    assert.equal(
+      one("SELECT count(*) n FROM entries WHERE amount_afn=12.5 AND currency='IRT'").n,
+      3,
+    );
+    assert.equal(
+      one(
+        "SELECT count(*) n FROM event_log WHERE origin='local' AND server_acked_at IS NULL AND rejected_at IS NULL",
+      ).n,
+      2,
+    );
+    return;
+  }
   if (mode === "receipt" || mode === "conflict") {
-    const row = page["/v1/sync/pull"].events.find((e:any)=>e.event_type==="entry_created" && e.event_sig_b64);
+    const row = page["/v1/sync/pull"].events.find(
+      (e: any) => e.event_type === "entry_created" && e.event_sig_b64,
+    );
     assert.ok(row?.event_sig_b64);
     const ingest = lib("projection/ingest-row");
-    await ingest.ingestRowInTx(db,ingest.mapPulledWireToEvent(row,v),Date.now(),null);
-    sql.prepare("UPDATE event_log SET applied_at=1,origin='local' WHERE event_id=?").run(row.event_id);
-    if(mode==="conflict") sql.prepare("UPDATE event_log SET event_sig_b64='different' WHERE event_id=?").run(row.event_id);
+    await ingest.ingestRowInTx(db, ingest.mapPulledWireToEvent(row, v), Date.now(), null);
+    sql
+      .prepare("UPDATE event_log SET applied_at=1,origin='local' WHERE event_id=?")
+      .run(row.event_id);
+    if (mode === "conflict")
+      sql
+        .prepare("UPDATE event_log SET event_sig_b64='different' WHERE event_id=?")
+        .run(row.event_id);
     sql.exec("UPDATE sync_state SET last_pulled_server_seq=1");
-    page=read("switched");
-    if(mode==="conflict"){
-      await assert.rejects(pull(),/rial_local_work_pending/);
-      assert.equal(current(),"IRR");
+    page = read("switched");
+    if (mode === "conflict") {
+      await assert.rejects(pull(), /rial_local_work_pending/);
+      assert.equal(current(), "IRR");
     } else {
       await pull();
-      assert.ok(one("SELECT server_acked_at FROM event_log WHERE event_id=?",row.event_id).server_acked_at);
-      assert.equal(one("SELECT count(*) n FROM entries WHERE is_deleted=0").n,1);
-      assert.equal(one("SELECT count(*) n FROM app_meta WHERE key GLOB 'rial_review:*'").n,0);
+      assert.ok(
+        one("SELECT server_acked_at FROM event_log WHERE event_id=?", row.event_id).server_acked_at,
+      );
+      assert.equal(one("SELECT count(*) n FROM entries WHERE is_deleted=0").n, 1);
+      assert.equal(one("SELECT count(*) n FROM app_meta WHERE key GLOB 'rial_review:*'").n, 0);
     }
     return;
   }
@@ -148,7 +217,11 @@ async function exercise() {
         payment_method,
         bill,
       });
-      sql.exec("UPDATE book_cashbook SET pending=json_set(confirmed,'$.counted_minor',14000)");
+      sql
+        .prepare(
+          "UPDATE book_cashbook SET account_id=?,pending=json_set(confirmed,'$.counted_minor',14000)",
+        )
+        .run(page.account);
     }
     if (mode === "peer") {
       // A remote mesh row is already applied but its author has not pushed.
@@ -183,7 +256,39 @@ async function exercise() {
     release();
     if (push) await assert.rejects(push, /409/);
     assert.deepEqual(before(), work);
+    if (!released) {
+      const result = await lib("rial-review").readRialReview(v);
+      assert.ok(result.status);
+      if (mode === "offline") {
+        assert.equal(result.held.find((r: any) => r.kind === "bill")?.minor, 1300);
+        assert.equal(result.held.find((r: any) => r.kind === "cash")?.minor, 14000);
+      }
+    }
     assert.equal(current(), "IRR");
+    if (!released) {
+      await assert.rejects(form(), /book_changed/);
+      if (push) {
+        await pull();
+        const recovered = await lib("rial-review").readRialReview(v);
+        assert.equal(recovered.status, null);
+        assert.equal(recovered.waiting.length, 1);
+        assert.equal(current(), "IRT");
+      }
+    }
+    return;
+  }
+  if (mode === "delayed") {
+    delaying = true;
+    sql.exec("DELETE FROM app_meta WHERE key GLOB 'book_*cursor:*'");
+    const before = secondary();
+    await Promise.race([sending,before.then(()=>{ throw Error("no delayed request") })]);
+    page = read("switched");
+    await pull();
+    release();
+    await assert.rejects(before, /book_changed/);
+    assert.equal(one("SELECT count(*) n FROM book_transactions").n, 0);
+    await secondary();
+    assert.equal(confirmed("book_transactions").currency, "IRT");
     return;
   }
   if (mode === "behind") {
@@ -199,16 +304,18 @@ async function exercise() {
     };
   }
   for (const stage of ["switched", "undo", "again", "reverse"]) {
-    page = read(stage);
+    if (mode === "long" && stage !== "switched") break;
+    page = read(prefix + stage);
+    if (mode === "long") assert.equal(page.web.entries.length,302);
     if (stage === "switched" && mode === "online" && released) {
       await secondary();
       assert.equal(current(), "IRR");
       assert.equal(confirmed("book_transactions").currency, "IRT");
       console.log("mixed before pull");
     }
-    if (stage==="switched" && mode==="online" && !released) {
-      await assert.rejects(secondary(),/book_changed/);
-      assert.equal(confirmed("book_transactions").currency,"IRR");
+    if (stage === "switched" && mode === "online" && !released) {
+      await assert.rejects(secondary(), /book_changed/);
+      assert.equal(confirmed("book_transactions").currency, "IRR");
     }
     await pull();
     const unit = page.web.currency;
@@ -264,10 +371,19 @@ async function exercise() {
         one("SELECT value FROM app_meta WHERE key LIKE 'recurring_plan:%'").value,
       );
       assert.equal(plan.paused, !released);
+      if (!released) {
+        const review = lib("rial-review");
+        const change = await review.readRialReview(v);
+        assert.ok(change.notice.endsWith(":IRR"));
+        await review.dismissRialNotice(v, change.notice);
+        assert.equal((await review.readRialReview(v)).notice, null);
+      }
       assert.equal(plan.schedule.amountMinor, 12500);
-      if (!released) await assert.rejects(
-        lib("recurring-store").setRecurringPaused(plan.id, false), /currency_disabled/,
-      );
+      if (!released)
+        await assert.rejects(
+          lib("recurring-store").setRecurringPaused(plan.id, false),
+          /currency_disabled/,
+        );
       if (mode === "form") {
         if (released) {
           await form();
@@ -284,7 +400,17 @@ async function exercise() {
 function suite() {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), "kaata-rial-"));
   try {
-    for (const name of ["online", "behind", "offline", "push", "form", "peer", "kill", "resume", ...(released ? [] : ["receipt","conflict"])]) {
+    for (const name of [
+      "online",
+      "behind",
+      "offline",
+      "push",
+      "form",
+      "peer",
+      "kill",
+      "resume",
+      ...(released ? [] : ["receipt", "conflict", "reissue", "fraction", "twice", "delayed", "long"]),
+    ]) {
       const child = spawnSync(
         process.execPath,
         [...process.execArgv, __filename, name, path.join(base, name === "resume" ? "kill" : name)],
