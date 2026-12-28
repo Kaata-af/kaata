@@ -671,6 +671,27 @@ async function openBill() {
     ui.render();
   };
 
+  // A rate typed with the exchange board off belongs only to this bill.
+  const rate = () => all().find(({ type }) => type === "RateField")?.props;
+  sale.put(oil);
+  sale.currency("USD");
+  ui.render();
+  assert.ok(rate(), "ask for a manual rate even when exchange rates are off");
+  assert.equal(rate()!.rate ?? "", "");
+  assert.equal(sale.priced.items[0].price, "");
+  rate()!.onChange("60");
+  ui.render();
+  assert.equal(sale.priced.items[0].price, "2");
+  sale.empty();
+  ui.render();
+  sale.put(oil);
+  sale.currency("USD");
+  ui.render();
+  assert.equal(rate()!.rate ?? "", "");
+  assert.equal(sale.priced.items[0].price, "");
+  sale.empty();
+  ui.render();
+
   // Another phone changes the price while the bill lies open. It says so, once.
   sale.put(oil);
   ui.render();

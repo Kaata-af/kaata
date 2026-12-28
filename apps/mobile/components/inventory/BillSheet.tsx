@@ -204,9 +204,6 @@ export function BillSheet({
       .join("\n");
   const today = priced.date === transactionDay(Date.now());
   const foreign = billRateCurrencies(priced);
-  // A rate is only asked for in a kaata that uses exchange rates. Without them the
-  // list price stands under the line, and its price here is written by hand.
-  const asksRate = sale.ratesOn && foreign.length > 0;
   const choice = !!sale.choices && hasCurrencyChoice(priced.currency, sale.choices);
   return (
     <ProtectedModal
@@ -355,7 +352,7 @@ export function BillSheet({
                   onChange={sale.set}
                 />
               )}
-              {asksRate && (
+              {foreign.length > 0 && (
                 <View style={s.rates}>
                   <Text style={[p.hint, dir]}>{inventoryCopy[locale].exchangeRateHint}</Text>
                   {foreign.map((code) => (

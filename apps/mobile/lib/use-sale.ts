@@ -103,7 +103,7 @@ export function useSale(inventory?: Inventory, account: string | null = null) {
     "";
 
   // Today's middle rate, and only for a kaata that switched exchange rates on.
-  const { on: ratesOn, rates } = useRates();
+  const { rates } = useRates();
   const board = useRef<ExchangeRates | null>(null);
   const price = (from: SaleBill) => {
     const today = transactionDay(Date.now());
@@ -242,7 +242,6 @@ export function useSale(inventory?: Inventory, account: string | null = null) {
       const now = runningBill(key);
       if (now.repriced.length) keepRunningBill(key, now.sale);
     },
-    ratesOn,
     /** How many bills were saved here. The list starts fresh after each. */
     sold,
     save,
