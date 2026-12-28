@@ -34,13 +34,16 @@ function reportHtml(report: InventoryReportDocument, locale: LocaleCode, fontCss
         `<th scope="col" class="${numeric(i) ? "amount" : ""}">${escapeHtml(label)}</th>`,
     )
     .join("");
+  // Every cell reads in the direction of its own first letter: an amount with its code from
+  // left to right, «2 کارتن + 3 پتنوس» from right to left. The other way round, the 2 would
+  // stand behind the last word.
   const body = rows
     .map(
       (row) =>
         `<tr>${row
           .map(
             (value, i) =>
-              `<td class="${numeric(i) ? "amount" : ""}"><bdi dir="${numeric(i) ? "ltr" : "auto"}">${escapeHtml(value)}</bdi></td>`,
+              `<td class="${numeric(i) ? "amount" : ""}"><bdi>${escapeHtml(value)}</bdi></td>`,
           )
           .join("")}</tr>`,
     )
@@ -51,7 +54,7 @@ function reportHtml(report: InventoryReportDocument, locale: LocaleCode, fontCss
       const [label, amount] = line.split("   ");
       return amount === undefined
         ? `<div>${escapeHtml(line)}</div>`
-        : `<div>${escapeHtml(label)}   <bdi dir="ltr">${escapeHtml(amount)}</bdi></div>`;
+        : `<div>${escapeHtml(label)}   <bdi>${escapeHtml(amount)}</bdi></div>`;
     })
     .join("");
 

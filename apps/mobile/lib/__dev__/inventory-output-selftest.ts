@@ -147,9 +147,21 @@ async function main() {
   );
   assert.doesNotMatch(html, /<img|<script/);
   assert.match(html, /&lt;img src=&#39;x&#39; onerror=&quot;leak\(\)&quot;&gt;/);
-  assert.match(html, /جمع   <bdi dir="ltr">10 USD<\/bdi>/);
-  assert.match(html, /<bdi dir="ltr">2.5 بوجی<\/bdi>/);
-  assert.match(html, /<bdi dir="ltr">1,350 AFN<\/bdi>/);
+  assert.match(html, /جمع   <bdi>10 USD<\/bdi>/);
+  assert.match(html, /<bdi>2.5 بوجی<\/bdi>/);
+  assert.match(html, /<bdi>1,350 AFN<\/bdi>/);
+  // From left to right, a count in several sizes would lose its first number to the end.
+  const sizes = fixture({ locale: "fa" });
+  await sizes.run("pdf", {
+    kind: "value",
+    title: "ارزش موجودی",
+    subtitle: "",
+    columns: ["جنس", "مقدار", "قیمت خرید", "ارزش موجودی"],
+    rows: [["تخم مرغ", "2 کارتن + 3 پتنوس", "1,620 AFN / کارتن", "4,239 AFN"]],
+    totals: ["مقدار   2 کارتن + 3 پتنوس"],
+  });
+  assert.equal(sizes.options.html.match(/<bdi>2 کارتن \+ 3 پتنوس<\/bdi>/g).length, 2);
+  assert.doesNotMatch(sizes.options.html, /<bdi dir="ltr">/);
   for (const locale of ["fa", "ps"] as const) {
     await fixture({ locale }).run("pdf");
     const native = fixture({ locale });

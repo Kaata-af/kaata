@@ -3,7 +3,7 @@ import { getCurrencyUnitForLocale } from "./currency-catalog";
 import { inventoryCopy } from "./inventory-copy";
 import { formatQuantity, type Movement, type Product } from "./inventory-model";
 import { inventoryReportCopy } from "./inventory-report-copy";
-import { productsText, say } from "./stock-text";
+import { balanceText, productsText, say } from "./stock-text";
 import { productSearch, stockProblem } from "./inventory-view";
 import { formatCalendarDate, type Calendar, type DateLocale as LocaleCode } from "./jalali";
 import { addCatalogCost } from "./sale-cost";
@@ -148,7 +148,8 @@ export function buildInventoryReport({
       const value = addLine(sums, p.currency, p.on_hand_milli, p.cost_minor, originalFactor(p));
       rows.push([
         name(p),
-        units(p.on_hand_milli, p),
+        // «زیر صفر 6 دانه», as everywhere else. A minus changes its side with the language.
+        isBelowZero(p) ? balanceText(locale, p, p.on_hand_milli) : units(p.on_hand_milli, p),
         money(p.cost_minor || null, p.currency) + (p.sizes ? " / " + p.unit : ""),
         money(value, p.currency),
       ]);

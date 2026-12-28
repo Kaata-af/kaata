@@ -101,7 +101,7 @@ assert.deepEqual(values.rows.find(([key]) => key.startsWith(product.name))?.slic
   "180 AFN",
   "1,440 AFN",
 ]);
-assert.ok(values.rows.some((row) => row[1] === "-0.5 kg" && row[3] === "—"));
+assert.ok(values.rows.some((row) => plain(row[1]) === "Below zero 0.5\u00a0kg" && row[3] === "—"));
 // Where nothing is known there is no sum, and no dash that explains nothing.
 assert.deepEqual(buildInventoryReport({ ...input, kind: "value", products: [unknown] }).totals, []);
 assert.equal(
