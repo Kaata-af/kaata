@@ -36,7 +36,7 @@ const words = {
     back: "Convert all to Rial", undo: "Undo conversion", undoHint: "Undo is available until the next financial or settings change.",
     backHint: "All Toman amounts will change to Rial, including new entries.",
     saved: "Currency changed.", wait: "Checking…", retry: "Check again", failed: "The result is uncertain. Check again.",
-    blocked: "Review these items before converting.", phone: "This book has mobile or unknown devices. Wait for the phone update.",
+    blocked: "Review these items before converting.", phone: "This kaata is also used on a phone. You can convert it with the next app version.",
     webOnly: "After conversion, this kaata will open only on the web until the next app version.",
     checkFailed: "Couldn't check. Try again.", more: "more",
     shared: "This customer's shared account prevents conversion.",
@@ -103,7 +103,7 @@ export function RialPreviewDetails({ lang, preview, blocks, vault, undo }: {
       <p>{c.blocked}</p>
       <ul>{blocks.slice(0, blockerLimit).map(({id, reason}, i) => {
         const name = preview.names?.[id] ?? preview.names?.[id.split("/").slice(0,3).join("/")];
-        return <li key={i}>{id && id !== vault && <bdi>{name || id} · </bdi>}
+        return <li key={i}>{id && id !== vault && <><bdi>{name || id}</bdi>{" · "}</>}
           {c[reason as keyof typeof c] ?? c.proof}</li>;
       })}</ul>
       {blocks.length > blockerLimit && <p>{(blocks.length - blockerLimit).toLocaleString(lang)} {c.more}</p>}
