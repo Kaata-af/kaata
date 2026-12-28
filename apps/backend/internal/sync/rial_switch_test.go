@@ -99,6 +99,26 @@ func TestRialBookPostgres(t *testing.T) {
 	exec(`INSERT INTO installs(install_id,account_id,platform) SELECT gen_random_uuid(),$2,'web' FROM vaults WHERE vault_id=$1`, other)
 	exec("UPDATE vaults SET currency='IRR',default_entry_currency='IRR' WHERE vault_id=$1")
 	rel := seedCreditContact(t, f.m1Fixture)
+	group := uuid.NewString()
+	for _, item := range []struct{ kind, target, payload string }{
+		{EventGroupCreated, group, `{"name":"Group"}`},
+		{EventPersonGroupSet, rel, `{"group_id":"` + group + `"}`},
+		{EventPersonDefaultCurrencySet, rel, `{"currency":"IRR"}`},
+		{EventPersonNoteSet, rel, `{"note":"fixture"}`},
+	} {
+		ev := f.event(nil)
+		ev.EventType, ev.TargetID, ev.Payload = item.kind, &item.target, json.RawMessage(item.payload)
+		if item.target == rel {
+			ev.RelationshipID = &rel
+		}
+		requireAccepted(t, f.push(t, f.signed(t, ev, f.key)), 1)
+	}
+	removed := creditEntry(f.m1Fixture, rel, "debt", "1.23")
+	removed.Payload = json.RawMessage(`{"currency":"IRR","entry_id":"` + *removed.TargetID + `","relationship_id":"` + rel + `","type":"debt","amount_afn":1.23,"occurred_at_ms":1000}`)
+	requireAccepted(t, f.push(t, removed), 1)
+	del := f.event(nil)
+	del.EventType, del.TargetID, del.RelationshipID, del.Payload = EventEntryDeleted, removed.TargetID, &rel, json.RawMessage(`{}`)
+	requireAccepted(t, f.push(t, del), 1)
 	number := f.event(nil)
 	number.EventType, number.TargetID = EventVaultSettingSet, &v
 	number.Payload = settingEvent(v, numberPrefix+rel, privateNumber, HLC{}).Payload
@@ -119,7 +139,7 @@ func TestRialBookPostgres(t *testing.T) {
  VALUES($1,1,gen_random_uuid(),0,gen_random_uuid(),'sale',1300,'IRR','2026-11-01','','','cash',false,'{"customer":"Test","items":[{"name":"rice","qty_milli":2000,"unit_minor":700}],"paid_minor":1300,"discount_minor":100}')`)
 	exec(`INSERT INTO inventory_records(vault_id,revision,kind,id,base_revision,mutation_id,data) VALUES($1,next_inventory_revision($1),'product',gen_random_uuid(),0,gen_random_uuid(),
  '{"name":"eggs","sku":"","category":"","currency":"IRR","unit":"tray","price_minor":600,"cost_minor":300,"opening_milli":1000,"low_milli":0,"archived":false,"sizes":[{"name":"piece","id":"a25ffba4-40dc-49cb-b03e-1ef7574c321e","factor":1,"price_minor":20},{"name":"tray","id":"a25ffba4-40dc-49cb-b03e-1ef7574c321f","factor":30}]}')`)
-	exec(`INSERT INTO book_hawalas(vault_id,revision,id,data) VALUES($1,1,'a25ffba4-40dc-49cb-b03e-1ef7574c321e','{"id":"a25ffba4-40dc-49cb-b03e-1ef7574c321e","currency":"IRR","number":"H1","direction":"sent","amount_minor":900,"commission_minor":20,"commission_payer":"sender","occurred_at_ms":1712345678000}')`)
+	exec(`INSERT INTO book_hawalas(vault_id,revision,id,data) VALUES($1,1,'a25ffba4-40dc-49cb-b03e-1ef7574c321e','{"id":"a25ffba4-40dc-49cb-b03e-1ef7574c321e","currency":"IRR","number":"H1","sender":{"name":"A","phone":""},"recipient":{"name":"B","phone":""},"origin":"","district":"","destination":"Test","direction":"sent","amount_minor":900,"commission_minor":20,"commission_payer":"sender","occurred_at_ms":1712345678000}')`)
 	preview := func(undo bool) *rialPreview {
 		t.Helper()
 		got, err := f.svc.rialSwitch(ctx, v, f.accountID, f.deviceID, "IRR", undo, 270, nil)
@@ -142,6 +162,10 @@ func TestRialBookPostgres(t *testing.T) {
 		_, err := f.svc.rialSwitch(ctx, v, f.accountID, f.deviceID, "IRR", undo, 270, &ev)
 		return err
 	}
+	if err := generateSnapshotForVault(ctx, f.pool, snapshotCandidate{vaultID: v}); err != nil {
+		t.Fatal(err)
+	}
+	captureRialPhone(t, f, "initial")
 	p := preview(false)
 	if len(p.Blocks) > 0 || p.Before["collect"] != "12500" || p.After["expected/2026-11-01"] != "13300" {
 		t.Fatalf("preview %+v", p)
@@ -182,8 +206,13 @@ func TestRialBookPostgres(t *testing.T) {
 		len(snap.CustomerNumberEvents) != 1 || snap.CustomerNumberEvents[0].EventID != number.EventID {
 		t.Fatalf("customer number lost in Toman ledger or restore: %v %+v", err, converted)
 	}
-	if snap.Rial == nil || snap.Rial.Periods[settled.EventID] != "IRT" || len(snap.Entries) != 1 || snap.Entries[0].Currency != "IRT" || snap.Entries[0].AmountAFN.String() != "12.50" {
+	if snap.Rial == nil || snap.Rial.Periods[settled.EventID] != "IRT" || len(snap.Entries) != 2 {
 		t.Fatalf("bad snapshot %+v", snap)
+	}
+	for _, e := range snap.Entries {
+		if e.ID == *entry.TargetID && (e.Currency != "IRT" || e.AmountAFN.String() != "12.50") || e.ID == *removed.TargetID && (e.Currency != "IRR" || e.AmountAFN.String() != "1.23") {
+			t.Fatal("snapshot amounts")
+		}
 	}
 	var ok bool
 	if err := f.pool.QueryRow(ctx, `SELECT
@@ -243,6 +272,7 @@ func TestRialBookPostgres(t *testing.T) {
 			in.BaseRevision = row.Revision
 		}
 	}
+	captureRialPhone(t, f, "switched")
 	checkMark("IRT", 1250)
 	u := preview(true)
 	if !u.CanUndo || len(u.Blocks) > 0 {
@@ -255,6 +285,7 @@ func TestRialBookPostgres(t *testing.T) {
 	if err != nil || restored.Entries[*entry.TargetID].Currency != "IRR" || restored.Entries[*entry.TargetID].AmountAFN.String() != "125.00" {
 		t.Fatal(err, restored)
 	}
+	captureRialPhone(t, f, "undo")
 	checkMark("IRR", 12500)
 	next := preview(false)
 	payload, _ := json.Marshal(sign(next))
@@ -272,6 +303,7 @@ func TestRialBookPostgres(t *testing.T) {
 			t.Fatal("lost response", rr.Code, rr.Body.String())
 		}
 	}
+	captureRialPhone(t, f, "again")
 	newer := creditEntry(f.m1Fixture, rel, "debt", "1")
 	newer.Payload = json.RawMessage(`{"currency":"IRT","entry_id":"` + *newer.TargetID + `","relationship_id":"` + rel + `","type":"debt","amount_afn":1,"occurred_at_ms":1234}`)
 	requireAccepted(t, f.push(t, newer), 1)
@@ -290,8 +322,9 @@ func TestRialBookPostgres(t *testing.T) {
 	if _, err = f.svc.rialSwitch(ctx, v, f.accountID, f.deviceID, "IRT", false, 270, &reverse); err != nil {
 		t.Fatal(err)
 	}
+	captureRialPhone(t, f, "reverse")
 	view, err := f.svc.WebLedger(ctx, f.accountID, f.deviceID, v)
-	if err != nil || len(view.Entries) != 2 || view.DefaultEntryCurrency != "IRR" || view.Entries[0].Currency != "IRR" || view.Entries[1].Currency != "IRR" {
+	if err != nil || len(view.Entries) != 3 || view.DefaultEntryCurrency != "IRR" || view.Entries[0].Currency != "IRR" || view.Entries[1].Currency != "IRR" {
 		t.Fatal("reverse", err, view)
 	}
 	restored, err = LoadVaultProjection(ctx, f.pool, v)

@@ -1,0 +1,289 @@
+// Run with the HTTP fixtures from TestRialBookPostgres. Only the network
+// and native boundaries use stand-ins. Each child boots a real SQLite file.
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { database as sql, databaseErrors, lib, phone, signIn, startApp } from "./headless-phone";
+
+const read = (stage: string) =>
+  JSON.parse(fs.readFileSync(path.join(process.env.KAATA_RIAL_FIXTURES!, stage + ".json"), "utf8"));
+const mode = process.argv[2];
+const released = process.env.RIAL_RELEASE_PROBE === "1";
+async function exercise() {
+  const { installId } = await startApp(process.argv[3]);
+  let page = read("initial");
+  const v = page.web.vault_id;
+  const person = page.web.people[0].user_id;
+  const one = (q: string, ...args: unknown[]): any => sql.prepare(q).get(...args);
+  const tx = lib("db-tx"),
+    db = await tx.getDb();
+  await signIn(page.account, installId);
+  const session = await lib("auth").captureCurrentSession();
+  const pull = () => lib("sync/pull").pullEvents(v, session, { retryPending: true });
+  const secondary = () => lib("transaction-sync").syncTransactions(v, true, true);
+  const current = () => one("SELECT currency FROM vaults WHERE id=?", v)?.currency;
+  const form = () =>
+    lib("db").createEntryDetailed(person, "debt", 125, null, {
+      session,
+      vaultId: v,
+      currency: "IRR",
+    });
+  const confirmed = (table: string) =>
+    JSON.parse(one("SELECT confirmed FROM " + table + " WHERE vault_id=?", v).confirmed);
+  let release!: () => void;
+  const paused = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let start!: () => void;
+  const sending = new Promise<void>((resolve) => {
+    start = resolve;
+  });
+  phone.server = async (_, p, init) => {
+    if (p === "/v1/sync/capabilities") return { multi_currency: true };
+    if (p === "/v1/sync/push") {
+      assert.equal(new Headers(init.headers).get("X-Kaata-Book-Version"), null);
+      start();
+      await paused;
+      return Response.json({ error_code: "book_changed" }, { status: 409 });
+    }
+    if (p === "/v1/sync/pull") {
+      const wire = page[p];
+      const cursor =
+        one("SELECT last_pulled_server_seq AS n FROM sync_state WHERE vault_id=?", v)?.n ?? 0;
+      return { ...wire, events: wire.events.filter((e: any) => e.server_seq > cursor) };
+    }
+    if (p.endsWith("/hawala-settings")) return { revision: 0 };
+    return page[p];
+  };
+  if (mode !== "resume") {
+    const self = randomUUID();
+    sql
+      .prepare(
+        "INSERT INTO users(id,display_name,is_local_self,account_id,created_at,updated_at) VALUES(?,'self',1,?,1,1)",
+      )
+      .run(self, page.account);
+    tx.setLocalSelfUserIdCache(self);
+    const snapshot = page["/v1/sync/snapshot"];
+    // The web fixture has no membership chain. Start with the owner's
+    // already-applied registers, without pretending to verify unsigned history.
+    await lib("restore").restoreFromSnapshot(snapshot, { session });
+    sql
+      .prepare(
+        "INSERT INTO vault_members_mirror(vault_id,account_id,role,accepted_at) VALUES(?,?,'owner',1)",
+      )
+      .run(v, page.account);
+    sql.exec(
+      "UPDATE event_log SET applied_at=1,quarantine_reason=NULL WHERE event_type IN ('entry_settled','person_note_set','person_default_currency_set')",
+    );
+    const period = snapshot.settlement_events[0];
+    sql
+      .prepare(
+        "INSERT OR IGNORE INTO settlements(id,vault_id,relationship_id,settled_at_ms,created_at,currency) VALUES(?,?,?,?,?,?)",
+      )
+      .run(
+        period.event_id,
+        v,
+        period.relationship_id,
+        period.payload.settled_at_ms,
+        period.hlc.pms,
+        "IRR",
+      );
+    sql.exec("UPDATE relationships SET default_entry_currency='IRR',note='fixture'");
+    await tx.setActiveVaultId(v);
+    await secondary();
+    await lib("recurring-store").saveRecurringPlan(
+      v,
+      { kind: "tally", personId: person, direction: "debt", currency: "IRR", note: "" },
+      {
+        mode: "repeat",
+        startDate: "2099-01-01",
+        pattern: { frequency: "daily" },
+        amountMinor: 12500,
+      },
+      "off",
+      session,
+    );
+    sql
+      .prepare("INSERT INTO customer_reminders VALUES(?,?,?,?,?,'{}',123,1,1,'UTC')")
+      .run(randomUUID(), page.account, installId, v, person);
+  }
+  if (mode === "offline" || mode === "push" || mode === "peer") {
+    await form();
+    if (mode === "offline") {
+      const { kind, amount_minor, currency, date, category, note, payment_method, bill } =
+        confirmed("book_transactions");
+      await lib("transaction-store").writeTransaction(session, v, {
+        kind,
+        amount_minor,
+        currency,
+        date,
+        category,
+        note,
+        payment_method,
+        bill,
+      });
+      sql.exec("UPDATE book_cashbook SET pending=json_set(confirmed,'$.counted_minor',14000)");
+    }
+    if (mode === "peer") {
+      // A remote mesh row is already applied but its author has not pushed.
+      sql.exec("UPDATE event_log SET origin='remote' WHERE server_acked_at IS NULL");
+    }
+    const before = () =>
+      sql
+        .prepare(
+          "SELECT event_id,payload_json FROM event_log WHERE server_acked_at IS NULL UNION ALL SELECT id,pending FROM book_transactions WHERE pending IS NOT NULL UNION ALL SELECT id,pending FROM book_cashbook WHERE pending IS NOT NULL",
+        )
+        .all();
+    const work = before();
+    assert.equal(work.length, mode === "offline" ? 3 : 1);
+    const push = mode === "push" ? lib("sync/push").pushEvents(v) : null;
+    if (push)
+      await Promise.race([
+        sending,
+        push.then(() => {
+          throw Error("push did not start");
+        }),
+      ]);
+    page = read("switched");
+    if (mode === "peer") {
+      await pull();
+      console.log(
+        "peer left in switched book",
+        one("SELECT count(*) n FROM entries WHERE is_deleted=0 AND currency='IRR'").n,
+      );
+      return;
+    }
+    await assert.rejects(pull(), /rial_local_work_pending/);
+    release();
+    if (push) await assert.rejects(push, /409/);
+    assert.deepEqual(before(), work);
+    assert.equal(current(), "IRR");
+    return;
+  }
+  if (mode === "behind") {
+    sql.exec(
+      "UPDATE sync_state SET last_pulled_server_seq=1; DELETE FROM entries WHERE is_deleted=0",
+    );
+  }
+  if (mode === "kill") {
+    const run = db.runAsync;
+    db.runAsync = async (q: string, ...args: unknown[]) => {
+      if (q.includes("INSERT INTO sync_state")) process.exit(77);
+      return run(q, ...args);
+    };
+  }
+  for (const stage of ["switched", "undo", "again", "reverse"]) {
+    page = read(stage);
+    if (stage === "switched" && mode === "online" && released) {
+      await secondary();
+      assert.equal(current(), "IRR");
+      assert.equal(confirmed("book_transactions").currency, "IRT");
+      console.log("mixed before pull");
+    }
+    await pull();
+    const unit = page.web.currency;
+    for (const e of page.web.entries) {
+      assert.deepEqual(one("SELECT amount_afn,currency,is_deleted FROM entries WHERE id=?", e.id), {
+        amount_afn: Number(e.amount_afn),
+        currency: e.currency,
+        is_deleted: Number(e.is_deleted),
+      });
+    }
+    assert.equal(
+      one("SELECT count(*) n FROM entries WHERE vault_id=?", v).n,
+      page.web.entries.length,
+    );
+    assert.equal(one("SELECT currency FROM settlements WHERE vault_id=?", v)?.currency, unit);
+    const rel = one("SELECT * FROM relationships WHERE vault_id=?", v);
+    assert.equal(rel.default_entry_currency, page.web.people[0].default_entry_currency);
+    assert.equal(rel.note, page.web.people[0].note);
+    assert.deepEqual(JSON.parse(rel.group_ids), page.web.people[0].group_ids);
+    assert.equal(one("SELECT next_due_at FROM customer_reminders").next_due_at, 123);
+    assert.equal(current(), unit);
+    assert.equal(lib("currency").getCurrentCurrencyCode(), unit);
+    await secondary();
+    const factor = unit === "IRR" ? 10 : 1;
+    const product = confirmed("book_inventory"),
+      sale = confirmed("book_transactions"),
+      day = confirmed("book_cashbook");
+    const slip = JSON.parse(one("SELECT record FROM hawala_journal").record);
+    assert.deepEqual(
+      [product.currency, sale.currency, day.id.slice(0, 3), slip.currency],
+      [unit, unit, unit, unit],
+    );
+    assert.deepEqual(
+      [
+        (product.cost_minor * product.opening_milli) / 1000,
+        product.price_minor,
+        product.sizes[0].price_minor,
+        sale.amount_minor,
+        sale.bill.paid_minor,
+        sale.bill.discount_minor,
+        sale.bill.items[0].unit_minor,
+        day.opening_minor,
+        day.counted_minor,
+        slip.amount_minor,
+        slip.commission_minor,
+        one("SELECT max_collect_minor n FROM customer_credit_limits").n,
+      ],
+      [30, 60, 2, 130, 130, 10, 70, 1200, 1330, 90, 2, 9000].map((n) => n * factor),
+    );
+    assert.equal(day.opening_minor + sale.amount_minor, day.counted_minor);
+    if (stage === "switched") {
+      const plan = JSON.parse(
+        one("SELECT value FROM app_meta WHERE key LIKE 'recurring_plan:%'").value,
+      );
+      assert.equal(plan.paused, false);
+      if (mode === "form") {
+        if (released) {
+          await form();
+          assert.equal(
+            one("SELECT count(*) n FROM entries WHERE currency='IRR' AND is_deleted=0").n,
+            1,
+          );
+        } else await form();
+        return;
+      }
+    }
+  }
+}
+function suite() {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "kaata-rial-"));
+  try {
+    for (const name of ["online", "behind", "offline", "push", "form", "peer", "kill", "resume"]) {
+      const child = spawnSync(
+        process.execPath,
+        [...process.execArgv, __filename, name, path.join(base, name === "resume" ? "kill" : name)],
+        { encoding: "utf8", timeout: 30000 },
+      );
+      if (child.status !== (name === "kill" ? 77 : 0)) {
+        console.error(name, child.stderr.slice(0, 1000), child.stdout.slice(-350));
+        process.exitCode = 1;
+      } else
+        console.log(
+          name,
+          "checked",
+          child.stdout
+            .split("\n")
+            .filter((l) => /mixed|peer left/.test(l))
+            .join(""),
+        );
+    }
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+}
+if (!mode) suite();
+else
+  exercise()
+    .then(() => {
+      assert.deepEqual(databaseErrors, []);
+      process.exit(0);
+    })
+    .catch((e) => {
+      console.error(e, databaseErrors);
+      process.exit(1);
+    });
