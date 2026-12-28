@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { BILL_ITEM_LIMIT } from "../bill-book";
+import { editCopy } from "../edit-copy";
 import type { LocaleCode } from "../i18n";
 import { inventoryCopy, inventoryPreviewCopy } from "../inventory-copy";
 import type { InventoryRow, Product } from "../inventory-model";
@@ -12,6 +13,7 @@ import { transactionCopy } from "../transaction-copy";
 import type { BookTransaction } from "../transaction-model";
 import type { Sale } from "../use-sale";
 import { linesIn } from "./bill-fixture";
+import { plain } from "./edit-words-fixture";
 import { stockOf, stockPage, stockWorld, type StockPage, type StockWorld } from "./stock-fixture";
 import { compileUI, deferred, flattenStyle, settleUI, uiHooks } from "./ui-fixture";
 
@@ -705,7 +707,16 @@ async function selling(locale: LocaleCode) {
   // Losing the right to sell closes the bill. Nothing was sold, so nothing is lost.
   inventory.canAccessTransactions = false;
   page.render();
-  assert.ok(!sheet() && !page.byId("open-bill") && page.find("EmptyState"));
+  assert.ok(!sheet() && !page.byId("open-bill"));
+  // They still add goods and correct stock. What is missing is the Daybook.
+  const owner = editCopy[locale].ownerWord;
+  const why = () => plain(page.find("EmptyState")!.title);
+  const noDaybook = stockCopy[locale].noDaybook.replace("{owner}", owner);
+  assert.equal(why(), noDaybook);
+  inventory.book.canCreate = inventory.canCreate = false;
+  page.render();
+  assert.equal(why(), editCopy[locale].whyView.replace("{owner}", owner), "Somebody who looks");
+  inventory.book.canCreate = inventory.canCreate = true;
   inventory.canAccessTransactions = true;
   page.render();
   assert.equal(sheet(), undefined, "It doesn't open again by itself");

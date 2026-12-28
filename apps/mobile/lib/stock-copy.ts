@@ -54,6 +54,11 @@ const words = {
   unpin: ["برداشتن سنجاق", "Unpin", "له سر څخه لرې کول"],
 
   // Selling
+  noDaybook: [
+    "برای فروش، روزنامچه هم لازم است. از {owner} بخواهید روزنامچه را هم به شما باز کند.",
+    "To sell, you also need the Daybook. Ask {owner} to allow it.",
+    "د پلور لپاره ورځنی دفتر هم پکار دی. له {owner} وغواړئ چې ورځنی دفتر هم درته خلاص کړي.",
+  ],
   add: ["افزودن به بل", "Add to bill", "بل ته زیاتول"],
   fewer: ["یکی کمتر", "One less", "یو کم"],
   oneMore: ["یکی بیشتر", "One more", "یو زیات"],

@@ -111,8 +111,10 @@ export function AccessSection(props: {
   const inventory = saving.value("inventory", access.inventory);
   const usual = (key: AccessRowName | "daybook", value: unknown, line: string | null) =>
     saving.line(key) ?? (value === undefined ? (unknown ?? line) : line);
-  const needsGold = (mode?: InventoryAccess) =>
-    mode === "use" || mode === "manage" ? membersText("invGold") : null;
+  const usesStock = (mode?: InventoryAccess) => mode === "use" || mode === "manage";
+  const needsGold = (mode?: InventoryAccess) => (usesStock(mode) ? membersText("invGold") : null);
+  // Every sale is written in the Daybook, so Inventory alone doesn't let anybody sell.
+  const noSelling = usesStock(inventory) && daybook === false;
 
   const credit = saving.value("credit", creditSaved);
   const creditKnown = creditSaved !== "inherit" || snapshot.checkedAt !== null || reachable;
@@ -230,7 +232,9 @@ export function AccessSection(props: {
                 ? membersText("closedLimited")
                 : inventory === "legacy"
                   ? membersText("invLegacy")
-                  : needsGold(inventory),
+                  : [needsGold(inventory), noSelling && membersText("invDaybook")]
+                      .filter(Boolean)
+                      .join(" ") || null,
             )}
             disabled={!canSet || limited || access.inventory === undefined}
             open={open === "inventory"}

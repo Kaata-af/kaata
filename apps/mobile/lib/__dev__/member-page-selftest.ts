@@ -319,6 +319,19 @@ async function access() {
     await f.settle();
     assert.equal(f.calls.saveInventory[0][2], role === "clerk" ? "use" : "manage");
   }
+  // Without the Daybook nobody can sell, whatever Inventory allows.
+  for (const [daybook, inventory, said] of [
+    [false, "use", true],
+    [false, "manage", true],
+    [true, "manage", false],
+    [false, "view", false],
+  ] as const) {
+    f = await open((g) => {
+      g.setSeat(PEER, { role: "editor" });
+      g.state.access[PEER] = { daybook, inventory };
+    });
+    assert.equal(has(f, "To sell, they also need the Daybook."), said, `${daybook} ${inventory}`);
+  }
 
   // Left while it saves: the owner still hears that it wasn't.
   f = await open();

@@ -207,6 +207,13 @@ function Shop({
   /** This person's role doesn't sell, and Gold would not change that. */
   const noSelling =
     !!inventory && !tradeLocked && !(inventory.canAccessTransactions && inventory.canCreate);
+  /** Every sale is written in the Daybook. Whoever may use the goods but doesn't have it
+   *  is told that, not that they can only look. */
+  const daybookMissing =
+    !!inventory &&
+    inventory.roleCanUse &&
+    inventory.book.canCreate &&
+    !inventory.canAccessTransactions;
   const rightsOf = (product: Product) =>
     productRights(product, {
       locked: { manage: manageLocked, trade: tradeLocked },
@@ -562,7 +569,11 @@ function Shop({
           <EmptyState
             size="inline"
             icon="lock-closed-outline"
-            title={editText("whyView", { owner: editText("ownerWord") })}
+            title={
+              daybookMissing
+                ? say(locale, "noDaybook", { owner: editText("ownerWord") })
+                : editText("whyView", { owner: editText("ownerWord") })
+            }
             isRTL={rtl}
           />
         ) : (
