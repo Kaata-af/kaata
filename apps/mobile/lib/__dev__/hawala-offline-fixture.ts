@@ -204,7 +204,9 @@ export function phone(
   // What the ledger's own pull brings to this phone.
   let ledgerNews = () => {};
   const guard = async (s: unknown, work: () => Promise<unknown>) => {
-    assert.equal(s, session);
+    if (s && typeof s === "object" && "rialFeedVersion" in s)
+      assert.deepEqual(s, { ...session, rialFeedVersion: "0" });
+    else assert.equal(s, session);
     return work();
   };
   const FakeDate = class extends Date {
