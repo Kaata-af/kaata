@@ -286,16 +286,22 @@ export async function revertRefusedClerkTally(
       for (const move of moves) await revertEntryMove(tx, row.vault_id, move.event_id, reason, now);
     }
   }
+  // The create in the immutable journal can be in a previous unit. Only
+  // this mutation's own before-image is a safe base after a switch.
+  const converted = !refusedCreation && !!(await tx.getFirstAsync(
+    "SELECT 1 FROM app_meta WHERE key=?", "rial_version:" + row.vault_id,
+  ));
   const baseline = await tx.getFirstAsync<{ row_json: string }>(
     `SELECT b.row_json FROM credit_mutation_baselines b JOIN event_log e ON e.event_id=b.event_id
      WHERE b.vault_id=? AND b.entry_id=? AND (?=0 OR b.event_id=?) ORDER BY b.rowid LIMIT 1`,
     row.vault_id,
     entryId,
-    useDeletionBaseline ? 1 : 0,
+    useDeletionBaseline || converted ? 1 : 0,
     eventId,
   );
   const hasCreate = survivingCreate != null;
-  const restoreDeletion = useDeletionBaseline && row.event_type === "entry_deleted" && baseline != null;
+  if (converted && !baseline && !keepProjection) throw new Error("Missing converted tally baseline");
+  const restoreDeletion = converted || (useDeletionBaseline && row.event_type === "entry_deleted" && baseline != null);
   // Older clients may have neither a before-image nor creation evidence. Do
   // not erase a lawful snapshot row because its history is absent locally.
   if (!refusedCreation && !hasCreate && !baseline) return false;
