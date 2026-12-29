@@ -157,13 +157,14 @@ function Editor({ vault, target }: { vault: string; target: MediaTarget }) {
   const [error, setError] = useState("");
   const active = useRef(true);
   const pending = useRef(false);
+  const saving = useRef(false);
   const remaining = useRef(drafts);
   remaining.current = drafts;
   useEffect(() => {
     active.current = true;
     return () => {
       active.current = false;
-      for (const file of remaining.current) discardDraft(file.uri);
+      if (!saving.current) for (const file of remaining.current) discardDraft(file.uri);
     };
   }, []);
   const busy = working || recording || locked;
@@ -340,11 +341,19 @@ function Editor({ vault, target }: { vault: string; target: MediaTarget }) {
               }
               onPress={() =>
                 void perform(async () => {
-                  for (const draft of drafts) {
-                    if (!active.current) return;
-                    await addTallyMedia(access.session, vault, target, draft);
-                    discardDraft(draft.uri);
-                    if (active.current) setDrafts((prev) => prev.filter((d) => d.id !== draft.id));
+                  // Saving owns these temporary files even if Back unmounts the editor.
+                  saving.current = true;
+                  try {
+                    for (const draft of drafts) {
+                      await addTallyMedia(access.session, vault, target, draft);
+                      remaining.current = remaining.current.filter((d) => d.id !== draft.id);
+                      discardDraft(draft.uri);
+                      if (active.current) setDrafts(remaining.current);
+                    }
+                  } finally {
+                    saving.current = false;
+                    if (!active.current)
+                      for (const file of remaining.current) discardDraft(file.uri);
                   }
                 })
               }

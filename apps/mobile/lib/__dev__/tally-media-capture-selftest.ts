@@ -315,7 +315,9 @@ async function savedTallyPage(scenario: string) {
   };
   let request = deferred<any>();
   const choice = deferred<MediaDraft[]>();
-  const discarded: string[] = [];
+  const firstSave = deferred<void>();
+  const stored: string[] = [],
+    discarded: string[] = [];
   const capture = {
     photos: () => choice.promise,
     pickPdf: () => choice.promise,
@@ -355,6 +357,11 @@ async function savedTallyPage(scenario: string) {
       constructor(public status: number) {
         super();
       }
+    },
+    addTallyMedia: async (_s: unknown, _v: string, _t: unknown, file: MediaDraft) => {
+      if (!stored.length) await firstSave.promise;
+      assert.ok(!discarded.includes(file.uri), "keep draft bytes until saved");
+      stored.push(file.id);
     },
     canAddMedia: (answer: any) => answer.writable,
     reconcileTallyCache: () => {
@@ -443,6 +450,19 @@ async function savedTallyPage(scenario: string) {
     kind: "image",
     content_type: "image/jpeg",
   });
+  if (scenario === "back") {
+    controls()!.onChange([photo("a"), photo("b"), photo("c")]);
+    tree()
+      .find((n) => n.props.label === "saveNew")!
+      .props.onPress();
+    hooks.unmount();
+    firstSave.resolve();
+    await settleUI();
+    assert.deepEqual(stored, ["a", "b", "c"], "finish the save after Back");
+    assert.deepEqual(discarded, stored);
+    assert.equal(hooks.lateWrites, 0);
+    return;
+  }
   if (["restricted", "pdf", "attached"].includes(scenario)) {
     const attachments =
       scenario === "pdf"
@@ -512,6 +532,7 @@ async function main() {
     "attached",
     "403",
     "404",
+    "back",
   ]) {
     await savedTallyPage(scenario);
   }
