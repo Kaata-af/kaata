@@ -289,7 +289,7 @@ async function screenTest(locale: string) {
   await settleUI();
   assert.equal(reads, 1, "several events are one read");
   const updated = cards()[0]!;
-  assert.equal(updated.key ?? updated.props.row?.currency, row.key ?? row.props.row?.currency);
+  assert.equal(updated.props.currency, row.props.currency);
   hooks = card;
   const now = nodes(card.render(() => updated.type(updated.props)));
   const part = (id: string) => now.find((n) => n.props.testID === "balance-check-" + id);
