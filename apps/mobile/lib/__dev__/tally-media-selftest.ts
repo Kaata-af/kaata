@@ -17,7 +17,7 @@ async function main() {
     CREATE TABLE app_meta(key TEXT PRIMARY KEY,value TEXT);
     CREATE TABLE vaults(id TEXT PRIMARY KEY,legacy_currency TEXT);
     CREATE TABLE tab_failed_ops(id TEXT,vault_id TEXT,op TEXT);
-    CREATE TABLE tab_entries(id TEXT,tab_id TEXT,voided_by_entry_id TEXT,local_action_pending INTEGER,kind TEXT,created_by TEXT,author_account_id TEXT,removal_state TEXT);
+    CREATE TABLE tab_entries(id TEXT,tab_id TEXT,voided_by_entry_id TEXT,local_action_pending INTEGER,kind TEXT,created_by TEXT,author_account_id TEXT,removal_state TEXT,replaces_entry_id TEXT,local_pending INTEGER DEFAULT 0);
     CREATE TABLE tab_links(tab_id TEXT,vault_id TEXT,role TEXT,closed_at INTEGER,recording_mode TEXT);`);
   const db = {
     runAsync: async (query: string, ...args: SQLInputValue[]) => sql.prepare(query).run(...args),
@@ -140,7 +140,10 @@ async function main() {
         readCachedCustomRole: async () => null,
         customRoleAllowsAction: () => true,
       },
-      "./vault-roles": { canPerformAction: () => role === "owner" },
+      "./vault-roles": {
+        canPerformAction: (_role: string, action: string) =>
+          role === "owner" || (role === "clerk" && action === "entry.create"),
+      },
       "./limited-access": { restrictedVisibility: () => false },
       "./tally-media-format": require("../tally-media-format"),
     });
@@ -463,11 +466,43 @@ async function main() {
     const tab = randomUUID();
     sql.prepare("INSERT INTO tab_links VALUES(?,?,'a',NULL,'review')").run(tab, vault);
     sql
-      .prepare("INSERT INTO tab_entries VALUES(?,?,NULL,0,'entry','b',?,NULL)")
+      .prepare("INSERT INTO tab_entries VALUES(?,?,NULL,0,'entry','b',?,NULL,NULL,0)")
       .run(entry, tab, session.accountId);
     assert.equal((await api.offlineTallyMedia(session, vault, shared)).writable, false);
     sql.exec("UPDATE tab_entries SET created_by='a'");
     assert.equal((await api.offlineTallyMedia(session, vault, shared)).writable, true);
+    const original = randomUUID(),
+      middle = randomUUID();
+    sql
+      .prepare("UPDATE tab_entries SET author_account_id=?,replaces_entry_id=?")
+      .run(randomUUID(), middle);
+    const predecessor = sql.prepare(
+      "INSERT INTO tab_entries VALUES(?,?,?,0,'entry','a',?,NULL,?,0)",
+    );
+    predecessor.run(middle, tab, entry, randomUUID(), original);
+    predecessor.run(original, tab, middle, session.accountId, null);
+    role = "clerk";
+    const sharedRead = () => api.offlineTallyMedia(session, vault, shared);
+    assert.equal(
+      (await sharedRead()).writable,
+      true,
+      "original author can attach after two corrections",
+    );
+    sql
+      .prepare("UPDATE tab_entries SET author_account_id=? WHERE id=?")
+      .run(session.accountId, entry);
+    sql.prepare("UPDATE tab_entries SET tab_id=? WHERE id=?").run(randomUUID(), original);
+    assert.equal(
+      (await sharedRead()).writable,
+      false,
+      "a predecessor in another tab cannot grant ownership",
+    );
+    sql
+      .prepare("UPDATE tab_entries SET tab_id=?,replaces_entry_id=? WHERE id=?")
+      .run(tab, middle, original);
+    assert.equal((await sharedRead()).writable, false, "cycles cannot grant ownership");
+    sql.prepare("UPDATE tab_entries SET replaces_entry_id=NULL WHERE id=?").run(original);
+    role = "owner";
     sql.exec("UPDATE tab_links SET closed_at=1");
     assert.equal((await api.offlineTallyMedia(session, vault, shared)).writable, false);
     sql.exec("UPDATE tab_links SET closed_at=NULL");

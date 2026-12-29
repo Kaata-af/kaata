@@ -22,24 +22,38 @@ export async function localTallyAccess(
   if (custom === "unreadable" || restrictedVisibility(custom?.visibility)) return null;
   const may = (action: "entry.create" | "entry.amend") =>
     canPerformAction(role, action) && customRoleAllowsAction(custom, action);
+  // Follow corrections within one shared tab to the first writer, as in
+  // tally_writer.go. UNION stops cycles. A missing root grants no writes.
   const row = await db.getFirstAsync<{ own: number; writable: number }>(
     target.scope === "private"
       ? `SELECT EXISTS(SELECT 1 FROM event_log ev WHERE ev.vault_id=e.vault_id
            AND ev.target_id=e.id AND ev.event_type='entry_created' AND ev.actor_account_id=?
            AND ev.rejected_at IS NULL) AS own, 1 AS writable
          FROM entries e WHERE e.vault_id=? AND e.id=? AND e.deleted_at IS NULL`
-      : `SELECT e.author_account_id=? AS own,
-           (l.closed_at IS NULL AND l.role=e.created_by AND e.local_action_pending=0
-             AND (l.recording_mode<>'notify_one_way' OR l.role='a')) AS writable
-         FROM tab_entries e JOIN tab_links l ON l.tab_id=e.tab_id
-         WHERE l.vault_id=? AND e.id=? AND e.kind='entry' AND e.voided_by_entry_id IS NULL
-           AND e.removal_state IS NOT 'approved'`,
+      : `WITH RECURSIVE target AS (
+           SELECT ? AS account, e.tab_id, e.replaces_entry_id, e.created_by, e.author_account_id,
+             e.local_action_pending, l.role, l.closed_at, l.recording_mode FROM tab_entries e
+           JOIN tab_links l ON l.tab_id=e.tab_id
+           WHERE l.vault_id=? AND e.id=? AND e.kind='entry' AND e.voided_by_entry_id IS NULL
+             AND e.removal_state IS NOT 'approved'
+         ), chain AS (
+           SELECT tab_id, replaces_entry_id, created_by, author_account_id FROM target
+           UNION
+           SELECT p.tab_id, p.replaces_entry_id, p.created_by, p.author_account_id
+           FROM chain c JOIN tab_entries p ON p.tab_id=c.tab_id AND p.id=c.replaces_entry_id
+         )
+         SELECT w.author_account_id=e.account AS own,
+           (e.closed_at IS NULL AND e.role=w.created_by AND e.local_action_pending=0
+             AND (e.recording_mode<>'notify_one_way' OR e.role='a')) AS writable
+         FROM target e LEFT JOIN chain w ON w.replaces_entry_id IS NULL`,
     account,
     vault,
     target.entry_id,
   );
   if (!row || isLimitedVault(vault) || getSessionAccountIdSync() !== account) return null;
-  return { writable: !!row.writable && (may("entry.amend") || (!!row.own && may("entry.create"))) };
+  return {
+    writable: !!row.writable && (may("entry.amend") || (!!row.own && may("entry.create"))),
+  };
 }
 
 // Disposable, outside backups. The durable outbox is never pruned here.
