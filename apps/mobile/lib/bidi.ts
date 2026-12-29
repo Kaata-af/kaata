@@ -71,7 +71,7 @@ export function questionLine(text: string, rtl: boolean): string {
         ? value.replace(/ /g, "\u00a0")
         : value;
       // A metal label can contain both "mg" and the local name.
-      if (/[\u0620-\u065f\u066e-\u06ef]/.test(part) && /[A-Za-z]/.test(part))
+      if (match.startsWith("\u2066") && /[\u0620-\u065f\u066e-\u06ef]/.test(part) && /[A-Za-z]/.test(part))
         return directed(part.replace(/[A-Za-z0-9]+(?:[.,:\u00a0 ]+[A-Za-z0-9]+)*/g, ltrIsolate), true);
       return nameInLine(part, true);
     },

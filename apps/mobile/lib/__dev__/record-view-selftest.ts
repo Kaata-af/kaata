@@ -1077,6 +1077,14 @@ assert.equal(plainDelete.undo, true);
 assert.equal(ask(fa, plainDelete).title, "«دادم 5,000 AFN» حذف شود؟");
 assert.match(ask(fa, plainDelete).description, /^۶ جدی ۱۴۰۵، 2 bags of rice\.\n/);
 for (const words of [fa, ps]) {
+  const name = "شرکت Al-Noor";
+  const note = "پرداخت (A-12) 2026-12-28";
+  const mixed = words.questionText({
+    ...plainDelete,
+    about: { lead: [{ text: name }], date: DAY, note },
+  });
+  assert.ok(mixed.description.includes(name), "never split a mixed name at the hyphen");
+  assert.ok(mixed.description.includes(note), "keep brackets and dates inside the note");
   const date = words.valueText({ date: DAY });
   assert.match(date, /^\u2067\u2066۶\u2069\u00a0.+\u00a0\u2066۱۴۰۵\u2069\u2069$/);
   for (const name of ["Omar", "کریم", "دکان بزرگ در بازار شهر ".repeat(6).trim()]) {
