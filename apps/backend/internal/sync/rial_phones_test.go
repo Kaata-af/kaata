@@ -6,8 +6,35 @@ import (
 	"github.com/matee/kaata-backend/internal/auth"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
+
+func TestRialPhoneRollout(t *testing.T) {
+	a, b, other := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	var s Service
+	for _, tc := range []struct {
+		raw                  string
+		first, second, third bool
+	}{
+		{"1", true, true, true},
+		{"", false, false, false},
+		{a, true, false, false},
+		{a + ", " + strings.ToUpper(b) + "," + a, true, true, false},
+		{a + ",bad," + b, false, false, false},
+		{a + ",1", false, false, false},
+		{a + ",", false, false, false},
+		{a + ",," + b, false, false, false},
+		{a + "," + uuid.Nil.String(), false, false, false},
+		{" 1 ", false, false, false},
+		{"*", false, false, false},
+	} {
+		s.ConfigureRialPhones(tc.raw)
+		if s.rialPhones.enabled(a) != tc.first || s.rialPhones.enabled(b) != tc.second || s.rialPhones.enabled(other) != tc.third {
+			t.Errorf("wrong rollout for %q", tc.raw)
+		}
+	}
+}
 
 func TestRialPhoneReadiness(t *testing.T) {
 	f := newWebUsageFixture(t)
@@ -50,7 +77,7 @@ func TestRialPhoneReadiness(t *testing.T) {
 	}
 	run("INSERT INTO auth_credentials(install_id,account_id,provider,provider_sub) VALUES($1,$2,'google','fixture')", phone, owner)
 	check("update", true)
-	f.svc.EnableRialPhones(true)
+	f.svc.ConfigureRialPhones("1")
 	for _, v := range []string{"3.0.1", "3.1.1", "3.2.0", "3.2.1", "3.3.0", "3.3.1", "3.3.2", "", "3.3.2-beta", "03.3.2", "9999999999.0.0"} {
 		run("UPDATE installs SET app_version=$2 WHERE install_id=$1", phone, v)
 		check("update", true)
@@ -68,9 +95,9 @@ func TestRialPhoneReadiness(t *testing.T) {
 	check("sync", true)
 	observe(1, false)
 	check("ready", false)
-	f.svc.EnableRialPhones(false)
+	f.svc.ConfigureRialPhones("")
 	check("ready", true)
-	f.svc.EnableRialPhones(true)
+	f.svc.ConfigureRialPhones("1")
 	run("UPDATE rial_phone_sync SET seen_at=now()-interval '1 hour' WHERE device_id=$1", phone)
 	check("sync", true)
 	run("UPDATE rial_phone_sync SET seen_at=now()-interval '91 days' WHERE device_id=$1", phone)
@@ -90,7 +117,7 @@ func TestRialPhoneReadiness(t *testing.T) {
 	check("signed_out", false)
 	run("INSERT INTO auth_credentials(install_id,account_id,provider,provider_sub,revoked_at) VALUES($1,$2,'google','fixture',now())", phone, owner)
 	check("", false)
-	f.svc.EnableRialPhones(false)
+	f.svc.ConfigureRialPhones("")
 	check("", true) // Historical Android events still require the rollout flag.
 	run("UPDATE vault_members SET role='manager' WHERE vault_id=$1 AND account_id=$2", v, owner)
 	result, err := f.svc.rialSwitch(ctx, v, owner, f.deviceID, "IRR", false, 270, nil)
@@ -113,7 +140,7 @@ func TestRialLimitedReadiness(t *testing.T) {
 	}
 	run("UPDATE vaults SET currency='IRR',default_entry_currency='IRR' WHERE vault_id=$1", v)
 	seedCreditContact(t, f.m1Fixture)
-	f.svc.EnableRialPhones(true)
+	f.svc.ConfigureRialPhones("1")
 	clerk, phone, role := uuid.NewString(), uuid.NewString(), uuid.NewString()
 	run("INSERT INTO accounts(id,google_sub,email,name) VALUES($1,gen_random_uuid()::text,'limited@example.com','Clerk')", clerk)
 	run("INSERT INTO vault_custom_roles(id,vault_id,name,base_role,permissions,own_entries_only,hide_totals) VALUES($1,$2,'Own','clerk',ARRAY['entry.create'],true,true)", role, v)

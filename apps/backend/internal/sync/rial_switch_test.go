@@ -191,15 +191,25 @@ func exerciseRialBook(t *testing.T, long bool) {
 		if !preview(false).PhonesClosed {
 			t.Fatal("rollout must default to closed")
 		}
-		f.svc.EnableRialPhones(true)
+		otherVault := uuid.NewString()
+		f.svc.ConfigureRialPhones(otherVault)
+		if p := preview(false); !p.PhonesClosed || p.PhonesEnabled {
+			t.Fatal("another book must remain closed")
+		}
+		f.svc.ConfigureRialPhones(otherVault + "," + v)
 		if err := generateSnapshotForVault(ctx, f.pool, snapshotCandidate{vaultID: v}); err != nil {
 			t.Fatal(err)
 		}
 		captureRialPhone(t, f, "long-initial")
 		p := preview(false)
-		if len(p.Phones) != 1 || p.Phones[0].Status != "ready" || len(p.Blocks) > 0 || p.Before["collect"] != "12500" {
+		if p.PhonesClosed || !p.PhonesEnabled || len(p.Phones) != 1 || p.Phones[0].Status != "ready" || len(p.Blocks) > 0 || p.Before["collect"] != "12500" {
 			t.Fatal("long preview", p.Blocks)
 		}
+		f.svc.ConfigureRialPhones(otherVault)
+		if err := submit(sign(p), false); !errors.Is(err, errRialConflict) {
+			t.Fatal("confirmation ignored the closed rollout", err)
+		}
+		f.svc.ConfigureRialPhones(v)
 		exec("INSERT INTO installs(install_id,account_id,app_version,platform,last_seen_at) SELECT gen_random_uuid(),$2,'3.2.1','ios',now()-interval '91 days' FROM vaults WHERE vault_id=$1", f.accountID)
 		confirmed := context.WithValue(ctx, rialUnusedConfirmed{}, true)
 		outdated := sign(p)
@@ -241,6 +251,8 @@ func exerciseRialBook(t *testing.T, long bool) {
 		}
 		// A phone with the old capability, even claiming a recent version,
 		// must never get a switched book through the web exception.
+		// Removing this book from the pilot must preserve both compatibility gates.
+		f.svc.ConfigureRialPhones(otherVault)
 		exec("UPDATE installs SET platform='android', app_version=$3 WHERE install_id=$2 AND EXISTS(SELECT 1 FROM vaults WHERE vault_id=$1)", f.deviceID, minimumRialPhone)
 		request := httptest.NewRequest("GET", "/v1/sync/pull?vault_id="+v, nil)
 		request.Header.Set("Authorization", "Bearer "+f.token)
@@ -512,9 +524,15 @@ func TestRialReadinessNeverWithholdsPull(t *testing.T) {
 		}
 	}
 	check(0)
-	f.svc.EnableRialPhones(true)
+	f.svc.ConfigureRialPhones(f.vaultID)
 	check(0)
 	exec("UPDATE vaults SET currency='IRT' WHERE vault_id=$1", f.vaultID)
+	someOther := uuid.NewString()
+	f.svc.ConfigureRialPhones(someOther)
+	check(0)
+	f.svc.ConfigureRialPhones(f.vaultID + ",invalid")
+	check(0)
+	f.svc.ConfigureRialPhones(someOther + "," + f.vaultID)
 	check(1)
 	exec("DELETE FROM rial_phone_sync WHERE vault_id=$1", f.vaultID)
 	exec("ALTER TABLE rial_phone_sync ADD CONSTRAINT fixture_no_write CHECK(false) NOT VALID")

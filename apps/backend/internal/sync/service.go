@@ -95,7 +95,7 @@ type pullCacheEntry struct {
 type SnapshotTrigger func(vaultID string)
 
 type Service struct {
-	rialPhones      bool
+	rialPhones      rialPhoneRollout
 	pool            *pgxpool.Pool
 	media           mediastore.Store
 	objectMediaOnly bool
