@@ -13,7 +13,7 @@ async function main() {
   assert.ok(schema);
   sql.exec(schema);
   sql.exec(`CREATE TABLE entries(id TEXT,vault_id TEXT,deleted_at INTEGER,current_event_id TEXT);
-    CREATE TABLE event_log(target_id TEXT,vault_id TEXT,event_type TEXT,actor_account_id TEXT,rejected_at INTEGER,event_id TEXT,server_acked_at INTEGER,payload_json TEXT);
+    CREATE TABLE event_log(target_id TEXT,vault_id TEXT,event_type TEXT,actor_account_id TEXT,rejected_at INTEGER,event_id TEXT,server_acked_at INTEGER,payload_json TEXT,origin TEXT DEFAULT 'local');
     CREATE TABLE app_meta(key TEXT PRIMARY KEY,value TEXT);
     CREATE TABLE vaults(id TEXT PRIMARY KEY,legacy_currency TEXT);
     CREATE TABLE tab_failed_ops(id TEXT,vault_id TEXT,op TEXT);
@@ -202,6 +202,13 @@ async function main() {
         const root = "https://fixture.invalid/v1/vaults/" + vault + "/tally-attachments/";
         assert.ok(url.startsWith(root));
         if (init.method === "POST") {
+          if (JSON.parse(init.body).shared_ids?.includes(entry)) {
+            return Response.json({
+              attachments: [],
+              writable_private_ids: [],
+              writable_shared_ids: [],
+            });
+          }
           if (JSON.parse(init.body).product_ids) {
             productQueries++;
             assert.equal(url, root + "query?include_pdf=true");
@@ -512,9 +519,39 @@ async function main() {
     await queue(db, vault, entry, link);
     assert.equal((await api.queuedTallyMedia(session, vault, [shared])).length, 1);
     assert.equal((await api.queuedTallyMedia(session, vault, [target])).length, 0);
+    sql.exec("UPDATE tab_links SET closed_at=1; UPDATE tab_entries SET local_pending=1");
+    assert.equal((await sharedRead()).unsent, true);
+    await api.flushTallyMedia();
+    assert.equal((await api.queuedTallyMedia(session, vault, [shared]))[0].local, "waiting");
+    sql.exec("UPDATE tab_entries SET local_pending=0; UPDATE tally_media_outbox SET next_at=0");
+    await api.flushTallyMedia();
+    assert.equal(
+      (await api.queuedTallyMedia(session, vault, [shared]))[0].failure,
+      403,
+      "closed shared tally",
+    );
+    sql.exec("UPDATE tab_links SET closed_at=NULL");
     sql.prepare("INSERT INTO tab_failed_ops VALUES(?,?,'append')").run(entry, vault);
     await api.flushTallyMedia();
     assert.equal(count(), 0, "refused shared tallies cannot leak media");
+    assert.equal((await localRead()).unsent, true);
+    sql.exec("UPDATE event_log SET server_acked_at=1");
+    assert.equal((await localRead()).unsent, false);
+    const another = await api.prepareTallyMedia(
+      [{ ...photo, id: randomUUID() }],
+      session,
+      vault,
+      "private",
+    );
+    await another(db, vault, entry, null);
+    role = "viewer";
+    writable = false;
+    await api.flushTallyMedia();
+    const [lowered] = await api.queuedTallyMedia(session, vault, [target]);
+    assert.equal(lowered.failure, 403, "role changed after the tally synced");
+    await api.removeTallyMedia(session, vault, lowered);
+    role = "owner";
+    writable = true;
     await prepare(db, vault, entry, null);
     const [local] = await api.queuedTallyMedia(session, vault, [target]);
     await api.removeTallyMedia(session, vault, local);

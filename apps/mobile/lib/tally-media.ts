@@ -568,7 +568,17 @@ async function drain() {
           }
           confirmedBytes = local;
         } else {
-          if (!canAddMedia(catalog, item)) throw new MediaError(404);
+          if (!canAddMedia(catalog, item)) {
+            // Missing from a successful query can mean the creation hasn't
+            // arrived yet. Stop retrying only when both sides deny a saved tally.
+            if (tally(item)) {
+              const access = await applyForCurrentSession(session, () =>
+                offline().localTallyAccess(db, session.accountId!, vault, item),
+              );
+              if (access && !access.unsent && !access.writable) throw new MediaError(403);
+            }
+            throw new MediaError(404);
+          }
           // Leave a PDF queued when talking to a pre-PDF server. Never send
           // document bytes to a server that hasn't advertised support.
           if (item.kind === "pdf" && catalog.supports_pdf !== true) throw new MediaError(404);
