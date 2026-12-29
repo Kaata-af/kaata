@@ -2670,6 +2670,21 @@ func (s *Service) closeTx(ctx context.Context, tx pgx.Tx, p Party, suppress bool
 	`, p.TabID, p.Role); err != nil {
 			return TabResponse{}, false, fmt.Errorf("close tab: %w", err)
 		}
+		// A withdrawn, unused invitation makes the customer private again, and the
+		// choice to hide the shared account ends with it. Otherwise a later
+		// invitation would take them off the list although nobody hid them.
+		if unjoined {
+			if _, err := tx.Exec(ctx, `
+			DELETE FROM shared_customer_list_preferences pref USING tab_parties mine
+			WHERE mine.tab_id=$1::uuid AND pref.vault_id=mine.vault_id AND pref.relationship_id=mine.relationship_id
+			  AND NOT EXISTS(SELECT 1 FROM tab_parties p JOIN tabs t ON t.id=p.tab_id
+			    WHERE p.vault_id=mine.vault_id AND p.relationship_id=mine.relationship_id
+			      AND (t.closed_at IS NULL OR NOT `+tabstate.UnjoinedInvitationSQL+`
+			        OR EXISTS(SELECT 1 FROM tab_entries own WHERE own.tab_id=t.id AND own.kind='entry')))
+		`, p.TabID); err != nil {
+				return TabResponse{}, false, fmt.Errorf("forget hidden customer: %w", err)
+			}
+		}
 		event := p.pushEvent("unlinked", "")
 		event.Suppress = suppress || unjoined
 		if _, err := bumpRev(ctx, tx, p.TabID, p.Role, event); err != nil {
