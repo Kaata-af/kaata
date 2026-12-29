@@ -16,8 +16,10 @@ import { Hawala } from "./pages/Hawala";
 import { Home } from "./pages/Home";
 import { Inventory } from "./pages/Inventory";
 import { Invite } from "./pages/Invite";
+import { Links } from "./pages/Links";
 import { NotFound } from "./pages/NotFound";
 import { Personal } from "./pages/Personal";
+import { PricingPage } from "./pages/PricingPage";
 import { Privacy } from "./pages/Privacy";
 import { Terms } from "./pages/Terms";
 
@@ -71,6 +73,8 @@ export function App() {
           <Route path="/personal" element={<Personal />} />
           <Route path="/inventory" element={<Inventory />} />
           <Route path="/hawala" element={<Hawala />} />
+          <Route path="/pricing" element={<PricingPage />} />
+          <Route path="/links" element={<Links />} />
           <Route path="/download" element={<Download />} />
           <Route
             path={WEB_ROUTES.appCheckout}
@@ -149,7 +153,7 @@ function AuthNavigation() {
 function ScrollManager() {
   const { hash, pathname, key, state } = useLocation();
   // A second tap on the current menu destination should scroll there again.
-  const landings = ["/", "/personal", "/inventory", "/hawala", "/download"];
+  const landings = ["/", "/personal", "/inventory", "/hawala", "/pricing", "/links", "/download"];
   const landingKey = landings.includes(pathname) ? key : null;
 
   useEffect(() => {

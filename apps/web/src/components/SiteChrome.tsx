@@ -1,19 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import {
-  FACEBOOK_URL,
-  INSTAGRAM_URL,
-  LINKEDIN_URL,
-  TIKTOK_URL,
-  WHATSAPP_CONTACT_URL,
-  YOUTUBE_URL,
-} from "../env";
+import { WHATSAPP_CONTACT_URL } from "../env";
 import { campaignDownloadPath, campaignStoreHref, fireStoreClick } from "../lib/analytics";
 import { useI18n, type Lang } from "../lib/i18n";
 import { landingWorkspace, startingPoint, type LandingPage } from "../lib/landing";
 import { currentPhonePlatform } from "../lib/web-phone";
 import { openWhatsAppContact } from "../lib/whatsapp";
 import { BrandLogo } from "./BrandLogo";
+import { SOCIAL_PROFILES } from "./SocialProfiles";
 import { Button } from "./ui/button";
 import { SelectField } from "./ui/select-field";
 
@@ -74,15 +68,12 @@ export function SiteHeader({
           the nav stays perfectly centered between the two. */}
       <div className="site-row max-w-6xl mx-auto px-3 sm:px-6 h-16 flex lg:grid lg:grid-cols-[1fr_auto_1fr] items-center justify-between">
         {/* Logo */}
-        <Link
-          to="/"
-          className="site-brand flex items-center gap-1.5 sm:gap-2 md:justify-self-start"
-        >
+        <Link to="/" className="site-brand flex items-center md:justify-self-start">
           <BrandLogo />
           {/* Persian wordmark (کاتا.) drops tracking-tight — negative
               letter-spacing breaks Arabic-script joining. */}
           <span
-            className={`text-base sm:text-xl font-semibold text-brand-primary ${lang !== "en" ? "" : "tracking-tight"}`}
+            className={`ms-1.5 sm:ms-2 text-base sm:text-xl font-semibold text-brand-primary ${lang !== "en" ? "" : "tracking-tight"}`}
           >
             {t("brand.wordmark")}
           </span>
@@ -97,7 +88,7 @@ export function SiteHeader({
               ["/personal", t("nav.personal")],
               ["/inventory", t("nav.shop")],
               ["/hawala", t("nav.sarraf")],
-              ["/#pricing", t("nav.pricing")],
+              ["/pricing", t("nav.pricing")],
               [campaignDownloadPath(), t("nav.download")],
             ] as const
           ).map(([to, label], index) => (
@@ -194,7 +185,7 @@ export function SiteHeader({
               aria-controls="site-nav"
               aria-expanded={menuOpen}
               onClick={() => setMenuOpen(!menuOpen)}
-              className="grid size-10 place-items-center rounded-full hover:bg-neutral-100 lg:hidden"
+              className="flex size-10 items-center justify-center rounded-full bg-transparent p-0 hover:bg-neutral-100 lg:hidden"
             >
               <svg
                 viewBox="0 0 24 24"
@@ -230,12 +221,12 @@ export function SiteFooter() {
   const { t, lang } = useI18n();
   return (
     <footer className="border-t border-neutral-200 bg-white">
-      <div className="max-w-6xl mx-auto px-6 py-16 grid md:grid-cols-3 gap-12 md:gap-6">
+      <div className="max-w-6xl mx-auto px-6 py-16 grid grid-cols-1 md:grid-cols-3 gap-12 md:gap-6">
         <div>
-          <Link to="/" className="flex items-center gap-2">
+          <Link to="/" className="flex items-center">
             <BrandLogo className="h-7 w-7" />
             <span
-              className={`text-lg font-bold text-brand-primary ${lang !== "en" ? "" : "tracking-tight"}`}
+              className={`ms-2 text-lg font-bold text-brand-primary ${lang !== "en" ? "" : "tracking-tight"}`}
             >
               {t("brand.wordmark")}
             </span>
@@ -247,14 +238,8 @@ export function SiteFooter() {
           {/* Social profiles. Icon-only links, so each carries an aria-label.
               Icons inherit currentColor and share the same neutral hover as the
               text links above. */}
-          <div className="mt-6 flex items-center gap-2">
-            {[
-              { href: FACEBOOK_URL, label: t("footer.followFacebook"), icon: <FacebookIcon /> },
-              { href: INSTAGRAM_URL, label: t("footer.followInstagram"), icon: <InstagramIcon /> },
-              { href: TIKTOK_URL, label: t("footer.followTiktok"), icon: <TiktokIcon /> },
-              { href: YOUTUBE_URL, label: t("footer.followYoutube"), icon: <YoutubeIcon /> },
-              { href: LINKEDIN_URL, label: t("footer.followLinkedIn"), icon: <LinkedInIcon /> },
-            ].map(({ href, label, icon }) => (
+          <div className="mt-6 flex flex-wrap items-center gap-2">
+            {SOCIAL_PROFILES.map(({ href, follow, Icon }) => (
               <Button
                 key={href}
                 asChild
@@ -262,8 +247,8 @@ export function SiteFooter() {
                 size="icon"
                 className="rounded-lg text-neutral-500 hover:text-neutral-900"
               >
-                <a href={href} target="_blank" rel="noopener noreferrer" aria-label={label}>
-                  {icon}
+                <a href={href} target="_blank" rel="noopener noreferrer" aria-label={t(follow)}>
+                  <Icon />
                 </a>
               </Button>
             ))}
@@ -291,7 +276,7 @@ export function SiteFooter() {
               </Link>
             </li>
             <li>
-              <Link to="/#pricing" className="hover:text-neutral-900 transition-colors">
+              <Link to="/pricing" className="hover:text-neutral-900 transition-colors">
                 {t("nav.pricing")}
               </Link>
             </li>
@@ -333,6 +318,11 @@ export function SiteFooter() {
               </a>
             </li>
             <li>
+              <Link to="/links" className="hover:text-neutral-900 transition-colors">
+                {t("footer.links")}
+              </Link>
+            </li>
+            <li>
               <Link to="/privacy" className="hover:text-neutral-900 transition-colors">
                 {t("footer.privacy")}
               </Link>
@@ -357,100 +347,5 @@ export function SiteFooter() {
         </div>
       </div>
     </footer>
-  );
-}
-
-// Feather-style monoline glyphs — consistent stroke weight with the minimal
-// footer, and they draw with currentColor so hover states just work.
-function FacebookIcon() {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      className="h-5 w-5"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={2}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M18 2h-3a5 5 0 0 0-5 5v3H7v4h3v8h4v-8h3l1-4h-4V7a1 1 0 0 1 1-1h3z" />
-    </svg>
-  );
-}
-
-function InstagramIcon() {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      className="h-5 w-5"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={2}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <rect x="2" y="2" width="20" height="20" rx="5" ry="5" />
-      <path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z" />
-      <line x1="17.5" y1="6.5" x2="17.51" y2="6.5" />
-    </svg>
-  );
-}
-
-// TikTok's note glyph, drawn monoline to sit with the other two (the official
-// mark is a filled multi-color logo — it would fight the neutral footer and
-// couldn't inherit the hover color).
-function TiktokIcon() {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      className="h-5 w-5"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={2}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M9 12a4 4 0 1 0 4 4V4a5 5 0 0 0 5 5" />
-    </svg>
-  );
-}
-
-function LinkedInIcon() {
-  return (
-    <svg viewBox="0 0 24 24" className="size-5" fill="currentColor" aria-hidden="true">
-      <rect
-        x="2"
-        y="2"
-        width="20"
-        height="20"
-        rx="4"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="2"
-      />
-      <circle cx="7.3" cy="7" r="1.35" />
-      <path d="M6.1 10h2.4v8H6.1zM10.6 10h2.3v1.1a2.9 2.9 0 0 1 2.6-1.3c2.2 0 3.1 1.3 3.1 3.7V18h-2.4v-4.2c0-1.3-.4-1.9-1.4-1.9-1.2 0-1.8.8-1.8 2.1v4h-2.4z" />
-    </svg>
-  );
-}
-
-function YoutubeIcon() {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      className="h-5 w-5"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={2}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M22.54 6.42a2.78 2.78 0 0 0-1.94-2C18.88 4 12 4 12 4s-6.88 0-8.6.46a2.78 2.78 0 0 0-1.94 2A29 29 0 0 0 1 11.75a29 29 0 0 0 .46 5.33A2.78 2.78 0 0 0 3.4 19c1.72.46 8.6.46 8.6.46s6.88 0 8.6-.46a2.78 2.78 0 0 0 1.94-2 29 29 0 0 0 .46-5.25 29 29 0 0 0-.46-5.33z" />
-      <polygon points="9.75 15.02 15.5 11.75 9.75 8.48 9.75 15.02" />
-    </svg>
   );
 }

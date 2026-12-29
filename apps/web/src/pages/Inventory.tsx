@@ -13,7 +13,7 @@ import { Ask, Closing, Gains, Landing, LandingHero, Questions, Steps } from "../
 import { TeamAccess } from "../components/ShopFeatures";
 import { useI18n } from "../lib/i18n";
 import { products, sampleBill, splitBill, type Goods } from "../lib/inventory-example";
-import { WEB_PRO_OFFERS, webProPrice } from "../lib/web-pro";
+import { publicProPrice, WEB_PRO_OFFERS } from "../lib/web-pro";
 import { formatMinorAmount } from "../../../mobile/lib/money";
 import { stockCopy } from "./inventory-demo-copy";
 import { siteCopy } from "./site-copy";
@@ -320,10 +320,10 @@ export function Inventory() {
           <p className="landing-price">
             {copy.price}{" "}
             <strong>
-              {webProPrice(WEB_PRO_OFFERS[0].amount_minor, lang)} {copy.month}
+              {publicProPrice(WEB_PRO_OFFERS[0].amount_minor, lang)} {copy.month}
             </strong>
             .{" "}
-            <Link to="/#pricing" className="underline underline-offset-4">
+            <Link to="/pricing" className="underline underline-offset-4">
               {siteCopy[lang].prices}
             </Link>
           </p>

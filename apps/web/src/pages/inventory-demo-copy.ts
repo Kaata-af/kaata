@@ -84,7 +84,8 @@ const en = {
       },
     ],
   },
-  price: "Bills, customers and the cash book are free forever. Stock comes with Kaata Gold:",
+  price:
+    "Customers and the cash book are free forever, and so are bills in the phone app. Stock comes with Kaata Gold:",
   month: "a month",
   questions: [
     [
@@ -101,11 +102,11 @@ const en = {
     ],
     [
       "Can my son or an employee use it too?",
-      "Yes. Add them to your kaata and choose what each person can do: only look, only add new entries, or correct entries as well.",
+      "Yes. Add them to your kaata and choose what each person can do: only look, only add new entries, or correct entries as well. To sell from your stock or change it, they need their own Kaata Gold.",
     ],
     [
       "What does it cost?",
-      "Bills, customer accounts and the cash book are free. Adding products and counting stock need Kaata Gold. You pay once for a month or a year, and nothing renews by itself.",
+      "Customer accounts, the cash book and bills in the phone app are free. Adding products, counting stock and writing bills on the web need Kaata Gold. You pay once for a month or a year, and nothing renews by itself.",
     ],
   ],
   closing: {
@@ -174,7 +175,8 @@ const fa: typeof en = {
       { title: "در واتساپ بفرستید", body: "گدام، روزنامچه و حساب مشتری دیگر جور است." },
     ],
   },
-  price: "بل، حساب مشتری و روزنامچه به همیشه رایگان است. گدام با کاتا گولد کار می‌کند:",
+  price:
+    "حساب مشتری‌ها و دفتر نقدی همیشه رایگان است. بل هم در اپ موبایل همیشه رایگان است. برای حساب موجودی گدام، کاتا گولد لازم است:",
   month: "در یک ماه",
   questions: [
     [
@@ -191,11 +193,11 @@ const fa: typeof en = {
     ],
     [
       "پسرم یا شاگرد دکان هم کار کرده می‌تواند؟",
-      "بلی. او را در کاتای‌تان اضافه کنید و صلاحیتش را تعیین کنید: فقط ببیند، فقط ثبت نو کند، یا ثبت‌ها را اصلاح هم بتواند.",
+      "بلی. او را به کاتای‌تان اضافه کنید. شما تعیین می‌کنید هر نفر فقط ببیند، فقط ثبت نو کند یا ثبت‌ها را اصلاح هم کند. برای فروش جنس از موجودی یا تغییر موجودی، خودش هم کاتا گولد لازم دارد.",
     ],
     [
       "قیمتش چند است؟",
-      "بل، حساب مشتری و روزنامچه رایگان است. برای افزودن جنس و حساب گدام به کاتا گولد نیاز دارید. یک بار برای یک ماه یا یک سال پرداخت می‌کنید و خودکار تمدید نمی‌شود.",
+      "حساب مشتری‌ها، دفتر نقدی و بل در اپ موبایل رایگان است. برای اضافه کردن جنس، حساب موجودی و نوشتن بل در وب، کاتا گولد لازم دارید. برای یک ماه یا یک سال یک بار پول می‌دهید. خودش تمدید نمی‌شود.",
     ],
   ],
   closing: {
@@ -285,7 +287,8 @@ const ps: typeof en = {
       },
     ],
   },
-  price: "بل، د پېرودونکي حساب او ورځنی دفتر تل وړیا دي. ګدام له کاټه ګولډ سره کار کوي:",
+  price:
+    "د پېرودونکو حسابونه او د نغدو کتاب تل وړیا دي. په موبایل اپ کې بلونه هم تل وړیا دي. د زېرمې د حساب لپاره کاټه ګولډ پکار دی:",
   month: "په یوه میاشت کې",
   questions: [
     [
@@ -302,11 +305,11 @@ const ps: typeof en = {
     ],
     [
       "زما زوی یا د دوکان شاګرد هم کار کولی شي؟",
-      "هو. خپلې کاټې ته یې ورزیات کړئ او واک یې وټاکئ: یوازې وګوري، یوازې نوي ثبتونه وکړي، یا ثبتونه سم هم کړي.",
+      "هو. خپلې کاټې ته یې ورزیات کړئ. تاسو ټاکئ چې هر کس یوازې وګوري، یوازې نوي ثبتونه وکړي او که ثبتونه سم هم کړي. له زېرمې د توکو پلورلو یا د زېرمې بدلولو لپاره خپل کاټه ګولډ ورته پکار دی.",
     ],
     [
       "بیه یې څومره ده؟",
-      "بل، د پېرودونکي حساب او ورځنی دفتر وړیا دي. د توکو ورزیاتول او د ګدام حساب کاټه ګولډ ته اړتیا لري. د یوې میاشتې یا یوه کال لپاره یو ځل پیسې ورکوئ او په خپله نه نوي کېږي.",
+      "د پېرودونکو حسابونه، د نغدو کتاب او په موبایل اپ کې بلونه وړیا دي. د توکو زیاتولو، د زېرمې شمېرلو او په وېب کې د بل لیکلو لپاره کاټه ګولډ پکار دی. د یوې میاشتې یا یوه کال پیسې یو ځل ورکوئ. په خپله نه نوی کېږي.",
     ],
   ],
   closing: {

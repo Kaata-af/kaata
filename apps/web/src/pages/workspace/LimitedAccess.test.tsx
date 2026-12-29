@@ -418,6 +418,10 @@ test("a one-currency tally shows its unit in Amount, and editing keeps the curre
     );
   const single = render(book);
   assert.match(single, /Amount <bdi dir="ltr">\(AFN\)<\/bdi>/);
+  assert.doesNotMatch(single, /Calculate from grams/);
+  // Gold and silver are free, and so is working out their weight.
+  const metal = render({ ...book, enabled_currencies: ["AUM"], default_entry_currency: "AUM" });
+  assert.match(metal, /Calculate from grams/);
   assert.doesNotMatch(single, /workspace-currency-picker/);
   assert.match(
     render({ ...book, enabled_currencies: ["AFN", "USD"] }),

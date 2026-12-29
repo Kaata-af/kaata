@@ -8,7 +8,7 @@ import { SiteFooter, SiteHeader } from "../components/SiteChrome";
 // single legal document; a Dari translation is tracked separately. Linked from
 // the Play/App Store listings and the site footer. Keep it accurate to what the
 // app actually does — when you change how the service works, change this page.
-const UPDATED = "27 December 2026";
+const UPDATED = "29 December 2026";
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -55,12 +55,12 @@ export function Terms() {
 
         <Section title="Optional Kaata Gold membership">
           <p>
-            Gold covers inventory, a combined dashboard across Kaatas, and adding photos or voice
-            notes to tallies. One membership covers your signed-in account on mobile and web. Gold
-            and silver entries (in the phone app from version 3.2), transfers between customer
-            accounts, each Kaata’s own dashboard, and income and expense records are free. The owner
-            decides which members can access income and expenses. Existing role and sharing
-            permissions still apply.
+            Gold covers inventory, a combined dashboard across Kaatas, and adding photos, voice
+            notes or PDFs to tallies and sales bills. One membership covers your signed-in account
+            on mobile and web. Gold and silver entries, moving a balance to another customer,
+            each Kaata’s own dashboard, and income and expense records are free. The owner decides
+            which members can access income and expenses. Existing role and sharing permissions
+            still apply.
           </p>
           <p>
             Choose one month or one year in your signed-in account. You pay in advance, either 200
@@ -69,6 +69,8 @@ export function Terms() {
             before you pay. Gold becomes active when HesabPay confirms the payment, or when we have
             checked it. Gold does not renew automatically. When Gold ends, you keep access to your
             existing tallies and attachments under the usual account and sharing permissions.
+            Changing stock, changing the goods on a bill that contains goods from your stock, and
+            deleting such a bill wait until Gold is active again.
           </p>
         </Section>
 

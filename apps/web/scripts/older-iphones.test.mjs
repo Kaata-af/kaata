@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 
 // iPhone 6s, 7 and SE stop at iOS 15. Safari there can't read a regular
@@ -18,4 +18,36 @@ test("no page uses an expression that older iPhones can't read", { timeout: 30_0
   files.push(...shared.map((name) => new URL("../../../" + name, import.meta.url)));
   for (const file of files)
     assert.doesNotMatch(readFileSync(file, "utf8"), /\(\?<[=!]/, file.pathname);
+});
+
+// Phones that no longer get updates keep Chrome 80 or iOS 13. A function they
+// don't have stops the whole page, right after its finished HTML was shown.
+test("the public pages use no function that older phones lack", { timeout: 30_000 }, () => {
+  const src = new URL("../src/", import.meta.url);
+  const pages = ["Home", "Personal", "Inventory", "Hawala", "PricingPage", "Links", "Download"];
+  const open = [...pages, "Privacy", "Terms"].map((name) => new URL(`pages/${name}.tsx`, src));
+  const seen = new Set();
+  while (open.length) {
+    const file = open.pop();
+    if (seen.has(file.href)) continue;
+    seen.add(file.href);
+    const code = readFileSync(file, "utf8");
+    assert.doesNotMatch(
+      code,
+      /\.(?:replaceAll|at|findLast|findLastIndex|toSorted|toReversed)\(|\b(?:Object\.hasOwn|structuredClone)\(/,
+      file.pathname,
+    );
+    // The phone app's modules are left out. What the examples run of them is old enough.
+    for (const [, path] of code.matchAll(
+      /^(?:import|export)\s(?!type\b)[^"]*?"((?:\.|@\/)[^"]*)"/gm,
+    )) {
+      const base = path.startsWith("@/") ? new URL(path.slice(2), src) : new URL(path, file);
+      const found = ["", ".ts", ".tsx", "/index.ts"]
+        .map((end) => new URL(base.href + end))
+        .find((url) => /\.tsx?$/.test(url.pathname) && existsSync(url));
+      if (found?.href.startsWith(src.href)) open.push(found);
+    }
+  }
+  assert.ok([...seen].some((href) => href.endsWith("/lib/i18n.tsx")));
+  assert.ok(seen.size > 40);
 });

@@ -1,4 +1,4 @@
-import { useContext, useLayoutEffect, useRef, useState, type FormEvent } from "react";
+import { useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { getWebSession, WebApiError } from "../../lib/web-auth";
 import { useI18n } from "../../lib/i18n";
 import { useCustomerNumber } from "./CustomerNumber";
@@ -19,7 +19,7 @@ import { DateField } from "./DateField";
 import { EntryCalculator } from "./EntryCalculator";
 import { MetalWeight } from "./MetalWeight";
 import { isFineMetal, metalOf, metalUnitLabel } from "../../lib/mobile-domain";
-import { refreshWebProDisplays, WebProAccess } from "./WebPro";
+import { refreshWebProDisplays } from "./WebPro";
 import { ReceiptMethodPicker } from "./ReceiptMethodPicker";
 import { canClassifyReceipt, receiptForTally, type ReceiptMethod } from "../../lib/mobile-domain";
 import { MediaPicker, useMediaDrafts } from "./TallyMedia";
@@ -85,7 +85,6 @@ export function WorkspaceModal({
   );
   const [direction, setDirection] = useState(modal.kind === "entry" ? modal.direction : "debt");
   const [enabledCurrencies, setEnabledCurrencies] = useState([code]);
-  const gold = useContext(WebProAccess) === "active";
   const { lang } = useI18n();
   const customerNumber = useCustomerNumber(modal.kind === "person" ? ledger : null);
   const labels = useWebEntryLabels(lang, c);
@@ -354,15 +353,13 @@ export function WorkspaceModal({
           )}
           {modal.kind === "entry" && (
             <>
-              {gold && (
-                <MetalWeight
-                  key={code}
-                  code={code}
-                  amount={amount}
-                  disabled={busy || stock.checkingLink || !!confirmedID}
-                  onApply={stock.manualAmount}
-                />
-              )}
+              <MetalWeight
+                key={code}
+                code={code}
+                amount={amount}
+                disabled={busy || stock.checkingLink || !!confirmedID}
+                onApply={stock.manualAmount}
+              />
               {!stock.checkingLink &&
                 canClassifyReceipt(direction, code, !!stock.lines.length) && (
                   <ReceiptMethodPicker

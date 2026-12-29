@@ -16,12 +16,21 @@
   --heading: "Vazirmatn", sans-serif;
   --tracking: normal;
 }
+.marketing[dir="rtl"] #pricing,
+.marketing[dir="rtl"].landing-pricing {
+  text-wrap: pretty;
+}
 .marketing [id] {
   scroll-margin-top: calc(var(--bar) + 0.75rem);
 }
 .marketing :is(a, button, summary, select):focus-visible {
   outline: 2px solid #171717;
   outline-offset: 4px;
+}
+/* The two prices of Gold stand on its dark card. */
+.marketing .gold-offers a:focus-visible {
+  outline-color: white;
+  outline-offset: 2px;
 }
 .marketing .site-row {
   max-width: 108rem;
@@ -479,6 +488,20 @@
   .marketing .site-row {
     padding-inline: 1rem;
   }
+  /* With large text the menu must still fit on the screen. When the name has no
+     room beside the mark, it goes to a second line that nobody sees. */
+  .marketing .site-brand {
+    flex-wrap: wrap;
+    align-content: flex-start;
+    min-width: 1.07em;
+    height: 1.67em;
+    padding: 0.3em 0;
+    row-gap: 1em;
+    overflow: hidden;
+  }
+  .marketing .site-actions {
+    flex: none;
+  }
   .marketing .site-nav {
     display: none;
   }
@@ -512,12 +535,18 @@
     padding-inline: 1rem 0.5rem;
   }
   .marketing .site-brand {
-    font-size: 1.32rem;
-    gap: 0.3em;
+    font-size: min(1.32rem, 5.8vw);
+  }
+  .marketing .site-brand > span:last-child {
+    margin-inline-start: 0.3em;
   }
   .marketing .site-actions {
-    font-size: 0.8rem;
+    font-size: min(0.8rem, 3.4vw);
     gap: 0.2rem;
+  }
+  .marketing .site-actions > button {
+    width: 40px;
+    height: 40px;
   }
   .marketing .site-action {
     padding-inline: 0.95em;
@@ -634,7 +663,7 @@
     padding-inline: 0.6rem 0.25rem;
   }
   .marketing .site-actions {
-    font-size: 0.745rem;
+    font-size: min(0.745rem, 3.4vw);
     gap: 0;
   }
   .marketing .site-action {
@@ -661,7 +690,7 @@
     margin-top: 1.25rem;
   }
   .marketing .site-brand {
-    font-size: 1.2rem;
+    font-size: min(1.2rem, 5.6vw);
   }
 }
 @media (prefers-reduced-motion: reduce) {

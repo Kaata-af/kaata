@@ -1,0 +1,200 @@
+/* The two plans stand in front of the bazaar. */
+.price-hero .market-intro p {
+  max-width: 44rem;
+}
+@media (min-width: 768px) {
+  .price-hero .market-intro p span {
+    display: block;
+  }
+}
+.price-plans {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 1.25rem;
+  width: min(100% - 4rem, 58rem);
+  margin: clamp(1.75rem, 2.6vw, 2.5rem) auto 0;
+}
+.price-plans .market-download {
+  width: 100%;
+  min-height: 52px;
+  border-radius: 0.75rem;
+  font-size: 1rem;
+}
+
+/* Free and Gold side by side. The names stay in view while the list passes.
+   Older browsers skip a rule with :is(), so this table does without it. */
+.price-table {
+  width: 100%;
+  max-width: 52rem;
+  margin: 2.5rem auto 0;
+  border-collapse: separate;
+  border-spacing: 0;
+  table-layout: fixed;
+  line-height: 1.5;
+}
+.price-table thead th {
+  position: sticky;
+  z-index: 1;
+  top: var(--bar);
+  padding: 0.875rem 0;
+  background: white;
+  border-bottom: 1px solid #d4d4d4;
+  font-size: 1.075rem;
+  font-weight: 700;
+}
+.price-table thead th:not(:first-child),
+.price-table td {
+  text-align: center;
+}
+.price-table thead th:not(:first-child) {
+  width: min(8.5rem, 19vw);
+}
+.price-table thead th:last-child,
+.price-table td:last-child {
+  background: #fdf9ee;
+}
+.price-table thead th:last-child {
+  border-radius: 0.875rem 0.875rem 0 0;
+}
+.price-table [scope="rowgroup"] {
+  padding: 2rem 0 0.625rem;
+  text-align: start;
+  font-size: 1.075rem;
+  font-weight: 700;
+}
+.price-table [scope="row"] {
+  padding: 0.875rem 0;
+  padding-inline-end: 1rem;
+  text-align: start;
+  font-weight: 400;
+  color: #404040;
+  text-wrap: pretty;
+}
+.price-table [scope="row"],
+.price-table td {
+  border-top: 1px solid #ececec;
+}
+.price-table [scope="rowgroup"] + td {
+  border-top: 0;
+}
+.price-table tbody:last-child tr:last-child > * {
+  border-bottom: 1px solid #ececec;
+}
+.price-table td {
+  font-weight: 600;
+}
+.price-table svg {
+  display: inline-block;
+  width: 1.25rem;
+  height: 1.25rem;
+  vertical-align: middle;
+}
+.price-table .lucide-minus {
+  color: #737373;
+}
+.price-note {
+  max-width: 40rem;
+  margin: 1.75rem auto 0;
+  text-align: center;
+  color: #525252;
+  line-height: 1.7;
+  text-wrap: balance;
+}
+/* The same two offers again, where the way to them is explained. */
+.price-buy {
+  max-width: 40rem;
+  margin: 2.75rem auto 0;
+  padding: 0.75rem;
+  border: 1px solid #695431;
+  border-radius: 1.25rem;
+  background: #1e1d1b;
+}
+.price-buy > .gold-offers {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.price-after {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1.25rem;
+  max-width: 58rem;
+  margin: 3rem auto 0;
+}
+.price-after > div {
+  border: 1px solid #e5e5e5;
+  border-radius: 1.125rem;
+  padding: 1.5rem 1.625rem 1.75rem;
+}
+.price-after > div + div {
+  background: #fafafa;
+}
+.price-after h3 {
+  font-size: 1.15rem;
+  font-weight: 700;
+  line-height: 1.55;
+}
+.price-after li {
+  display: flex;
+  margin-top: 0.875rem;
+  line-height: 1.6;
+  color: #404040;
+}
+.price-after svg {
+  flex: none;
+  width: 1.25rem;
+  height: 1.25rem;
+  margin-top: 0.175rem;
+  margin-inline-end: 0.75rem;
+}
+.price-after .lucide-minus {
+  color: #737373;
+}
+
+@media (max-width: 767px) {
+  /* Both prices belong on the first screen of a small phone. */
+  .price-hero .market-intro {
+    padding-top: 1.25rem;
+  }
+  .price-hero .market-intro h1 {
+    font-size: clamp(min(1.95rem, 11vw), 9vw, 2.75rem);
+  }
+  .price-plans {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.875rem;
+    width: calc(100% - 2.5rem);
+    margin-top: 1.5rem;
+  }
+  /* Free and Gold grow with large text, and the words take what is left. */
+  .price-table {
+    margin-top: 1.5rem;
+    table-layout: auto;
+    font-size: 0.9375rem;
+  }
+  .price-table thead th {
+    font-size: min(1.075rem, 5vw);
+  }
+  .price-table thead th:not(:first-child) {
+    width: min(4.25rem, 19vw);
+    padding: 0.875rem 0.25rem;
+  }
+  .price-table [scope="row"] {
+    overflow-wrap: anywhere;
+  }
+  .landing-pricing[lang="en"] .price-table [scope="row"] {
+    text-wrap: balance;
+  }
+  .price-buy > .gold-offers {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .price-after {
+    grid-template-columns: minmax(0, 1fr);
+    margin-top: 2rem;
+  }
+  .price-after > div {
+    padding: 1.25rem 1.25rem 1.5rem;
+  }
+  .price-note {
+    text-align: start;
+    text-wrap: pretty;
+  }
+}

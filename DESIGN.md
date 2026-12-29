@@ -77,7 +77,9 @@ Home, Personal, Inventory and Hawala share a layout (`components/Landing.tsx`) a
 - **Example:** it starts by itself while it is on screen and stops for good when someone touches it. Every amount can be typed over. The first scene also stands finished in the page as it arrives, and stays that way for people who asked for less motion. The example never changes height while it plays.
 - **Kaata sheets:** two pages of a kaata sit at the sides of the paper they are written from, on the app's graph paper. Green is what comes to you, rose is what you owe, and the cash book stays gray. On a phone both move below the paper, side by side.
 - **Below it:** three gains with a small picture each, three steps, the questions people ask and the same button again.
-- **Asking:** a black WhatsApp button follows the reader in the corner. It steps aside on the first screen, in the closing section and in the footer, which have links of their own (`AskAnytime`). On a phone it is the round mark alone.
+- **Pricing:** Free on white and Gold on its dark card stand side by side in front of the street, and below each other on a phone. The headline has the price, and both cards start on the first screen of a small phone. The comparison starts with what only Gold has. Only the Gold column has a tint, and the two names stay in view below the header.
+- **Links:** one quiet list for a thumb, in three groups. Every row is at least 80 px high and has its mark in a gray tile. Only Google Play keeps its own colors. The name on a profile stands below it on a phone and at the end of the row on a wide screen.
+- **Asking:** a black WhatsApp button follows the reader in the corner. It steps aside on the first screen, in the closing section and in the footer, which have links of their own (`AskAnytime`). It also leaves the comparison and the price buttons free. On a phone it is the round mark alone.
 - These pages stay light, also for someone who uses the workspace in the dark.
 
 ## Web workspace

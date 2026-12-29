@@ -1,0 +1,235 @@
+/* One page to pass on: what Kaata is called everywhere, in rows for a thumb.
+   Older browsers have no gap in a flex row, so the rows use margins. */
+.links-page {
+  display: grid;
+  grid-template-columns: 4fr 5fr;
+  align-items: start;
+  gap: 4rem 8%;
+  max-width: 72rem;
+  margin: 0 auto;
+  padding: 4rem 2rem 6rem;
+}
+.links-intro {
+  position: sticky;
+  top: calc(var(--bar) + 2rem);
+}
+.links-intro h1 {
+  font: 700 clamp(2rem, 3.6vw, 3rem) / 1.1 var(--heading);
+  letter-spacing: var(--tracking);
+  text-wrap: balance;
+  color: #0a0a0a;
+}
+.links-intro > p {
+  max-width: 26rem;
+  margin-top: 1rem;
+  font-size: 1.1rem;
+  line-height: 1.7;
+  color: #525252;
+  text-wrap: pretty;
+}
+.links-intro > img {
+  width: 100%;
+  max-width: 26rem;
+  margin-top: 2rem;
+}
+.links-share {
+  display: inline-flex;
+  flex-wrap: wrap;
+  max-width: 100%;
+  align-items: center;
+  margin-top: 1.75rem;
+  border: 1px solid #e5e5e5;
+  border-radius: 1.75rem;
+  padding: 0.125rem 0.3125rem;
+  padding-inline-start: 0.75rem;
+  font-weight: 600;
+}
+.links-share > * {
+  margin: 0.1875rem 0.5rem;
+}
+.links-share bdi {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.links-share button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  margin-inline-end: 0;
+  padding: 0.375rem 1.125rem;
+  border-radius: 999px;
+  background: #0c0c0c;
+  color: white;
+  font-size: 0.9375rem;
+}
+.links-share button:hover {
+  background: #333;
+}
+.links-share svg {
+  flex: none;
+  width: 1.125rem;
+  height: 1.125rem;
+  margin-inline-end: 0.5rem;
+}
+
+.links-groups {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2.25rem;
+}
+.links-groups h2 {
+  font-size: 1.075rem;
+  font-weight: 700;
+  line-height: 1.55;
+}
+.links-groups ul {
+  display: flex;
+  flex-direction: column;
+  margin-top: 0.75rem;
+  border: 1px solid #e5e5e5;
+  border-radius: 1.125rem;
+  overflow: hidden;
+}
+/* Every row has its line above it. The first one's is cut off, in any order. */
+.links-groups li {
+  margin-top: -1px;
+  border-top: 1px solid #ececec;
+}
+/* Only Safari on an iPhone or iPad knows this. Its own store comes first. */
+@supports (-webkit-touch-callout: none) {
+  .links-groups .links-apple {
+    order: -1;
+  }
+}
+.links-groups a {
+  display: flex;
+  align-items: center;
+  min-height: 5rem;
+  padding: 0.875rem 1.25rem 0.875rem 1rem;
+}
+[dir="rtl"] .links-groups a {
+  padding-inline: 1rem 1.25rem;
+}
+.links-groups a:focus-visible {
+  outline-offset: -4px;
+  border-radius: 1.125rem;
+}
+.links-mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 3rem;
+  height: 3rem;
+  margin-inline-end: 1rem;
+  border-radius: 0.875rem;
+  background: #f5f5f5;
+  color: #171717;
+  overflow: hidden;
+}
+.links-mark svg {
+  width: 1.5rem;
+  height: 1.5rem;
+}
+.links-name {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+.links-name > * {
+  max-width: 100%;
+}
+.links-name strong {
+  margin-inline-end: 1rem;
+  font-size: 1.075rem;
+  font-weight: 600;
+  line-height: 1.45;
+}
+.links-name small {
+  flex-basis: 100%;
+  font-size: 0.9375rem;
+  line-height: 1.5;
+  color: #525252;
+}
+.links-name bdi {
+  font-size: 0.9375rem;
+  line-height: 1.5;
+  color: #525252;
+}
+.links-open {
+  flex: none;
+  width: 1.25rem;
+  height: 1.25rem;
+  margin-inline-start: 1rem;
+  color: #8f8f8f;
+}
+@media (hover: hover) {
+  .links-groups a:hover {
+    background: #fafafa;
+  }
+  .links-groups a:hover .links-open {
+    color: #171717;
+  }
+}
+
+@media (max-width: 1023px) {
+  .links-page {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2.5rem;
+    max-width: 38rem;
+    padding: 2rem 1.25rem 4rem;
+  }
+  .links-intro {
+    position: static;
+    text-align: center;
+  }
+  .links-intro > img {
+    display: none;
+  }
+  .links-intro > p {
+    margin-right: auto;
+    margin-left: auto;
+  }
+}
+@media (max-width: 767px) {
+  .links-intro h1 {
+    font-size: clamp(min(1.95rem, 11vw), 9vw, 2.75rem);
+  }
+  .links-intro > p {
+    margin-top: 0.75rem;
+    font-size: 1rem;
+  }
+  .links-share {
+    margin-top: 1.25rem;
+  }
+  .links-share button {
+    flex: 1 0 auto;
+  }
+  /* The name on a profile stands below it, like the small line of the others. */
+  .links-name {
+    flex-direction: column;
+    flex-wrap: nowrap;
+    align-items: flex-start;
+  }
+  .links-name strong {
+    margin-inline-end: 0;
+  }
+  .links-name small {
+    flex-basis: auto;
+  }
+  /* These keep their size, so that large text has the room. */
+  .links-mark {
+    width: 48px;
+    height: 48px;
+    margin-inline-end: 14px;
+  }
+  .links-open {
+    width: 20px;
+    height: 20px;
+    margin-inline-start: 14px;
+  }
+}

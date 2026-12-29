@@ -2,7 +2,7 @@
 // the phone app. "Record again" opens the locks in the same form: it writes a new
 // tally and deletes the old one after it.
 import { Lock } from "lucide-react";
-import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   balanceWithout,
   canClassifyReceipt,
@@ -54,7 +54,6 @@ import { amountText, balanceWith, thenText, typedMinor } from "./tally-form-mode
 import { refusedText } from "./tally-problem";
 import { shortName, type TallyWords } from "./tally-words";
 import { TallyPartyPicker } from "./TallyPartyPicker";
-import { WebProAccess } from "./WebPro";
 import { mutationError } from "./WorkspaceModal";
 
 export type SavedTally = {
@@ -114,7 +113,6 @@ export function TallyEditor({
   const { lang } = words;
   const c = workspaceCopy[lang];
   const t = inventoryCopy[lang];
-  const gold = useContext(WebProAccess) === "active";
   const [again, setAgain] = useState(startAgain);
   // What the form compares with. It follows a change from another device.
   const [base, setBase] = useState(entry);
@@ -468,15 +466,13 @@ export function TallyEditor({
           }}
         />
       )}
-      {gold && (
-        <MetalWeight
-          key={code}
-          code={code}
-          amount={amount}
-          disabled={busy || stock.checkingLink || !!partial}
-          onApply={stock.manualAmount}
-        />
-      )}
+      <MetalWeight
+        key={code}
+        code={code}
+        amount={amount}
+        disabled={busy || stock.checkingLink || !!partial}
+        onApply={stock.manualAmount}
+      />
       <SideTiles
         value={side}
         onChange={setSide}

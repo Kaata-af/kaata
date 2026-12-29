@@ -1260,7 +1260,6 @@ function SharedEntryForm({
   const [method, setMethod] = useState<ReceiptMethod | null>(null);
   const openedAt = useRef(Date.now());
   const [occurred, setOccurred] = useState(() => defaultDateTime(openedAt.current));
-  const gold = useContext(WebProAccess) === "active";
   const [error, setError] = useState("");
   const [uncertain, setUncertain] = useState(false);
   const media = useMediaDrafts(vaultID, "shared");
@@ -1415,15 +1414,13 @@ function SharedEntryForm({
               onChange={(event) => stock.manualAmount(event.target.value)}
             />
           </label>
-          {gold && (
-            <MetalWeight
-              key={tab.currency}
-              code={tab.currency}
-              amount={amount}
-              disabled={busy || uncertain || confirmed}
-              onApply={stock.manualAmount}
-            />
-          )}
+          <MetalWeight
+            key={tab.currency}
+            code={tab.currency}
+            amount={amount}
+            disabled={busy || uncertain || confirmed}
+            onApply={stock.manualAmount}
+          />
           {canClassifyReceipt(type, tab.currency, !!stock.lines.length) && (
             <ReceiptMethodPicker
               value={method}

@@ -223,6 +223,10 @@ const currencyName = { en: "AFN", fa: "افغانی", ps: "افغانۍ" };
 export function webProPrice(minor: number, lang: Lang) {
   return `${webProAmount(minor, lang)} ${currencyName[lang]}`;
 }
+/** The same price on a public page. Those have English digits in every language. */
+export function publicProPrice(minor: number, lang: Lang) {
+  return `${webProAmount(minor, "en")} ${currencyName[lang]}`;
+}
 
 // What a year costs next to twelve single months. Whole months are easier to
 // picture than a sum: "12 months for the price of 10".
@@ -232,6 +236,7 @@ export function webProYearOffer(plans: readonly WebProPlan[]) {
   if (!month || !year || year.amount_minor >= month.amount_minor * 12) return null;
   return {
     perMonth: Math.round(year.amount_minor / 1200) * 100,
+    saved: month.amount_minor * 12 - year.amount_minor,
     monthsPaid:
       year.amount_minor % month.amount_minor ? null : year.amount_minor / month.amount_minor,
   };

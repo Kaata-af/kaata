@@ -44,6 +44,12 @@ async function marketingPages(t) {
   const { counterCopy } = await vite.ssrLoadModule("/src/pages/hawala-copy.ts");
   const { Inventory } = await vite.ssrLoadModule("/src/pages/Inventory.tsx");
   const { stockCopy } = await vite.ssrLoadModule("/src/pages/inventory-demo-copy.ts");
+  const { PricingPage } = await vite.ssrLoadModule("/src/pages/PricingPage.tsx");
+  const { pricingCopy } = await vite.ssrLoadModule("/src/pages/pricing-copy.ts");
+  const { Links } = await vite.ssrLoadModule("/src/pages/Links.tsx");
+  const { linksCopy } = await vite.ssrLoadModule("/src/pages/links-copy.ts");
+  const env = await vite.ssrLoadModule("/src/env.ts");
+  const { GUIDE_URL } = await vite.ssrLoadModule("/src/components/DownloadDemo.tsx");
   const { contactHref } = await vite.ssrLoadModule("/src/lib/whatsapp.ts");
   const { Download } = await vite.ssrLoadModule("/src/pages/Download.tsx");
   const { AppScreen } = await vite.ssrLoadModule("/src/components/Marketing.tsx");
@@ -138,15 +144,15 @@ async function marketingPages(t) {
     assert.equal(rows.length, COMPARISON_ROWS.length);
   });
 
-  // Every page an ad can open: its own words, a finished example without a
-  // link out of it, and one button for the device that opened it.
-  function renderLanding(t, lang, page, Page, copy) {
+  // Every page an ad can open: its own words, and one button for the device
+  // that opened it.
+  function renderStart(t, lang, page, Page, copy) {
     location.pathname = "/" + page;
     let html;
     for (const [userAgent, header, main] of [
       ["Android Mobile", "https://play.google.com/", "https://play.google.com/"],
       ["iPhone", ...Array(2).fill("https://apps.apple.com/")],
-      page === "personal"
+      page === "personal" || page === "pricing"
         ? ["Desktop", "/app", "/download?s=bill_share"]
         : ["Desktop", `/app/${page}`, `/app/${page}`],
     ]) {
@@ -160,6 +166,12 @@ async function marketingPages(t) {
     assert.ok(html.includes(`lang="${lang}" dir="${lang === "en" ? "ltr" : "rtl"}"`));
     assert.match(html, new RegExp(`<h1>${copy.title}</h1>`));
     assertAsks(html, copy.ask);
+    return html;
+  }
+  // The ones for a kind of reader also show a finished example, without a link
+  // out of it.
+  function renderLanding(t, lang, page, Page, copy) {
+    const html = renderStart(t, lang, page, Page, copy);
     for (const { title } of [...copy.gains.points, ...copy.steps.points])
       assert.ok(html.includes(`<h3>${title}</h3>`), title);
     const demo = section(html, `${page}-demo`);
@@ -204,6 +216,50 @@ async function marketingPages(t) {
       assert.ok(collect.includes(`${demo.short.maryam} 2,000 ${demo.short.nargis} 500`));
       assert.ok(collect.includes(`${demo.total} 2,500 ${currency}`));
       assert.ok(pay.includes(`${demo.short.shop} 760 ${demo.total} 760 ${currency}`));
+    });
+
+    await t.test(`Pricing has both prices in front and how to pay in ${lang}`, (t) => {
+      const html = renderStart(t, lang, "pricing", PricingPage, pricingCopy[lang]);
+      const text = words(html);
+      for (const price of ["0", "200", "2,000"])
+        assert.ok(text.includes(` ${price} ${TABLES[lang]["pricing.free.currency"]} `), price);
+      for (const { title } of pricingCopy[lang].pay.points)
+        assert.ok(html.includes(`<h3>${title}</h3>`), title);
+      // The same way to Gold twice: at the top, and where paying is explained.
+      for (const plan of ["month", "year"])
+        assert.equal(html.split(`href="/app/subscription?plan=${plan}"`).length - 1, 2, plan);
+    });
+
+    await t.test(`Links has every official address once, for each device in ${lang}`, (t) => {
+      location.pathname = "/links";
+      const { title, ask } = linksCopy[lang];
+      // The same order for everybody, so that no row moves under a thumb while
+      // the page starts. Links.css puts the App Store first on an iPhone.
+      const css = readFileSync(new URL("../src/pages/Links.css", import.meta.url), "utf8");
+      assert.match(
+        css,
+        /@supports \(-webkit-touch-callout: none\) \{\s*\.links-groups \.links-apple \{\s*order: -1;/,
+      );
+      for (const userAgent of ["Android Mobile", "iPhone", "Desktop"]) {
+        t.mock.getter(globalThis, "navigator", () => ({ languages: [lang], userAgent }));
+        const main = render(el(Links)).match(/<main\b[^>]*>([\s\S]*?)<\/main>/)[1];
+        assert.ok(main.includes(`<h1>${title}</h1>`));
+        assert.ok(main.includes(`>kaata.af${lang === "fa" ? "" : "/" + lang}/links</bdi>`));
+        const links = [...main.matchAll(/<a\b[^>]*href="([^"]*)"/g)].map(([, href]) => href);
+        assert.match(links[0], /^https:\/\/play\.google\.com\//, userAgent);
+        assert.match(links[1], /^https:\/\/apps\.apple\.com\//, userAgent);
+        assert.match(main, /<li class="links-apple"><a href="https:\/\/apps\.apple\.com\//);
+        assert.deepEqual(links.slice(2), [
+          "/app",
+          GUIDE_URL.replaceAll("&", "&amp;"),
+          contactHref(ask),
+          env.FACEBOOK_URL,
+          env.INSTAGRAM_URL,
+          env.TIKTOK_URL,
+          env.YOUTUBE_URL,
+          env.LINKEDIN_URL,
+        ]);
+      }
     });
   }
 

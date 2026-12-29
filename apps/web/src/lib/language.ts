@@ -10,6 +10,8 @@ export const SITE_PATHS = [
   "/personal",
   "/inventory",
   "/hawala",
+  "/pricing",
+  "/links",
   "/download",
   "/privacy",
   "/terms",

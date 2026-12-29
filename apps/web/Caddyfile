@@ -183,12 +183,12 @@
 		# Whatever wasn't built, such as a mistyped page, falls through to the SPA.
 		@english_link {
 			host kaata.af www.kaata.af
-			path / /personal /personal/ /inventory /inventory/ /hawala /hawala/ /download /download/
+			path / /personal /personal/ /inventory /inventory/ /hawala /hawala/ /pricing /pricing/ /links /links/ /download /download/
 			query lang=en
 		}
 		@pashto_link {
 			host kaata.af www.kaata.af
-			path / /personal /personal/ /inventory /inventory/ /hawala /hawala/ /download /download/
+			path / /personal /personal/ /inventory /inventory/ /hawala /hawala/ /pricing /pricing/ /links /links/ /download /download/
 			query lang=ps
 		}
 		@home {
@@ -197,7 +197,7 @@
 		}
 		@pages {
 			host kaata.af www.kaata.af
-			path /personal /personal/ /inventory /inventory/ /hawala /hawala/ /download /download/ /privacy /privacy/ /terms /terms/ /af /af/* /fa /fa/* /ps /ps/* /en /en/*
+			path /personal /personal/ /inventory /inventory/ /hawala /hawala/ /pricing /pricing/ /links /links/ /download /download/ /privacy /privacy/ /terms /terms/ /af /af/* /fa /fa/* /ps /ps/* /en /en/*
 		}
 		rewrite @english_link /_public/en{path}/index.html
 		rewrite @pashto_link /_public/ps{path}/index.html
@@ -216,7 +216,7 @@
 		# HTML must always be revalidated: a heuristically-cached stale page
 		# would reference hashed chunks a later deploy has deleted and
 		# white-screen until a hard refresh. Hashed assets are handled above.
-		@html path / /index.html /personal /personal/ /inventory /inventory/ /hawala /hawala/ /download /download/ /privacy /privacy/ /terms /terms/ /af /af/* /fa /fa/* /ps /ps/* /en /en/* /_public/*
+		@html path / /index.html /personal /personal/ /inventory /inventory/ /hawala /hawala/ /pricing /pricing/ /links /links/ /download /download/ /privacy /privacy/ /terms /terms/ /af /af/* /fa /fa/* /ps /ps/* /en /en/* /_public/*
 		header @html Cache-Control "no-cache"
 
 		# Every admin page (admin.kaata.af/billing/...) is this same document.

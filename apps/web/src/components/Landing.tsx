@@ -32,7 +32,7 @@ export function Landing({
 }
 
 // The first screen and the last have their own buttons. Between them, a small
-// one keeps the question within reach.
+// one keeps the question within reach. It never covers a price or what Gold has.
 function AskAnytime({ text }: { text: string }) {
   const { lang } = useI18n();
   const [shown, setShown] = useState(false);
@@ -44,7 +44,9 @@ function AskAnytime({ text }: { text: string }) {
         else inView.delete(target);
       setShown(!inView.size);
     });
-    for (const part of document.querySelectorAll(".landing-hero, .market-close, footer"))
+    for (const part of document.querySelectorAll(
+      ".landing-hero, .price-table, .price-buy, .market-close, footer",
+    ))
       watcher.observe(part);
     return () => watcher.disconnect();
   }, []);
