@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { balanceCheckCopy, compareBalances, parseBalanceInput } from "../lib/balance-check";
 import { readBalanceCheck, type BalanceCheckRow } from "../lib/balance-check-data";
+import { useAppLockPrivacy } from "../lib/app-lock-privacy";
 import { colors } from "../lib/colors";
 import { getCurrencyLabel } from "../lib/currency";
 import { onAccountIdentityChanged, onLimitedAccessChanged } from "../lib/db-tx";
@@ -10,6 +11,7 @@ import { getLocale } from "../lib/i18n";
 import { onLedgerApplied } from "../lib/ledger-events";
 import { onTabApplied } from "../lib/tabs/events";
 import { radius, TOUCH_MIN, typography } from "../lib/tokens";
+import { Button } from "./Button";
 import { FormField, LTR_INPUT } from "./FormField";
 import { SheetKeyboardAvoidingView, SheetScrollView } from "./PageSheet";
 import { ProtectedModal } from "./ProtectedModal";
@@ -123,14 +125,22 @@ export function BalanceCheck({
   const rtl = useIsRTL();
   const dir = textDir(rtl);
   const [result, setResult] = useState<Awaited<ReturnType<typeof readBalanceCheck>>>();
+  const locked = useAppLockPrivacy();
+  useEffect(() => {
+    if (locked) onClose();
+  }, [locked, onClose]);
   useEffect(() => {
     let live = true;
     const invalidate = () => {
       live = false;
       setResult(null);
     };
-    const stopIdentity = onAccountIdentityChanged(invalidate);
-    const stopAccess = onLimitedAccessChanged(invalidate);
+    const leave = () => {
+      invalidate();
+      onClose();
+    };
+    const stopIdentity = onAccountIdentityChanged(leave);
+    const stopAccess = onLimitedAccessChanged(leave);
     const stopLedger = onLedgerApplied((id) => {
       if (id === vault) invalidate();
     });
@@ -152,7 +162,7 @@ export function BalanceCheck({
       stopLedger();
       stopTabs();
     };
-  }, [vault, personId]);
+  }, [vault, personId, onClose]);
   return (
     <ProtectedModal sheet="dismissible" visible animationType="slide" onRequestClose={onClose}>
       <SheetSurface fullScreen style={s.page} onAccessibilityEscape={onClose}>
@@ -181,6 +191,7 @@ export function BalanceCheck({
                 ))}
               </>
             )}
+            <Button label={c.close} variant="secondary" onPress={onClose} />
           </SheetScrollView>
         </SheetKeyboardAvoidingView>
       </SheetSurface>

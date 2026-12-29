@@ -129,6 +129,10 @@ async function screenTest(locale: string) {
     card = uiHooks();
   let hooks = modal;
   let invalidate = () => {};
+  let identity = () => {};
+  let locked = false;
+  let read: typeof import("../balance-check-data").readBalanceCheck = async () =>
+    ({ name: "Sample", rows: [{ currency: "AUM", minor: 1250n }] });
   const c = balanceCheckCopy(locale);
   const { BalanceCheck } = compileUI("../../components/BalanceCheck", {
     "react/jsx-runtime": { jsx, jsxs: jsx, Fragment: "Fragment" },
@@ -145,14 +149,19 @@ async function screenTest(locale: string) {
     },
     "./PageSheet": { SheetScrollView: "ScrollView", SheetKeyboardAvoidingView: "Keyboard" },
     "./SheetSurface": { SheetSurface: "Safe" },
+    "./Button": { Button: "Button" },
+    "../lib/app-lock-privacy": { useAppLockPrivacy: () => locked },
     "../lib/balance-check": require("../balance-check"),
     "../lib/balance-check-data": {
-      readBalanceCheck: async () => ({ name: "Sample", rows: [{ currency: "AUM", minor: 1250n }] }),
+      readBalanceCheck: () => read("v", "p"),
     },
     "../lib/colors": { colors: {} },
     "../lib/currency": { getCurrencyLabel: () => "mg gold" },
     "../lib/db-tx": {
-      onAccountIdentityChanged: () => () => {},
+      onAccountIdentityChanged: (fn: () => void) => {
+        identity = fn;
+        return () => {};
+      },
       onLimitedAccessChanged: (fn: () => void) => {
         invalidate = fn;
         return () => {};
@@ -172,7 +181,23 @@ async function screenTest(locale: string) {
     "./ProtectedModal": { ProtectedModal: "Modal" },
     "./SettingsScreen": { ScreenHeader: "Header" },
   });
-  modal.render(() => BalanceCheck({ vault: "v", personId: "p", onClose: () => {} }));
+  let closed = 0;
+  const onClose = () => closed++;
+  const show = (personId: string) => modal.render(() => BalanceCheck({ vault: "v", personId, onClose }));
+  const exits = () => {
+    const all = nodes(modal.render());
+    const get = (type: string) => all.find((n) => n.type === type)!.props;
+    const before = closed;
+    assert.equal(get("Modal").sheet, "dismissible");
+    get("Modal").onRequestClose();
+    get("Header").onBack();
+    get("Safe").onAccessibilityEscape();
+    assert.equal(get("Button").label, c.close);
+    get("Button").onPress();
+    assert.equal(closed, before + 4);
+  };
+  show("p");
+  exits();
   await settleUI();
   const row = nodes(modal.render()).find((n) => typeof n.type === "function")!;
   hooks = card;
@@ -191,8 +216,28 @@ async function screenTest(locale: string) {
   find("input-AUM")!.props.onChangeText("0");
   assert.equal(find("result-AUM")?.props.children, c.difference + " · 12.50 mg gold");
   hooks = modal;
+  const previous = closed;
   invalidate();
-  assert.ok(!nodes(modal.render()).some((n) => typeof n.type === "function"));
+  assert.equal(closed, previous + 1, "restricted access closes the comparison");
+  exits();
+  read = async () => ({ name: "Sample", rows: [{ currency: "AFN", minor: null }] });
+  show("offline");
+  await settleUI();
+  exits();
+  read = async () => null;
+  show("refused");
+  await settleUI();
+  exits();
+  read = async () => { throw new Error("unavailable"); };
+  show("error");
+  await settleUI();
+  exits();
+  const before = closed;
+  identity();
+  assert.equal(closed, before + 1, "leaving the account ends the comparison");
+  locked = true;
+  modal.render();
+  assert.equal(closed, before + 2, "a comparison must not reappear after unlocking");
   modal.unmount();
   card.unmount();
 }

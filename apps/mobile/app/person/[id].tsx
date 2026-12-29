@@ -834,6 +834,7 @@ export default function PersonDetailScreen() {
   readState.current = loadFailed && !person ? "failed" : readingSave ? "reading" : "ready";
   const [sheetFor, setSheetFor] = useState<Entry | null>(null);
   const [checkScope, setCheckScope] = useState<string | null>(null);
+  const closeComparison = useCallback(() => setCheckScope(null), []);
   const [signingIn, setSigningIn] = useState(false);
   // A tally that stands open: the one that was just saved, or one that a button leads
   // to. `show` scrolls to it and lights it up for a moment.
@@ -1930,7 +1931,13 @@ export default function PersonDetailScreen() {
     !confirmSettle &&
     !showSettledListPrompt &&
     !visibleRemovalConfirmation;
-  const tallyDirectionEnabled = tallyInteractionEnabled && !selecting;
+  // Overflow actions run after their menu closes. Another dialog can own
+  // the window by then. Never leave a comparison underneath it to return later.
+  const comparing = checkScope === flowScope && tallyInteractionEnabled && !selecting;
+  useEffect(() => {
+    if (checkScope && !comparing) closeComparison();
+  }, [checkScope, comparing, closeComparison]);
+  const tallyDirectionEnabled = tallyInteractionEnabled && !selecting && !comparing;
   const tallyInteraction = useRef({
     filter: tallyFilter,
     hasFilters: tallyFiltersApplied,
@@ -3801,6 +3808,7 @@ export default function PersonDetailScreen() {
                             if (
                               !screenIsCurrent() ||
                               !activeVaultId ||
+                              !tallyInteraction.current.enabled ||
                               isLimitedVault(activeVaultId) ||
                               selectionBusyRef.current ||
                               selectionContext.current.selecting
@@ -4199,6 +4207,7 @@ export default function PersonDetailScreen() {
                         lines={combinedBalances.map(currencyLine)}
                         active={
                           !savedBalance &&
+                          !comparing &&
                           !compactDock &&
                           !selecting &&
                           !dateSheetVisible &&
@@ -5170,12 +5179,12 @@ export default function PersonDetailScreen() {
         }}
       />
 
-      {checkScope === flowScope && activeVaultId && canCheckBalances && !selecting && (
+      {comparing && activeVaultId && canCheckBalances && (
         <BalanceCheck
           key={flowScope}
           vault={activeVaultId}
           personId={id}
-          onClose={() => setCheckScope(null)}
+          onClose={closeComparison}
         />
       )}
       <ExportSheet

@@ -2953,6 +2953,18 @@ async function inlineSearchScopeTests() {
   assert.equal(comparison.props.personId, "person");
   assert.equal(comparison.props.vault, "vault");
   assert.equal(comparison.props.entries, undefined, "a search cannot supply partial entries");
+  const exportAction = find("OverflowMenu")!.props.actions.find((a: any) => a.icon === "document-text-outline");
+  exportAction.onPress();
+  await flush();
+  assert.equal(find("BalanceCheck"), undefined, "a second sheet must not strand a comparison behind it");
+  check.onPress();
+  await flush();
+  find("ExportSheet")!.props.onDismiss();
+  await flush();
+  assert.equal(find("BalanceCheck"), undefined, "a delayed menu action cannot reopen it");
+  check.onPress();
+  await flush();
+  assert.ok(find("BalanceCheck"));
   comparison.props.onClose();
   await flush();
   assert.equal(find("BalanceCheck"), undefined);
