@@ -7,7 +7,7 @@ import { LoadingIndicator } from "../../../components/LoadingIndicator";
 import { Button } from "../../../components/Button";
 import { ConfirmDialog } from "../../../components/ConfirmDialog";
 import { ScreenHeader } from "../../../components/SettingsScreen";
-import { TallyMediaPicker } from "../../../components/TallyMediaPicker";
+import { TallyMediaPicker, useMediaFilePicker } from "../../../components/TallyMediaPicker";
 import { TallyAttachment } from "../../../components/TallyAttachment";
 import { useAppLockPrivacy } from "../../../lib/app-lock-privacy";
 import { colors } from "../../../lib/colors";
@@ -148,6 +148,11 @@ function Editor({ vault, target }: { vault: string; target: MediaTarget }) {
   const [drafts, setDrafts] = useState<MediaDraft[]>([]);
   const [working, setWorking] = useState(false);
   const [recording, setRecording] = useState(false);
+  const filePicker = useMediaFilePicker({
+    drafts,
+    onChange: setDrafts,
+    onBusyChange: setRecording,
+  });
   const [removing, setRemoving] = useState<MediaItem | null>(null);
   const [error, setError] = useState("");
   const active = useRef(true);
@@ -299,14 +304,17 @@ function Editor({ vault, target }: { vault: string; target: MediaTarget }) {
           />
         </View>
       ) : null}
-      {access && !access.writable && !access.offline && !existing.length && (
+      {access && !access.writable && !access.offline && (drafts.length > 0 || !existing.length) && (
         <Text style={[styles.hint, dir]}>
-          {copy("No files available.", "فایلی در دسترس نیست.", "هیڅ فایل نشته.")}
+          {drafts.length
+            ? failureText(403)
+            : copy("No files available.", "فایلی در دسترس نیست.", "هیڅ فایل نشته.")}
         </Text>
       )}
       {access && ((access.writable && !full) || drafts.length > 0) ? (
         <View style={styles.section}>
           <TallyMediaPicker
+            filePicker={filePicker}
             audienceShown
             drafts={drafts}
             onChange={setDrafts}

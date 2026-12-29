@@ -307,13 +307,22 @@ async function billEditor() {
   ]);
 }
 
-async function savedTallyPage() {
+async function savedTallyPage(scenario: string) {
   const hooks = uiHooks();
   const react = {
     ...hooks.react,
     useSyncExternalStore: (_: unknown, read: () => unknown) => read(),
   };
-  const request = deferred<any>();
+  let request = deferred<any>();
+  const choice = deferred<MediaDraft[]>();
+  const discarded: string[] = [];
+  const capture = {
+    photos: () => choice.promise,
+    pickPdf: () => choice.promise,
+    discardDraft: (uri: string) => discarded.push(uri),
+  };
+  const { picker } = pickerFixture(hooks, capture);
+  let foreground!: (state: string) => void;
   const session = { accountId: "me", jwt: "test" };
   const target = { entry_id: "entry", scope: "private" };
   const db = {
@@ -332,17 +341,39 @@ async function savedTallyPage() {
     View: "View",
     ScrollView: "ScrollView",
     StyleSheet: { create: (s: any) => s },
-    AppState: { addEventListener: () => ({ remove() {} }) },
+    AppState: {
+      addEventListener: (_: string, listener: typeof foreground) => {
+        foreground = listener;
+        return { remove() {} };
+      },
+    },
   };
+  let reconciled = 0;
+  let queued = scenario !== "restricted";
   const media = {
-    MediaError: class extends Error {},
+    MediaError: class extends Error {
+      constructor(public status: number) {
+        super();
+      }
+    },
+    canAddMedia: (answer: any) => answer.writable,
+    reconcileTallyCache: () => {
+      reconciled++;
+    },
     mediaTargetKey: () => "private:entry",
     onMediaChanged: () => () => {},
-    queuedTallyMedia: async () => [{ ...target, id: "waiting", kind: "voice", local: "waiting" }],
-    offlineTallyMedia: async () => ({
-      writable: true,
-      items: [{ ...target, id: "saved", kind: "image" }],
-    }),
+    queuedTallyMedia: async () =>
+      !queued ? [] : [{ ...target, id: "waiting", kind: "voice", local: "waiting" }],
+    offlineTallyMedia: async () =>
+      scenario === "restricted"
+        ? null
+        : {
+            writable: true,
+            items:
+              scenario === "pdf"
+                ? ["a", "b", "c", "d"].map((id) => ({ ...target, id, kind: "image" }))
+                : [{ ...target, id: "saved", kind: "image" }],
+          },
     queryTallyMedia: () => request.promise,
   };
   const catalog = compileUI("../use-tally-attachments", {
@@ -353,7 +384,7 @@ async function savedTallyPage() {
     "./auth": { captureCurrentSession: async () => session },
     "./i18n": { getLocale: () => "en" },
     "./tally-media": media,
-    "./tally-photos": {},
+    "./tally-photos": { rememberPhotoCounts: () => {} },
   });
   let locked = false;
   const { default: Page } = compileUI("../../app/entry/[id]/attachments", {
@@ -366,7 +397,7 @@ async function savedTallyPage() {
     "../../../lib/app-lock-privacy": { useAppLockPrivacy: () => locked },
     "../../../lib/use-tally-attachments": catalog,
     "../../../lib/tally-media": media,
-    "../../../lib/tally-media-capture": {},
+    "../../../lib/tally-media-capture": capture,
     "../../../lib/db-tx": db,
     "../../../lib/direction": { rowDir: () => ({}), textDir: () => ({}), useIsRTL: () => false },
     "../../../lib/colors": { colors: {} },
@@ -378,7 +409,7 @@ async function savedTallyPage() {
     "../../../lib/gold-checkout-intent": {},
     "../../../components/Button": { Button: "Button" },
     "../../../components/ConfirmDialog": { ConfirmDialog: "Confirm" },
-    "../../../components/TallyMediaPicker": { TallyMediaPicker: "Picker" },
+    "../../../components/TallyMediaPicker": { ...picker, TallyMediaPicker: "Picker" },
     "../../../components/TallyAttachment": { TallyAttachment: "File" },
     "../../../components/SettingsScreen": { ScreenHeader: "Header" },
   });
@@ -386,6 +417,64 @@ async function savedTallyPage() {
   const tree = () => nodes(hooks.render(() => editor.type(editor.props)));
   tree();
   await settleUI();
+  const controls = () => tree().find((n) => n.type === "Picker")?.props;
+  const files = () =>
+    tree()
+      .filter((n) => n.type === "File")
+      .map((n) => n.props.item.id);
+  const refresh = async () => {
+    request = deferred<any>();
+    foreground("active");
+    tree();
+    await settleUI();
+  };
+  const photo = (id: string): MediaDraft => ({
+    id,
+    uri: id,
+    kind: "image",
+    content_type: "image/jpeg",
+  });
+  if (["restricted", "pdf", "attached"].includes(scenario)) {
+    const attachments =
+      scenario === "pdf"
+        ? ["a", "b", "c", "d"].map(photo)
+        : scenario === "attached"
+          ? [{ id: "remote", kind: "pdf" }]
+          : [];
+    request.resolve({ attachments, writable: true, supports_pdf: true });
+    await settleUI();
+    const before = controls()!;
+    assert.ok(before);
+    const pdf = scenario === "pdf";
+    const pending =
+      scenario === "attached" ? null : before.filePicker.select(pdf ? "pdf" : "camera", 1);
+    if (scenario === "attached") queued = false;
+    await refresh();
+    if (scenario === "attached") {
+      assert.deepEqual(
+        files(),
+        ["remote"],
+        "refresh the outbox without remounting the attached PDF",
+      );
+    } else {
+      assert.ok(controls(), scenario + " controls survive foreground refresh");
+      assert.ok(pending, "editor owns the file picker");
+      request.resolve({ attachments: [], writable: false });
+      await settleUI();
+      assert.ok(!controls());
+      choice.resolve([
+        pdf
+          ? { id: "new", kind: "pdf", uri: "new", content_type: "application/pdf" }
+          : photo("new"),
+      ]);
+      await pending;
+      assert.equal(controls()?.drafts[0]?.id, "new", "selection survives controls unmounting");
+      assert.deepEqual(discarded, []);
+      assert.match(JSON.stringify(tree()), /permission to make this change/);
+    }
+    hooks.unmount();
+    return;
+  }
   assert.equal(
     tree().filter((n) => n.type === "File").length,
     2,
@@ -407,7 +496,14 @@ async function savedTallyPage() {
 }
 
 async function main() {
-  await savedTallyPage();
+  for (const scenario of [
+    "offline",
+    "restricted",
+    "pdf",
+    "attached",
+  ]) {
+    await savedTallyPage(scenario);
+  }
   await billEditor();
   await picker();
   let supported = false;

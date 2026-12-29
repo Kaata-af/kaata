@@ -127,7 +127,25 @@ export function useMediaCatalog(vault: string | null, rows: readonly Row[], edit
         ];
       };
       setQueue({ key, data: new Map(targets.map(unanswered)) });
-      if (editor) setResult(undefined);
+      const withQueue = (k: string, remote: MediaItem[]) => [
+        ...remote,
+        ...mine(k).filter((item) => !remote.some((r) => r.id === item.id)),
+      ];
+      // Returning from a system picker triggers another query. Keep the server
+      // permissions and mounted previews while refreshing this phone's outbox.
+      if (editor && targets.length === 1) {
+        const k = mediaTargetKey(targets[0]);
+        setResult((previous) => {
+          const last = previous?.key === key ? previous.data.get(k) : undefined;
+          if (!last || last.offline || last.session.bindingVersion !== session.bindingVersion)
+            return undefined;
+          const items = withQueue(
+            k,
+            last.items.filter((item) => !item.local),
+          );
+          return { key, scope, data: new Map([[k, { ...last, session, items }]]) };
+        });
+      }
       const data = new Map<string, Access>();
       const answered = new Map<string, number>();
       for (let i = 0; active && i < targets.length; i += 100) {
@@ -149,14 +167,11 @@ export function useMediaCatalog(vault: string | null, rows: readonly Row[], edit
           }
           const remote = catalog?.attachments.filter((item) => mediaTargetKey(item) === k) ?? [];
           if (editor) void reconcileTallyCache(session, vault, target, remote);
-          const local = denied
-            ? []
-            : mine(k).filter((item) => !remote.some((r) => r.id === item.id));
           if (catalog && (target.scope === "private" || target.scope === "shared"))
             answered.set(target.entry_id, remote.length);
           data.set(k, {
             session,
-            items: [...remote, ...local],
+            items: denied ? [] : withQueue(k, remote),
             writable: !!catalog && canAddMedia(catalog, target),
             supportsPdf: catalog?.supports_pdf === true,
             offline: !catalog,
