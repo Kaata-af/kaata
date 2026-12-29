@@ -56,6 +56,29 @@ export function nameInLine(name: string, rtl: boolean): string {
   return firstLetter.exec(name)?.[1] ? directed(name, true) : ltrIsolate(name);
 }
 
+/** A question can combine a name, a price, a calendar date and a note.
+ * Android through 14 misorders nested isolates on the next visual line.
+ * Keep the innermost values, replacing their surrounding groups (a date
+ * with isolated digits, for example) with marks in the paragraph direction. */
+export function questionLine(text: string, rtl: boolean): string {
+  if (!rtl || !/[\u2066-\u2069]/.test(text)) return text;
+  const flat = text.replace(
+    /[\u2066-\u2068]([^\u2066-\u2069]*)\u2069|[\u2066-\u2069]/g,
+    (match, value?: string) => {
+      if (value == null) return "\u200f";
+      // The amount and its unit must stay on the same line.
+      const part = match.startsWith("\u2066") && /^[\d,.-]+ /.test(value)
+        ? value.replace(/ /g, "\u00a0")
+        : value;
+      // A metal label can contain both "mg" and the local name.
+      if (/[\u0620-\u065f\u066e-\u06ef]/.test(part) && /[A-Za-z]/.test(part))
+        return directed(part.replace(/[A-Za-z0-9]+(?:[.,:\u00a0 ]+[A-Za-z0-9]+)*/g, ltrIsolate), true);
+      return nameInLine(part, true);
+    },
+  );
+  return directed(flat, true);
+}
+
 /** The identifying line may contain only isolates and punctuation. Give the
  * separators and final stop a direction even in an LTR Android activity. */
 export function questionLead(parts: readonly (string | null | undefined)[], rtl: boolean): string {
@@ -64,5 +87,5 @@ export function questionLead(parts: readonly (string | null | undefined)[], rtl:
     .map(sentenceValue)
     .join(rtl ? "، " : ", ");
   if (!line) return "";
-  return rtl ? `\u2067${line}.\u2069` : `${line}.`;
+  return questionLine(`${line}.`, rtl);
 }

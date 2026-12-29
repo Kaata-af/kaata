@@ -1079,7 +1079,7 @@ assert.match(ask(fa, plainDelete).description, /^۶ جدی ۱۴۰۵، 2 bags of 
 for (const words of [fa, ps]) {
   const date = words.valueText({ date: DAY });
   assert.match(date, /^\u2067\u2066۶\u2069\u00a0.+\u00a0\u2066۱۴۰۵\u2069\u2069$/);
-  for (const name of ["Omar", "کریم"]) {
+  for (const name of ["Omar", "کریم", "دکان بزرگ در بازار شهر ".repeat(6).trim()]) {
     for (const currency of ["AFN", "USD", "AUM", "AGM"]) {
       const money = { minor: 151250, currency };
       const amount = words.amountText(money.minor, currency);
@@ -1091,8 +1091,18 @@ for (const words of [fa, ps]) {
         body: [{ key: "replaced", values: { amount: { money }, date: { date: DAY } } }],
       });
       const [heading, details] = q.description.split("\n");
-      assert.equal(heading, `\u2067\u2068${name}\u2069، ${amount}، ${date}.\u2069`);
-      assert.ok(details.includes(date) && details.includes(amount));
+      assert.equal(plain(heading), plain(name + "، " + amount + "، " + date + "."));
+      assert.ok(plain(details).includes(plain(date)) && plain(details).includes(plain(amount)));
+      // A wrapped Android 14 line may not need to reorder nested runs.
+      for (const line of [heading, details, q.title]) {
+        assert.match(line, /^\u200f.*\u200f$/);
+        const rtl = line.replace(/\u2066([^\u2066-\u2069]*)\u2069/g, (_, run) => {
+          assert.doesNotMatch(run, /[\u0620-\u065f\u066e-\u06ef]/);
+          return "";
+        });
+        assert.doesNotMatch(rtl, /[\u2066-\u2069A-Za-z]/);
+        if (line !== q.title) assert.ok(line.includes("1,512.50\u00a0"));
+      }
       assert.match(words.editText("openBill", { number: "12" }), /\u206612\u2069/);
     }
   }

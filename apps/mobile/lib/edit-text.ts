@@ -1,7 +1,7 @@
 // The words of editing and deleting, written out for this phone: its language,
 // calendar, the shop's own names for the two sides, and every value kept in its
 // own reading direction. lib/record-view.ts says what to write, this file how.
-import { amountInSentence, dateInSentence, questionLead, sentenceValue } from "./bidi";
+import { amountInSentence, dateInSentence, questionLead, questionLine, sentenceValue } from "./bidi";
 import { getCurrencyLabel } from "./currency";
 import { editCopy, fillEditCopy, type EditKey } from "./edit-copy";
 import { getEntryActionLabels, getEntryActionPreset } from "./entry-action-labels";
@@ -113,16 +113,17 @@ export type QuestionText = {
 
 /** The words of a question, ready for ConfirmDialog. */
 export function questionText({ title, about, body, confirm, red }: RecordQuestion): QuestionText {
+  const rtl = getLocale() !== "en";
   const first = about
     ? questionLead(
         [...(about.lead ?? []).map(valueText), valueText({ date: about.date }), about.note],
-        getLocale() !== "en",
+        rtl,
       )
     : null;
   const rest = body.map((line) => sentence(recordText(line))).join(" ");
   return {
-    title: recordText(title),
-    description: [first, rest].filter(Boolean).join("\n"),
+    title: questionLine(recordText(title), rtl),
+    description: [first, questionLine(rest, rtl)].filter(Boolean).join("\n"),
     confirmLabel: editText(confirm),
     cancelLabel: editText("keep"),
     destructive: red,
