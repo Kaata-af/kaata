@@ -19,7 +19,7 @@ type SearchResult = {
 
 const PAGE_TERMS: Record<string, string> = {
   today: "tasks follow-ups reminders",
-  overview: "overview reports dashboard analytics daily active installs",
+  overview: "overview reports dashboard analytics daily active installs landing pages conversion",
   users: "users customers accounts signed out devices",
   billing: "payments invoice receipts grants checkout hesabpay subscriptions",
   "product-usage": "inventory roznamcha hawala",

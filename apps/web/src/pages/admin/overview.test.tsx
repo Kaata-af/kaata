@@ -12,6 +12,7 @@ import {
 } from "./api";
 import { comparisonSelection } from "./DayComparison";
 import { parseComparisonPreferences } from "./day-comparison-model";
+import { spreadLabels } from "./kit/chart";
 import { Overview, OverviewReport, overviewReport } from "./Overview";
 
 function render(report?: ReturnType<typeof overviewReport>, client = new QueryClient()) {
@@ -58,6 +59,7 @@ test("Activity opens on Daily and loads business insights only on Summary", () =
   assert.equal(overviewReport("/users?report=features"), "activity");
   assert.equal(overviewReport("/overview?report=devices"), "devices");
   for (const [id, reports] of [
+    ["landing", ["landing"]],
     ["summary", ["big-networks", "revenue", "stats"]],
     ["growth", ["growth", "stats"]],
     ["devices", ["stats"]],
@@ -163,6 +165,51 @@ test("the daily chart adds an estimate for the whole day beside what is counted 
     assert.doesNotMatch(other, /[Ee]stimated?\b(?! appears)|≈/);
     assert.match(other, /Dec 17<\/th><td>819<\/td>/);
   }
+});
+
+test("today's new users get an estimate of their own on the same chart", () => {
+  const daily = activityData();
+  const series = daily.series.map((day, i) => ({
+    ...day,
+    first_recognized_devices: i === 29 ? 45 : 60,
+  }));
+  series[29].active = 819;
+  const draw = (days: unknown[], newToday = 45) => {
+    const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+    series[29].first_recognized_devices = newToday;
+    client.setQueryData(activityQuery("test", 30, "day").queryKey, { ...daily, series });
+    client.setQueryData(pastDaysQuery("test", "2026-12-17").queryKey, [{ days }] as never);
+    return render("activity", client).html;
+  };
+  // Three quarters of a day's new devices had come by 14:30 in Kabul.
+  const past = THURSDAYS.map(finishedDay).map((day) => ({
+    ...day,
+    points: day.points.map((point) => ({
+      ...point,
+      first_recognized_devices: point.hour < 14 ? 0 : point.hour < 24 ? 60 : 80,
+    })),
+  }));
+  const html = draw(past);
+  assert.match(
+    html,
+    /Estimate for today: about 910 active app installs and about 60 new users \(first recognized devices\), based on the last 4 Thursdays at this time\./,
+  );
+  assert.match(html, />≈ 910<\/text>/);
+  assert.match(html, />≈ 60<\/text>/);
+  assert.match(html, /Dec 17<\/th><td>819<\/td><td>45<\/td>/);
+  // Nine new users are too few to go on, and an older server sends no hours.
+  for (const other of [draw(past, 9), draw(THURSDAYS.map(finishedDay))]) {
+    assert.match(other, /Estimate for today: about 910, based on/);
+    assert.doesNotMatch(other, /new users/);
+  }
+});
+
+test("the numbers beside today's points make room for each other above the days", () => {
+  const labels = spreadLabels([{ y: 206 }, { y: 200 }, { y: 100 }, { y: 104 }], 214);
+  assert.deepEqual(
+    labels.map(({ y }) => y),
+    [100, 115, 199, 214],
+  );
 });
 
 test("past days come from the same weekday, and from last week only when those are too few", async () => {

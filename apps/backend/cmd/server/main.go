@@ -97,10 +97,9 @@ const (
 
 // Housekeeping cron cadences (see startHousekeepingCron).
 const (
-	inviteePurgeInterval    = 6 * time.Hour
-	dailyRetentionInterval  = 24 * time.Hour
-	crashReportRetention    = "90 days"
-	unclaimedVisitRetention = 180 * 24 * time.Hour
+	inviteePurgeInterval   = 6 * time.Hour
+	dailyRetentionInterval = 24 * time.Hour
+	crashReportRetention   = "90 days"
 )
 
 // shutdownDrain bounds how long a SIGTERM'd process waits for in-flight
@@ -597,6 +596,7 @@ func main() {
 		// The links he shares, and what each of them brought (docs/links.md).
 		pr.Get("/v1/admin/links", adminH.Links)
 		pr.Get("/v1/admin/links/clicks", adminH.LinkClicks)
+		pr.Get("/v1/admin/landing", adminH.Landing)
 		pr.Post("/v1/admin/links", adminH.CreateLinks)
 		pr.Put("/v1/admin/links/{id}", adminH.UpdateLink)
 		pr.Post("/v1/admin/links/{id}/archive", adminH.ArchiveLink)
@@ -1006,10 +1006,10 @@ func startHousekeepingCron(ctx context.Context, pool *pgxpool.Pool, vaultsSvc *v
 		} else if tag.RowsAffected() > 0 {
 			log.Printf("housekeeping: deleted %d crash_reports older than %s", tag.RowsAffected(), crashReportRetention)
 		}
-		if n, err := visitSvc.Forget(ctx, unclaimedVisitRetention, operatorIPs); err != nil {
+		if n, err := visitSvc.Forget(ctx, visit.Retention, operatorIPs); err != nil {
 			log.Printf("housekeeping: web_visits retention: %v", err)
 		} else if n > 0 {
-			log.Printf("housekeeping: deleted %d unclaimed web_visits older than %s", n, unclaimedVisitRetention)
+			log.Printf("housekeeping: deleted %d unclaimed web_visits older than %s", n, visit.Retention)
 		}
 		// Kaata email accounts: codes are kept 7 days, the throttle ledger and
 		// sent-mail rows 2 days (docs/kaata-accounts.md §2, privacy policy).

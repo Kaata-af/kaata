@@ -154,13 +154,15 @@ a reserved slot beside the chart description, keeping the view and range
 controls stationary. Switching granularity cannot temporarily label cached
 daily points as hourly points; query keys and placeholder data include the bucket.
 
-The daily chart keeps today's count so far (dotted line, filled dot) and adds an
-estimate for the whole day (dashed line, hollow ring). `day-projection.ts`
+The daily chart keeps today's counts so far (filled dots) and adds an estimate
+for the whole day (dashed line, hollow ring), one for active app installs and one
+for new users, which are the chart's first recognized devices. `day-projection.ts`
 divides the count by the share of a usual day that had passed at this Kabul
 time: the median over the last four same weekdays or, with fewer than three
-usable ones, over the last seven days. Both come from `/v1/admin/day-comparison`
-and are read once per Kabul day. There is no estimate below ten installs, before
-a quarter of a usual day has passed, or for first recognized devices.
+usable ones, over the last seven days. Each estimate uses its own hours, because
+new devices and activity do not come at the same time of day. Both come from
+`/v1/admin/day-comparison` and are read once per Kabul day. There is no estimate
+below ten today, or before a quarter of a usual day has passed.
 
 **Busy hours** shows a typical day's 24 clock hours over the last 7 or 30 days.
 Each value is the mean of the recorded completed hours for that hour of day,
@@ -280,6 +282,91 @@ Focused checks: `go test ./internal/admin -run TestDayComparison` from
 from `apps/web`. They cover cross-hour deduplication, hour/midnight boundaries,
 coverage gaps, multi-day ordering, presets, selection validation, timezone
 independence, common cutoffs, baselines, visibility, preferences and CSV output.
+
+## Landing pages
+
+**Activity → Landing pages** (`/overview?report=landing`) answers one question
+first: did fewer people come, or did fewer of them go on to a store, since when,
+on which phones, and only from the ads or from everybody. The numbers, the days
+and the breakdown below it explain that answer.
+
+`GET /v1/admin/landing?days=7|30|90&page=/hawala&at=2026-12-27T12` (an hour in
+Kabul) reads `web_visits`, `installs` and `accounts`. Without `days` the chart is
+long enough to show the compared moment. `landing.go` counts, `landing-model.ts`
+judges and writes the sentences.
+
+- **Visit:** one browser (network address and user agent) that opens a public
+  page through one link, or without any. Reloads and other pages within an hour
+  are the same visit. Two people with the same kind of phone behind one mobile
+  address can look like one, so visits are slightly too low in busy hours.
+- **Tapped:** visits with a tap on a store button within an hour after them. A tap
+  belongs to the latest visit before it.
+- **Installed:** installs of the link, counted when they happened, as a share of
+  the visits through links in the same time.
+- **Signed up:** new accounts of the link, counted once when they were opened: in
+  a browser through `account_sources`, in the app through the first install.
+- **Proven by Google Play:** installs whose link or kind of link Google Play
+  named. All others, iPhones included, are matched by network and are estimates.
+
+What counts and what does not:
+
+- **Pages** are `/`, `/personal`, `/inventory`, `/hawala`, `/download`, `/pricing`
+  and `/links` (`landingPages`), whatever the language in the address. Visits to
+  other public pages are only named in the help text.
+- **Ads** are links with the channel Facebook ad, and unsaved names that start
+  with `fb-`. Everything else is "others".
+- A browser remembers its last link for 30 days. Somebody who comes back without
+  the link in the address did not come through the ad again, so this is no visit.
+- Links that open a store or a chat directly skip the pages. Their installs are
+  only in Links, or they would stand against visits that never happened. The same
+  goes for a link that opened a store at any time in the loaded days, because
+  nothing remembers when its target was changed.
+- An install does not know the page or the country of its visit, so those two
+  breakdowns stop at the tap.
+- Robots, own devices, operator accounts and operator networks never count.
+- Visits are counted since 26 December 2026, 03:00 in Kabul (`landingSince`), and
+  their country since 13:00 that day. Earlier hours are left out of the chart and
+  never compared, because they are unknown and not zero.
+- Visits without an install are deleted after 180 days (`visit.Retention`). The
+  ones that stay would look like days on which everybody tapped, so older hours
+  are unknown too (`landingKnown`).
+
+**Before and after.** The later side runs from the moment to the last full hour
+whose visits had an hour to tap, 28 days at most. The earlier side is as long and
+lies whole days before it, so both cover the same hours of the day. When little
+was counted before the moment, the later side ends early. The page then speaks of
+that time and adds the last 24 hours.
+
+Without a chosen moment the server looks for one (`landing_search.go`). For the
+visits and for the share that taps, of the ads and of the others, it splits the
+last 28 days at the hour where the two parts differ most, then looks again after
+that hour until nothing else changed. So it finds the last clear change within 14
+days. Hundreds of hours always hold something by chance, so a split needs four
+standard errors, and the two equal sides around it three. Days may differ by a
+fifth without a reason. The page compares around the change that moved the most
+taps a day and names the others in one sentence.
+
+The page judges both sides again (`landing-model.ts`):
+
+- A share changed when the difference is at least three standard errors and 8% of
+  the share. It is the same when it is close and could not be far off either.
+  Anything between is "can be chance". Below 50 visits a side, or five expected
+  taps, it is "too few to say", and below 30 visits no percentage is shown.
+- Visits changed when they moved by a fifth and by three standard errors.
+- Installs come up to days after their visit. They are only judged, and only shown
+  as a share, when a side is three days long and the visits did not change much.
+  Otherwise the share would jump although the same people install as before.
+- A page, a link or a phone is named as the source only when it alone changed, or
+  when nothing in it changed and more visits are of a kind that always tapped less.
+
+`landing-changes.ts` lists the changes of the pages for the marks in the chart.
+[The landing pages' document](web-landing-pages.md#changing-a-page) says when to
+add one. The page never says that a change caused anything, only that one was
+marked near the moment.
+
+The report takes about a second for a few hundred thousand visits and is cached
+for a minute (`cache.go`). Most of that time goes into sorting visits by browser,
+so an index would not help.
 
 ## Page addresses
 

@@ -23,7 +23,9 @@ type Install struct {
 // CreditPlay records what Google Play said about a new Android installation.
 // Play may be unavailable on the first launch, so a report is accepted during
 // the first day. An app that only knows the kind of link is credited to the
-// general link of that kind until CreditNetwork finds the one it was.
+// general link of that kind until CreditNetwork finds the one it was. A name that
+// nobody saved is kept like the tag of its visits, and saving it as a link
+// brings both along (admin.CreateLinks).
 func CreditPlay(ctx context.Context, tx pgx.Tx, in Install) error {
 	link, source := strings.ToLower(in.PlayLink), in.PlaySource
 	if !LinkKey.MatchString(link) {
@@ -37,9 +39,11 @@ func CreditPlay(ctx context.Context, tx pgx.Tx, in Install) error {
 	}
 	_, err := tx.Exec(ctx, `
 		WITH named AS (
-			SELECT id, key FROM links WHERE key IN ($2, $3) ORDER BY key = $2 DESC LIMIT 1
+			SELECT id, key FROM links WHERE key = COALESCE(NULLIF($2, ''), $3)
 		), evidence AS (
-			SELECT COALESCE(NULLIF($3, ''), (SELECT key FROM named)) AS source, (SELECT id FROM named) AS link_id
+			SELECT CASE WHEN named.id IS NOT NULL THEN COALESCE(NULLIF($3, ''), named.key)
+			            WHEN $3 <> '' THEN COALESCE(NULLIF($2, ''), $3) END AS source, named.id AS link_id
+			FROM (SELECT 1) one LEFT JOIN named ON TRUE
 		)
 		UPDATE installs i SET
 			source = e.source, attribution_method = 'play_referrer',

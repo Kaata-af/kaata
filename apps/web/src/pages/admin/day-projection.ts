@@ -1,14 +1,16 @@
 import type { DayComparisonResult } from "./api";
+import type { ComparisonMetric } from "./day-comparison-model";
 import { msUntilReportingMidnight, reportingDay } from "./dates";
 
 const DAY = 24 * 60 * 60_000;
+const METRICS: readonly ComparisonMetric[] = ["active", "first_recognized_devices"];
 // Below these the estimate would jump with every single app that opens.
 const MIN_DAYS = 3;
 const MIN_COUNT = 10;
 const MIN_SHARE = 0.25;
 
 export type DayProjection = {
-  /** Active app installs expected by Kabul midnight. */
+  /** What is expected by Kabul midnight. */
   value: number;
   /** The finished days it is based on, newest first. */
   days: string[];
@@ -18,22 +20,38 @@ export type DayProjection = {
 
 type Day = NonNullable<DayComparisonResult["days"]>[number];
 
-/** The days a report followed from midnight to midnight, today left out. */
-function finishedDays(report: DayComparisonResult | null | undefined, today: string) {
+/** The days a report followed from midnight to midnight, today left out. New
+ * devices are known for days on which activity was not followed yet. */
+function finishedDays(
+  report: DayComparisonResult | null | undefined,
+  today: string,
+  metric: ComparisonMetric,
+) {
   return (report?.days ?? []).filter(
-    (day) => day.date < today && day.completed_hours === 24 && day.activity_available,
+    (day) =>
+      day.date < today &&
+      day.completed_hours === 24 &&
+      (metric !== "active" || day.activity_available),
   );
 }
 
-/** Whether a report can carry an estimate on its own. */
+/** Whether a report can carry the estimates on its own. An older server leaves
+ * new devices out, and then there is no estimate to carry. */
 export function enoughDays(report: DayComparisonResult | null | undefined, today: string) {
-  const known = finishedDays(report, today).filter((day) => shareBy(day, 24) !== null);
-  return known.length >= MIN_DAYS;
+  return METRICS.every((metric) => {
+    const days = finishedDays(report, today, metric);
+    if (
+      days.length &&
+      days.every((day) => day.points.every((point) => point[metric] === undefined))
+    )
+      return metric !== "active";
+    return days.filter((day) => shareBy(day, 24, metric) !== null).length >= MIN_DAYS;
+  });
 }
 
-/** How much of one finished day's activity had already happened at this time. */
-function shareBy(day: Day, passed: number): number | null {
-  const at = (hour: number) => day.points.find((point) => point.hour === hour)?.active;
+/** How much of one finished day's total had already happened at this time. */
+function shareBy(day: Day, passed: number, metric: ComparisonMetric): number | null {
+  const at = (hour: number) => day.points.find((point) => point.hour === hour)?.[metric];
   const hour = Math.floor(passed);
   const [before, after, whole] = [at(hour), at(Math.min(24, hour + 1)), at(24)];
   if (before == null || after == null || whole == null || whole < MIN_COUNT) return null;
@@ -53,14 +71,15 @@ export function projectDay(
   soFar: number,
   at: string,
   reports: readonly (DayComparisonResult | null | undefined)[],
+  metric: ComparisonMetric = "active",
 ): DayProjection | null {
   const now = Date.parse(at);
   if (!Number.isFinite(now) || soFar < MIN_COUNT) return null;
   const today = reportingDay(now);
   const passed = 24 * (1 - msUntilReportingMidnight(now) / DAY);
   for (const report of reports) {
-    const known = finishedDays(report, today).flatMap((day) => {
-      const share = shareBy(day, passed);
+    const known = finishedDays(report, today, metric).flatMap((day) => {
+      const share = shareBy(day, passed, metric);
       return share === null ? [] : [{ date: day.date, share }];
     });
     if (known.length < MIN_DAYS) continue;

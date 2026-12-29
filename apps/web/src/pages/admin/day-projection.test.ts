@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { DayComparisonResult } from "./api.ts";
-import { projectDay } from "./day-projection.ts";
+import { enoughDays, projectDay } from "./day-projection.ts";
 
 // Monday 28 December 2026. 15:00 in Kabul is 10:30 UTC.
 const AT = "2026-12-28T10:30:00Z";
@@ -75,6 +75,39 @@ test("the last seven days stand in when there are fewer than three usable weekda
     days: WEEK,
     sameWeekday: false,
   });
+});
+
+test("new devices are measured against their own days and hours", () => {
+  // They come earlier in the day than activity: half of them by 15:00.
+  const withNew = (date: string, whole: number, change: Partial<Day> = {}) => {
+    const day = finished(date, 1600, change);
+    return {
+      ...day,
+      points: day.points.map((point) => ({
+        ...point,
+        first_recognized_devices: point.hour < 15 ? 0 : point.hour < 24 ? whole / 2 : whole,
+      })),
+    };
+  };
+  const days = report(...MONDAYS.map((date) => withNew(date, 80)));
+  assert.equal(projectDay(36, AT, [days], "first_recognized_devices")?.value, 72);
+  assert.equal(projectDay(700, AT, [days])?.value, 1600);
+  // Too few today, and days that never had ten of them.
+  assert.equal(projectDay(9, AT, [days], "first_recognized_devices"), null);
+  const quiet = report(...MONDAYS.map((date) => withNew(date, 8)));
+  assert.equal(projectDay(36, AT, [quiet], "first_recognized_devices"), null);
+  // Their count is known for days on which activity was not followed yet.
+  const early = report(...MONDAYS.map((date) => withNew(date, 80, { activity_available: false })));
+  assert.equal(projectDay(700, AT, [early]), null);
+  assert.equal(projectDay(36, AT, [early], "first_recognized_devices")?.value, 72);
+
+  // The second report is only read when one of the two estimates needs it.
+  assert.equal(enoughDays(days, "2026-12-28"), true);
+  assert.equal(enoughDays(quiet, "2026-12-28"), false);
+  assert.equal(enoughDays(early, "2026-12-28"), false);
+  const older = report(...MONDAYS.map((date) => finished(date, 1600)));
+  assert.equal(enoughDays(older, "2026-12-28"), true);
+  assert.equal(projectDay(36, AT, [older], "first_recognized_devices"), null);
 });
 
 test("no estimate when there is too little to go on", () => {

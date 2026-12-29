@@ -34,6 +34,7 @@ var cachedReads = map[string]time.Duration{
 	"/v1/admin/pro/billing-index": 30 * time.Second,
 	"/v1/admin/growth":            time.Minute,
 	"/v1/admin/feature-usage":     time.Minute,
+	"/v1/admin/landing":           time.Minute,
 	"/v1/admin/big-networks":      time.Minute,
 	"/v1/admin/gold-use":          5 * time.Minute,
 }

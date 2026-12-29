@@ -18,13 +18,14 @@ import {
   type Stats,
 } from "./api";
 import { reportingDay } from "./dates";
-import { projectDay } from "./day-projection";
+import { projectDay, type DayProjection } from "./day-projection";
 import { Card, ErrorCard, SkeletonCard, fmtInt, fmtPct } from "./ui";
 import { DashboardHighlights } from "./DashboardHighlights";
 import { WeeklyGrowthCard } from "./WeeklyGrowthCard";
 import { ActivityInsights, RecentInstalls, type ActivityView } from "./ActivityInsights";
 import { DeviceEstimateCard } from "./DeviceEstimateCard";
 import { UserGoalCard } from "./UserGoalCard";
+import { LandingReport } from "./LandingReport";
 import { WebUsageSection } from "./WebUsageCard";
 import { FeatureUsageSection } from "./FeatureUsageCard";
 import { hasRecognizedDeviceCounts } from "./hourly-activity";
@@ -36,6 +37,7 @@ export { WebAccounts } from "./WebUsageCard";
 
 const reports = [
   ["activity", "App activity"],
+  ["landing", "Landing pages"],
   ["summary", "Summary"],
   ["growth", "Growth"],
   ["devices", "Devices"],
@@ -77,6 +79,8 @@ export function OverviewReport({ report }: { report: Report }) {
   switch (report) {
     case "activity":
       return <ActivityReport />;
+    case "landing":
+      return <LandingReport />;
     case "features":
       return (
         <div className="ka-stack">
@@ -271,17 +275,49 @@ function dateLabel(iso: string): string {
   }
 }
 
+/** "about 910 active app installs and about 120 new users, based on …" */
+function estimateSentences(
+  today: string,
+  active: DayProjection | null,
+  newUsers: DayProjection | null,
+) {
+  const basis = ({ days, sameWeekday }: DayProjection) =>
+    `based on the last ${days.length} ${
+      sameWeekday ? format(parseISO(today), "EEEE") + "s" : "days"
+    } at this time.`;
+  const known = [
+    active && {
+      text: `about ${fmtInt(active.value)}${newUsers ? " active app installs" : ""}`,
+      basis: basis(active),
+    },
+    newUsers && {
+      text: `about ${fmtInt(newUsers.value)} new users (first recognized devices)`,
+      basis: basis(newUsers),
+    },
+  ].filter((part) => part !== null);
+  if (known.length === 2 && known[0].basis === known[1].basis)
+    return `Estimate for today: ${known[0].text} and ${known[1].text}, ${known[0].basis}`;
+  return known.map(({ text, basis }) => `Estimate for today: ${text}, ${basis}`).join(" ");
+}
+
 const ActivityChart = memo(function ActivityChart(
   s: Pick<ActivityStats, "series" | "points" | "generated_at" | "activity_timezone_since">,
 ) {
   const today = reportingDay(s.generated_at);
   const past = usePastDays(today);
   const last = s.series.at(-1);
-  const projection =
-    last?.t.slice(0, 10) === today && past.data
-      ? projectDay(last.active, s.generated_at, past.data)
-      : null;
   const showRecognizedDevices = hasRecognizedDeviceCounts(s.series);
+  const known = last?.t.slice(0, 10) === today && past.data ? past.data : null;
+  const projection = known && projectDay(last!.active, s.generated_at, known);
+  const newProjection =
+    known && showRecognizedDevices
+      ? projectDay(
+          last!.first_recognized_devices ?? 0,
+          s.generated_at,
+          known,
+          "first_recognized_devices",
+        )
+      : null;
   const acquisition = showRecognizedDevices ? "First recognized devices" : "App setups";
   const hasData = s.series.some(
     (p) =>
@@ -303,7 +339,11 @@ const ActivityChart = memo(function ActivityChart(
           label="Daily app activity"
           points={s.series.map((p) => dateLabel(p.t))}
           series={[
-            { label: "Active app installs", values: s.series.map((p) => p.active) },
+            {
+              label: "Active app installs",
+              values: s.series.map((p) => p.active),
+              estimate: projection?.value,
+            },
             {
               label: acquisition,
               values: s.series.map((p) =>
@@ -311,24 +351,20 @@ const ActivityChart = memo(function ActivityChart(
               ),
               tone: "gray",
               dashed: true,
+              estimate: newProjection?.value,
             },
           ]}
           partial
-          estimate={
-            projection ? { label: "Whole day, estimated", value: projection.value } : undefined
-          }
         />
       )}
-      {projection && (
+      {(projection || newProjection) && (
         <p className="mt-2 text-xs text-brand-sub">
-          Estimate for today: about {fmtInt(projection.value)}, based on the last{" "}
-          {projection.days.length}{" "}
-          {projection.sameWeekday ? format(parseISO(today), "EEEE") + "s" : "days"} at this time.
+          {estimateSentences(today, projection, newProjection)}
         </p>
       )}
       <ReportHelp title="How app installs are counted">
         Today is still in progress. Each install counts once per day, even if it checks in multiple
-        times. The estimate appears once about a quarter of a usual day has happened.
+        times. Each estimate appears once about a quarter of a usual day has happened.
         {showRecognizedDevices
           ? " First recognized devices count once, on the Kabul date their earliest identified setup reached the server."
           : " App setups include reinstalls and resets."}

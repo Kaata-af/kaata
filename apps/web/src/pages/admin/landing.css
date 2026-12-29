@@ -1,0 +1,211 @@
+.landing-say {
+  display: grid;
+  gap: 6px;
+  padding: 18px 20px;
+}
+.landing-say h2 {
+  font-size: 21px;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+.landing-say p {
+  max-width: 90ch;
+  color: var(--neutral-700);
+  font-size: 15px;
+  line-height: 1.6;
+}
+.landing-checks > div {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr);
+  gap: 2px 20px;
+  padding: 10px 20px;
+  border-block-start: 1px solid var(--ka-line);
+  font-size: 14px;
+  line-height: 1.6;
+}
+.landing-checks dt {
+  font-weight: 500;
+}
+.landing-checks dd {
+  color: var(--neutral-700);
+  font-variant-numeric: tabular-nums;
+}
+.landing-choose {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: 12px;
+  padding: 16px 20px;
+  border-block-start: 1px solid var(--ka-line);
+  border-radius: 0 0 12px 12px;
+  background: var(--neutral-50);
+}
+.landing-choose > :is(p, fieldset) {
+  grid-column: 1 / -1;
+}
+.landing-choose select {
+  text-overflow: ellipsis;
+}
+.landing-own {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.landing-own > p {
+  align-self: end;
+  padding-block-end: 10px;
+}
+.landing-notice {
+  max-width: none;
+}
+.landing-group {
+  padding: 14px 20px 16px;
+}
+.landing-group + .landing-group,
+.landing-foot {
+  border-block-start: 1px solid var(--ka-line);
+}
+.landing-group h3 {
+  margin-block-end: 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.landing-group > dl {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px 16px;
+}
+.landing-group dt,
+.landing-note {
+  color: var(--ka-muted);
+  font-size: 13px;
+  line-height: 20px;
+}
+.landing-group dt + dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 8px;
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 34px;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.landing-group dd > small {
+  color: var(--ka-muted);
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 20px;
+  letter-spacing: 0;
+}
+.landing-group .landing-note {
+  font-size: 12px;
+  line-height: 18px;
+}
+.landing-foot {
+  padding: 10px 20px;
+  color: var(--ka-muted);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.landing-head {
+  flex-wrap: wrap;
+  padding-inline: 20px;
+  border-block-end: 0;
+}
+.landing-head > h2 {
+  margin-inline-end: auto;
+}
+.landing-chart {
+  /* The gray line is half of the answer, and gray 400 on white is too pale. */
+  --neutral-400: var(--neutral-500);
+  padding: 4px 16px 12px;
+}
+.landing-chart + .landing-head {
+  border-block-start: 1px solid var(--ka-line);
+}
+.landing-changes {
+  display: grid;
+  gap: 8px;
+  padding: 12px 20px 14px;
+  border-block-start: 1px solid var(--ka-line);
+}
+.landing-changes > li {
+  display: flex;
+  gap: 10px;
+  font-size: 14px;
+  line-height: 20px;
+}
+.landing-changes > li > span {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border: 1px solid var(--neutral-400);
+  border-radius: 50%;
+  color: var(--neutral-600);
+  font-size: 12px;
+}
+.landing-changes small {
+  display: block;
+  color: var(--ka-muted);
+  font-size: 13px;
+}
+.landing-row {
+  padding-inline: 20px;
+}
+.landing-row[data-inside] {
+  padding-inline-start: 36px;
+}
+.landing-row .ka-figures > div {
+  width: 76px;
+}
+.landing-row .ka-figures small {
+  display: block;
+  color: var(--ka-muted);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 18px;
+}
+.landing-help {
+  display: grid;
+  gap: 8px;
+}
+@media (max-width: 760px) {
+  .landing-say,
+  .landing-checks > div,
+  .landing-choose,
+  .landing-group,
+  .landing-foot,
+  .landing-changes,
+  .landing-head {
+    padding-inline: 14px;
+  }
+  .landing-say h2 {
+    font-size: 19px;
+  }
+  .landing-checks > div,
+  .landing-choose {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .landing-group > dl {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .landing-chart {
+    padding-inline: 8px;
+  }
+  .landing-row {
+    padding-inline: 14px;
+  }
+  .landing-row[data-inside] {
+    padding-inline-start: 24px;
+  }
+  .landing-row .ka-figures > div {
+    flex: 1;
+    width: auto;
+  }
+}

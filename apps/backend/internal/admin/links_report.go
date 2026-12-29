@@ -103,30 +103,37 @@ func (f LinkFilter) matches(l Link) bool {
 		(f.Channel == "" || f.Channel == l.Channel)
 }
 
-// linkOutcomes lists every installation, new account and Gold payment a link or
-// a tag brought. An account belongs to the link that opened it in a browser, or
-// to the link of its first phone installation. A later reinstall through
-// another link takes no credit for a customer Kaata already had.
-const linkOutcomes = userReportInstalls + `, ` + reportExclusionCTEs + `,
+// linkBroughtCTEs name every phone installation and every new account, each with
+// the link or the tag that brought it. An account belongs to the link that
+// opened it in a browser, or to the link of its first phone installation. A
+// later reinstall through another link takes no credit for a customer Kaata
+// already had.
+const linkBroughtCTEs = userReportInstalls + `, ` + reportExclusionCTEs + `,
 	native AS (
 	  SELECT install_id, link_id, CASE WHEN link_id IS NULL THEN lower(source) END AS tag, first_seen_at,
-	         COALESCE(link_method, attribution_method) = 'play_referrer' AS exact, resolved_account_id AS account_id
+	         COALESCE(link_method, attribution_method) = 'play_referrer' AS exact, resolved_account_id AS account_id,
+	         reported_platform AS platform
 	  FROM report_installs
 	  WHERE NOT is_web_session AND install_id NOT IN (SELECT install_id FROM report_excluded_installs)
 	), first_install AS (
-	  SELECT DISTINCT ON (account_id) account_id, link_id, tag, first_seen_at
+	  SELECT DISTINCT ON (account_id) account_id, link_id, tag, first_seen_at, platform
 	  FROM native WHERE account_id IS NOT NULL
 	  ORDER BY account_id, first_seen_at, install_id
 	), brought AS (
 	  SELECT a.id, a.created_at,
 	         CASE WHEN web.account_id IS NOT NULL THEN web.link_id ELSE app.link_id END AS link_id,
 	         CASE WHEN web.account_id IS NULL THEN app.tag
-	              WHEN web.link_id IS NULL THEN lower(web.source) END AS tag
+	              WHEN web.link_id IS NULL THEN lower(web.source) END AS tag,
+	         CASE WHEN web.account_id IS NOT NULL THEN 'web' ELSE app.platform END AS platform
 	  FROM accounts a
 	  LEFT JOIN account_sources web ON web.account_id = a.id
 	  LEFT JOIN first_install app ON app.account_id = a.id AND app.first_seen_at < a.created_at + INTERVAL '1 day'
 	  WHERE a.id::text NOT IN (SELECT id FROM report_excluded_accounts)
-	), paid AS (
+	)`
+
+// linkOutcomes lists every installation, new account and Gold payment a link or
+// a tag brought.
+const linkOutcomes = linkBroughtCTEs + `, paid AS (
 	  SELECT account_id, recorded_at AS at, amount_minor FROM web_pro_manual_payments
 	  WHERE currency = 'AFN' AND cancelled_at IS NULL
 	  UNION ALL

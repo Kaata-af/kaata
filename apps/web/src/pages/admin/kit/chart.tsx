@@ -1,4 +1,12 @@
-import { useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
+import {
+  Fragment,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent,
+} from "react";
 import "./kit.css";
 
 // One chart for the whole admin, drawn here so that no page has to load a
@@ -16,6 +24,15 @@ export type ChartSeries = {
   values: readonly (number | null)[];
   tone?: ChartTone;
   dashed?: boolean;
+  /** Where the line is expected to end once its last point is complete. */
+  estimate?: number;
+};
+export type ChartMark = {
+  /** Its place in time: 0 is where the first point begins, 1 where the second does. */
+  at: number;
+  /** A short number or letter, explained below the chart. */
+  label?: string;
+  strong?: boolean;
 };
 
 export function ticksFor(max: number) {
@@ -67,7 +84,10 @@ export function TimeChart({
   axis = (value) => (value >= 10_000 ? `${value / 1000}K` : value.toLocaleString("en-US")),
   height = 240,
   partial = false,
-  estimate,
+  estimateLabel = "Whole day, estimated",
+  marks = [],
+  slots = false,
+  gutter = 0,
 }: {
   /** What the chart shows, for somebody who cannot see it. */
   label: string;
@@ -83,8 +103,15 @@ export function TimeChart({
   height?: number;
   /** The last point is still being counted, so it is drawn as unfinished. */
   partial?: boolean;
-  /** Where the first line is expected to end once its last point is complete. */
-  estimate?: { label: string; value: number };
+  /** What the estimates of the series are. */
+  estimateLabel?: string;
+  /** Moments between the points, such as a change of a page. */
+  marks?: readonly ChartMark[];
+  /** Lines keep to the middle of each point's time, like bars do, so that two
+   * charts below each other share their days. Give both the same gutter. */
+  slots?: boolean;
+  /** The least room for the numbers of the axis. */
+  gutter?: number;
 }) {
   const [box, width] = useWidth();
   const [at, setAt] = useState<number | null>(null);
@@ -95,26 +122,39 @@ export function TimeChart({
       ? series.reduce((sum, { values }) => sum + (values[i] ?? 0), 0)
       : Math.max(0, ...series.map(({ values }) => values[i] ?? 0)),
   );
-  const ticks = ticksFor(Math.max(0, estimate?.value ?? 0, ...totals));
+  const estimates = series.flatMap(({ estimate, values, tone = "ink" }) =>
+    estimate == null
+      ? []
+      : [{ value: estimate, tone, before: values[n - 2], counted: values[n - 1] }],
+  );
+  const expected = (value: number) => "≈ " + format(value);
+  const ticks = ticksFor(Math.max(0, ...estimates.map(({ value }) => value), ...totals));
   const top = ticks.at(-1)!;
-  const left = Math.max(...ticks.map((tick) => axis(tick).length)) * 7 + 12;
-  const expected = estimate && "≈ " + format(estimate.value);
-  const counted = series[0]?.values[n - 1];
-  // The estimate is written beside its ring, where no line can cross it.
-  const right = expected ? expected.length * 7 + 14 : 6;
+  const left = Math.max(gutter, Math.max(...ticks.map((tick) => axis(tick).length)) * 7 + 12);
+  // An estimate is written beside its ring, where no line can cross it.
+  const right = Math.max(6, ...estimates.map(({ value }) => expected(value).length * 7 + 14));
   const plot = Math.max(1, width - left - right);
   const base = height - 26;
-  const y = (value: number) => base - (value / top) * (base - 8);
+  const head = marks.some((mark) => mark.label) ? 26 : 8;
+  const y = (value: number) => base - (value / top) * (base - head);
   const band = plot / Math.max(1, n);
+  const inSlots = slots || kind === "bars";
   const x = (i: number) =>
-    kind === "bars" ? left + band * (i + 0.5) : left + (n > 1 ? (plot * i) / (n - 1) : plot / 2);
+    inSlots ? left + band * (i + 0.5) : left + (n > 1 ? (plot * i) / (n - 1) : plot / 2);
+  const labels = spreadLabels(
+    estimates.flatMap(({ value, counted }) => [
+      { y: y(value), text: expected(value), expected: true },
+      ...(counted == null ? [] : [{ y: y(counted), text: format(counted), expected: false }]),
+    ]),
+    base,
+  );
+  const placed = nearMarks(marks, (at) => left + band * at);
   const every = Math.max(1, Math.ceil(n / Math.max(1, Math.floor(plot / 76))));
   const shown = at !== null && at < n ? at : null;
 
   const follow = (clientX: number, target: Element) => {
     const inside = clientX - target.getBoundingClientRect().left - left;
-    const index =
-      kind === "bars" ? Math.floor(inside / band) : Math.round((inside / plot) * (n - 1));
+    const index = inSlots ? Math.floor(inside / band) : Math.round((inside / plot) * (n - 1));
     setAt(Math.min(n - 1, Math.max(0, index)));
   };
   const step = (event: KeyboardEvent) => {
@@ -157,14 +197,45 @@ export function TimeChart({
           (n - 1 - i) % every ? null : (
             <text
               key={i}
-              x={Math.min(x(i), width - right)}
+              // A name in the middle of a narrow bar stays inside the chart.
+              x={Math.min(x(i), inSlots ? width - point.length * 3.4 : width - right)}
               y={height - 6}
-              textAnchor={i === n - 1 && kind === "line" ? "end" : i === 0 ? "start" : "middle"}
+              textAnchor={inSlots ? "middle" : i === n - 1 ? "end" : i === 0 ? "start" : "middle"}
             >
               {point}
             </text>
           ),
         )}
+        {placed.map((mark) => (
+          <g key={mark.x} pointerEvents="none">
+            {!mark.strong && (
+              <line
+                x1={mark.x}
+                x2={mark.x}
+                y1={mark.label ? 20 : head}
+                y2={base}
+                stroke="var(--neutral-400)"
+                strokeDasharray="2 3"
+              />
+            )}
+            {mark.label && (
+              <>
+                <rect
+                  x={mark.x - 5 - mark.label.length * 3.5}
+                  y={2}
+                  width={10 + mark.label.length * 7}
+                  height={18}
+                  rx={9}
+                  fill="var(--neutral-0)"
+                  stroke="var(--neutral-400)"
+                />
+                <text x={mark.x} y={15} textAnchor="middle">
+                  {mark.label}
+                </text>
+              </>
+            )}
+          </g>
+        ))}
         {kind === "bars"
           ? points.map((_, i) => {
               let from = 0;
@@ -197,7 +268,7 @@ export function TimeChart({
                 const spots = values.map((value, i): [number, number] | null =>
                   value === null ? null : [x(i), y(value)],
                 );
-                const open = partial && !dashed && n > 1;
+                const open = partial && n > 1;
                 const line = {
                   fill: "none",
                   stroke: TONES[tone],
@@ -229,33 +300,46 @@ export function TimeChart({
                 );
               })
               .reverse()}
-        {estimate && n > 1 && (
-          <g pointerEvents="none" stroke={TONES[series[0].tone ?? "ink"]} strokeWidth={2}>
-            {series[0].values[n - 2] != null && (
-              <path
-                fill="none"
-                strokeDasharray="3 3"
-                d={linePath([
-                  [x(n - 2), y(series[0].values[n - 2]!)],
-                  [x(n - 1), y(estimate.value)],
-                ])}
-              />
-            )}
-            {/* Filled is counted, hollow is expected. */}
-            {counted != null && (
-              <circle cx={x(n - 1)} cy={y(counted)} r={2} fill={TONES[series[0].tone ?? "ink"]} />
-            )}
-            {counted != null && y(counted) - y(estimate.value) >= 16 && (
-              <text stroke="none" x={x(n - 1) + 10} y={y(counted) + 4}>
-                {format(counted)}
-              </text>
-            )}
-            <circle cx={x(n - 1)} cy={y(estimate.value)} r={4} fill="var(--neutral-0)" />
-            <text className="ka-estimate" stroke="none" x={x(n - 1) + 10} y={y(estimate.value) + 4}>
-              {expected}
-            </text>
-          </g>
+        {/* In front of the bars, with an edge so that a black bar cannot hide it. */}
+        {placed.map(
+          ({ x, strong }) =>
+            strong && (
+              <g key={x} pointerEvents="none">
+                <path d={`M${x} ${head}V${base}`} stroke="var(--neutral-0)" strokeWidth={4.5} />
+                <path d={`M${x} ${head}V${base}`} stroke="var(--neutral-900)" strokeWidth={1.5} />
+              </g>
+            ),
         )}
+        {n > 1 &&
+          estimates.map(({ value, tone, before, counted }, i) => (
+            <g key={i} pointerEvents="none" stroke={TONES[tone]} strokeWidth={2}>
+              {before != null && (
+                <path
+                  fill="none"
+                  strokeDasharray="3 3"
+                  d={linePath([
+                    [x(n - 2), y(before)],
+                    [x(n - 1), y(value)],
+                  ])}
+                />
+              )}
+              {/* Filled is counted, hollow is expected. */}
+              {counted != null && <circle cx={x(n - 1)} cy={y(counted)} r={2} fill={TONES[tone]} />}
+              <circle cx={x(n - 1)} cy={y(value)} r={4} fill="var(--neutral-0)" />
+            </g>
+          ))}
+        {n > 1 &&
+          labels.map((label) => (
+            <text
+              key={`${label.y} ${label.text}`}
+              className={label.expected ? "ka-estimate" : undefined}
+              pointerEvents="none"
+              x={x(n - 1) + 10}
+              y={label.y + 4}
+            >
+              {label.text}
+            </text>
+          ))}
         {shown !== null && kind === "line" && (
           <g pointerEvents="none">
             <line x1={x(shown)} x2={x(shown)} y1={8} y2={base} stroke="var(--neutral-300)" />
@@ -289,23 +373,25 @@ export function TimeChart({
             {titles[shown]}
             {partial && shown === n - 1 && " · so far"}
           </p>
-          {series.map(({ label: name, values, tone = "ink", dashed }) => (
-            <div className="ka-tip-row" key={name}>
-              <ChartKey tone={tone} dashed={dashed} />
-              {name}
-              <strong>{values[shown] == null ? "—" : format(values[shown]!)}</strong>
-            </div>
+          {series.map(({ label: name, values, tone = "ink", dashed, estimate }) => (
+            <Fragment key={name}>
+              <div className="ka-tip-row">
+                <ChartKey tone={tone} dashed={dashed} bar={kind === "bars"} />
+                {name}
+                <strong>{values[shown] == null ? "—" : format(values[shown]!)}</strong>
+              </div>
+              {estimate != null && shown === n - 1 && (
+                <div className="ka-tip-row">
+                  <ChartKey tone={tone} ring />
+                  {estimateLabel}
+                  <strong>{expected(estimate)}</strong>
+                </div>
+              )}
+            </Fragment>
           ))}
-          {estimate && shown === n - 1 && (
-            <div className="ka-tip-row">
-              <ChartKey tone={series[0].tone ?? "ink"} ring />
-              {estimate.label}
-              <strong>{expected}</strong>
-            </div>
-          )}
         </div>
       )}
-      {(series.length > 1 || estimate) && (
+      {(series.length > 1 || estimates.length > 0) && (
         <div className="ka-legend">
           {series.map(({ label: name, tone = "ink", dashed }) => (
             <span key={name}>
@@ -313,10 +399,12 @@ export function TimeChart({
               {name}
             </span>
           ))}
-          {estimate && (
+          {estimates.length > 0 && (
             <span>
-              <ChartKey tone={series[0].tone ?? "ink"} ring />
-              {estimate.label}
+              {estimates.map(({ tone }) => (
+                <ChartKey key={tone} tone={tone} ring />
+              ))}
+              {estimateLabel}
             </span>
           )}
         </div>
@@ -343,12 +431,14 @@ export function TimeChart({
                 ))}
               </tr>
             ))}
-            {estimate && (
+            {estimates.length > 0 && (
               <tr>
                 <th scope="row">
-                  {titles[n - 1]}, {estimate.label}
+                  {titles[n - 1]}, {estimateLabel}
                 </th>
-                <td>{expected}</td>
+                {series.map(({ label: name, estimate }) => (
+                  <td key={name}>{estimate == null ? "—" : expected(estimate)}</td>
+                ))}
               </tr>
             )}
           </tbody>
@@ -356,6 +446,28 @@ export function TimeChart({
       </div>
     </div>
   );
+}
+
+/** The numbers beside the last point, from the top down. They make room for each
+ * other, and none of them goes below the chart. */
+export function spreadLabels<T extends { y: number }>(labels: readonly T[], base: number) {
+  const placed = [...labels].sort((a, b) => a.y - b.y).map((label) => ({ ...label }));
+  for (let i = 1; i < placed.length; i++) placed[i].y = Math.max(placed[i].y, placed[i - 1].y + 15);
+  for (let i = placed.length - 1; i >= 0; i--)
+    placed[i].y = Math.min(placed[i].y, i === placed.length - 1 ? base : placed[i + 1].y - 15);
+  return placed;
+}
+
+/** Marks that would cover each other share one label: "1–3". */
+function nearMarks(marks: readonly ChartMark[], x: (at: number) => number) {
+  const placed: { x: number; label?: string; strong?: boolean; first?: string }[] = [];
+  for (const mark of [...marks].sort((a, b) => a.at - b.at)) {
+    const near = placed.at(-1);
+    if (near?.label && mark.label && !near.strong && !mark.strong && x(mark.at) - near.x < 26)
+      near.label = `${near.first}–${mark.label}`;
+    else placed.push({ ...mark, x: x(mark.at), first: mark.label });
+  }
+  return placed;
 }
 
 function ChartKey({

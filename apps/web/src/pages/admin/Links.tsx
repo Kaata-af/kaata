@@ -12,6 +12,7 @@ import { fetchAdmin, postAdmin, useAdminToken } from "./api";
 import { afghani, ago, compact, count, shortDay } from "./format";
 import { TimeChart } from "./kit/chart";
 import { Delta, Dialog, Head, Loading, Segments } from "./kit/parts";
+import { CHANNELS, channelName, countryName, type Channel } from "./link-names";
 import { ErrorCard } from "./ui";
 
 // Types of internal/admin/{links,links_report}.go.
@@ -69,22 +70,6 @@ type Click = {
   installed: boolean;
 };
 
-const CHANNELS = {
-  facebook_ads: "Facebook ad",
-  facebook: "Facebook",
-  instagram: "Instagram",
-  tiktok: "TikTok",
-  youtube: "YouTube",
-  telegram: "Telegram",
-  whatsapp: "WhatsApp",
-  sms: "SMS",
-  flyer: "Flyer",
-  person: "Person",
-  bill: "Bill",
-  other: "Other",
-} as const;
-type Channel = keyof typeof CHANNELS;
-const channelName = (id: string) => CHANNELS[id as Channel] ?? "Other";
 const TARGETS = [
   { value: "download", label: "Download page" },
   { value: "store", label: "App store" },
@@ -356,15 +341,6 @@ export function Links() {
       {code && <LinkCode link={code} onClose={() => setCode(null)} />}
     </div>
   );
-}
-
-const regions = new Intl.DisplayNames("en", { type: "region" });
-function countryName(code: string) {
-  try {
-    return /^[A-Z]{2}$/.test(code) ? (regions.of(code) ?? code) : code || "Unknown";
-  } catch {
-    return code;
-  }
 }
 
 function Shares({

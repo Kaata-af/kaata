@@ -70,8 +70,9 @@ func TestPlayNamesTheKindOfLinkAndTheNetworkNamesTheLink(t *testing.T) {
 		{"a phone before a computer", "ios", "192.0.2.7", "", "", credit{"eid-fb", "ip_match", "eid-fb", "ip_match"}},
 		{"then the computer", "ios", "192.0.2.7", "", "", credit{"flyer", "ip_match", "flyer", "ip_match"}},
 		{"a newer app names the link", "android", "192.0.2.9", "organic_posts", "Eid-FB", credit{"organic_posts", "play_referrer", "eid-fb", "play_referrer"}},
-		{"a link that is gone", "android", "192.0.2.9", "facebook_ads", "deleted", credit{"facebook_ads", "play_referrer", "facebook_ads", "play_referrer"}},
-		{"only a link that is gone", "android", "192.0.2.9", "", "deleted", credit{}},
+		// The network of the visit says nothing here, and Play's word is enough.
+		{"an ad whose name nobody saved", "android", "192.0.2.9", "organic_posts", "FB-sewing", credit{"fb-sewing", "play_referrer", "", ""}},
+		{"a name without its kind", "android", "192.0.2.9", "", "fb-sewing", credit{}},
 		{"an invented word", "android", "192.0.2.9", "anything", "", credit{}},
 		{"an iphone cannot speak for Play", "ios", "192.0.2.9", "bill_share", "eid-fb", credit{}},
 	} {

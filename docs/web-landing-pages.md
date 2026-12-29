@@ -19,7 +19,9 @@ Put the language first: `kaata.af/af` is Dari, `kaata.af/ps` Pashto and `kaata.a
 - Choosing another language on the page changes the address, so a copied link opens the same page.
 - `?lang=ps` works on every public page as well. Keep the exact form of the [Gold banner links](web-pro.md#from-a-gold-banner-to-a-payment).
 
-Give each ad a name of its own with `?s=`, for example `kaata.af/af/personal?s=fb-sewing`. Use lowercase letters, digits and hyphens. **Admin → Campaigns** then shows the visits and the estimated installs for each name. A phone keeps the first name it came with for 30 days, so test a new link in a private window.
+Give each ad a name of its own with `?s=`, for example `kaata.af/af/personal?s=fb-sewing`. Use lowercase letters, digits and hyphens. Start the name of an ad with `fb-`, or save it under **Admin → Links** with the channel Facebook ad. Only then does it count as an ad. A phone keeps the newest name it came with for 30 days, so test a new link in a private window.
+
+**Admin → Links** shows what each name brought ([links.md](links.md)). **Admin → Activity → Landing pages** shows how many visits of each page led to a store, an install and an account, and compares before and after. Ads can only be compared there when each has a name of its own.
 
 ## Where the main button leads
 
@@ -29,9 +31,7 @@ Give each ad a name of its own with `?s=`, for example `kaata.af/af/personal?s=f
 | ---------------- | ----------- | --------- | ---------------------------------------- |
 | `/`, `/personal` | Google Play | App Store | The download page, with its code to scan |
 | `/inventory`     | Google Play | App Store | Kaata web                                |
-| `/hawala`        | Google Play | Kaata web | Kaata web                                |
-
-Kaata 3.0 for iPhone has no hawalas. Once 3.1 or later is public in the App Store, empty `MISSING_ON_IPHONE` in that file.
+| `/hawala`        | Google Play | App Store | Kaata web                                |
 
 The quieter second link is the video guide on the main page. On the other pages it opens a WhatsApp chat with us, and its first line says which page the question is about. The round WhatsApp button further down sends the same line.
 
@@ -43,7 +43,9 @@ The words are in `home-copy.ts`, `personal-copy.ts`, `inventory-demo-copy.ts` an
 - Claim only what the public app does today, on both kinds of phone. Say where Kaata Gold is needed.
 - Use invented people in the examples. The sums come from the app's own code (`inventory-example.ts`, `hawala-example.ts`, `personal-example.ts`), and nothing typed there leaves the page.
 
-A new page needs a route in `App.tsx`, a line in `SITE_PATHS` (`lib/language.ts`) and in `prerender.tsx`, its path in the `Caddyfile` and its addresses in `sitemap.xml`. `bun test scripts` compares these with each other.
+**Whoever changes a landing page adds a line to `apps/web/src/pages/admin/landing-changes.ts`:** when it went live in Kabul, on which pages, and what a visitor sees now. The report marks it in the chart and can compare the days before and after it. Leave out what nobody would notice.
+
+A new page needs a route in `App.tsx`, a line in `SITE_PATHS` (`lib/language.ts`) and in `prerender.tsx`, its path in the `Caddyfile` and its addresses in `sitemap.xml`. `bun test scripts` compares these with each other. If ads lead to it, add it to `landingPages` in `apps/backend/internal/admin/landing.go` and to `PAGE_NAMES` in `landing-model.ts` as well.
 
 ### Pictures for shared links
 

@@ -59,6 +59,8 @@ const TOPICS: Record<string, readonly string[]> = {
   "product-usage": ["ledger", "customers", "money"],
   "big-networks": ["ledger", "people"],
   links: ["links", "people", "money"],
+  // It compares finished hours, so reading it every minute is enough.
+  landing: [],
   "link-clicks": ["links"],
   revenue: ["money"],
   "billing-index": ["money"],

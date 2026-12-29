@@ -96,6 +96,9 @@ func (s *Service) Record(ctx context.Context, p RecordParams) error {
 	})
 }
 
+// Retention is how long a visit that led to no installation is kept.
+const Retention = 180 * 24 * time.Hour
+
 // Forget deletes the rows older than the retention that led to no install. The
 // daily totals keep what they counted, in the same statement. Visits from the
 // operator's own network are in no website total, so they leave none behind.

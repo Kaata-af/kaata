@@ -12,6 +12,8 @@ Every post, ad, flyer and WhatsApp message gets its own link, `kaata.af/go/<name
 6. **Sign-up.** An account opened in the browser reports its link through `POST /v1/account/source`. An account opened in the app belongs to the link of its install.
 7. **Gold.** The payments of those accounts count for the link. Cancelled payments do not.
 
+How many visits of a public page went on to a store, and whether that changed, is in Activity → Landing pages ([admin-analytics.md](admin-analytics.md#landing-pages)).
+
 An old address with `?s=<name>` still works, on any public page. Links nobody saved are listed as "unsaved" and can be saved with their history.
 
 ## What counts as a click
@@ -28,7 +30,7 @@ A test from another phone therefore counts at once, and a test that does not cou
 
 ## How an install is credited
 
-- **Android:** only when Google Play says the app came from a Kaata link. A phone without that word came from somewhere else, however busy its network is. App versions up to 2.3.0 only send the kind of link (ad, post or bill). The visit from the same network within a day then says which one it was. Newer versions send the name itself (`install_referrer_link`).
+- **Android:** only when Google Play says the app came from a Kaata link. A phone without that word came from somewhere else, however busy its network is. App versions up to 2.3.0 only send the kind of link (ad, post or bill). The visit from the same network within a day then says which one it was. Newer versions send the name itself (`install_referrer_link`). A name that nobody saved yet is kept as it is, and saving it brings its installs along.
 - **iPhone:** Apple tells the app nothing. The install is matched to a visit from the same network within an hour, or within three hours after a tap on the store button. This is a guess, and the page says so.
 - One visitor brings one install, never two. Only installs from the last 24 hours are matched.
 
