@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { calculateBill, setBillRate, type BillDraft, type Product } from "../../lib/mobile-domain";
+import { profitOf, calculateBill, setBillRate, type BillDraft, type Product } from "../../lib/mobile-domain";
 import type { WebPerson } from "../../lib/web-ledger";
 import { exchangeRates } from "../../lib/web-rates";
 import { quote, quotedRate } from "./exchange-quote";
@@ -488,4 +488,25 @@ test("a handwritten line is a phone bill item, never a stock movement", () => {
     { size: "x".repeat(100) }, { currency: "USD" }, { currency: "EUR" }])
     assert.ok("error" in addUnlistedLine(draft, { ...line, ...bad }, enabled));
   assert.ok("error" in addUnlistedLine({ ...draft, items: Array(50).fill(draft.items[0]) }, line, enabled));
+});
+
+test("handwritten costs in either currency use the phone's profit rule", () => {
+  const line = { name: "Tea", quantity: "2.5", price: "11", currency: "AFN", cost: "10" };
+  for (const cost of ["-5", "abc"])
+    assert.ok("error" in addUnlistedLine(newPOSDraft("AFN"), { ...line, cost }, enabled));
+  for (const cost of ["10", ""]) {
+    const result = addUnlistedLine(newPOSDraft("AFN"), { ...line, cost }, enabled);
+    assert.ok("draft" in result);
+    const prepared = preparePOS(result.draft, catalog, enabled, []);
+    assert.ok("input" in prepared);
+    assert.equal(profitOf([prepared.input]).profit, cost ? 250n : 2750n);
+  }
+  const foreign = addUnlistedLine(newPOSDraft("AFN"),
+    { ...line, cost: "0.10", costCurrency: "USD" }, enabled);
+  assert.ok("draft" in foreign);
+  assert.ok("error" in preparePOS(foreign.draft, catalog, enabled, []));
+  const saved = preparePOS(setPOSRate(foreign.draft, "USD", "65"), catalog, enabled, []);
+  assert.ok("input" in saved);
+  assert.equal(saved.input.bill!.items[0].unit_cost_minor, 650);
+  assert.equal(profitOf([saved.input]).profit, 1125n);
 });

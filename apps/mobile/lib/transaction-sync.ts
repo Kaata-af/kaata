@@ -214,6 +214,7 @@ async function pull(session: SessionSnapshot, vault: string) {
         supportsHawalas: page.supports_hawalas === true,
         supportsLinks: page.supports_bill_links === true,
         supportsReplacements: replacements,
+        supportsBillCosts: page.supports_bill_costs === true,
         supportsQuotes: page.supports_bill_quotes === true,
         supportsDetails: page.supports_bill_details === true,
         supportsCosts: page.supports_stock_costs === true,
@@ -384,6 +385,7 @@ async function exchange(vault: string, includeCash: boolean, includeInventory: b
       access.supportsDetails,
       access.supportsCosts,
       access.supportsReplacements,
+      access.supportsBillCosts,
     );
     if (!next) break;
     if (next === "blocked") continue;

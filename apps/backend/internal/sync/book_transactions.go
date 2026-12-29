@@ -73,6 +73,9 @@ type bookTransaction struct {
 }
 
 func (v bookTransaction) withVisibleCosts(allowed bool) bookTransaction {
+	if !allowed {
+		v.Bill = v.Bill.withoutCosts()
+	}
 	if !allowed && v.Stock.hasCosts() {
 		v.Stock = slices.Clone(v.Stock)
 		for i := range v.Stock {
@@ -91,6 +94,7 @@ type transactionPage struct {
 	SupportsBillLinks     bool              `json:"supports_bill_links"`
 	SupportsBillDetails   bool              `json:"supports_bill_details"`
 	SupportsReplacements  bool              `json:"supports_bill_replacements"`
+	SupportsBillCosts     bool              `json:"supports_bill_costs"`
 	SupportsBillQuotes    bool              `json:"supports_bill_quotes"`
 	SupportsStockCosts    bool              `json:"supports_stock_costs"`
 	Transactions          []bookTransaction `json:"transactions"`
@@ -452,7 +456,7 @@ func (v *bookTransaction) columns() []any {
 func readTransactions(ctx context.Context, tx pgx.Tx, vault string, after int64, permissions []string, canReadInventory bool) (transactionPage, error) {
 	page := transactionPage{CanAccessTransactions: true, CanReadInventory: canReadInventory,
 		SupportsCashbook: true, SupportsHawalas: true, SupportsBillLinks: true, SupportsBillDetails: true, SupportsReplacements: true,
-		SupportsBillQuotes: true, SupportsStockCosts: true, Transactions: []bookTransaction{}, Permissions: permissions}
+		SupportsBillCosts: true, SupportsBillQuotes: true, SupportsStockCosts: true, Transactions: []bookTransaction{}, Permissions: permissions}
 	rows, err := tx.Query(ctx, `SELECT `+transactionColumns+` FROM book_transactions
  WHERE vault_id=$1::uuid AND is_current AND revision>$2 ORDER BY revision LIMIT $3`,
 		vault, after, transactionPageSize+1)
@@ -482,7 +486,7 @@ func prepareTransaction(ctx context.Context, tx pgx.Tx, vault, account, id strin
 	defer func() {
 		failure = savedBefore(ctx, tx, "book_transactions", vault, account, id, input.MutationID, input.BaseRevision, failure)
 	}()
-	if !canReadInventory && input.Stock.hasCosts() {
+	if !canReadInventory && (input.Stock.hasCosts() || input.Bill.hasCosts()) {
 		return bookTransaction{}, false, errInventoryDenied
 	}
 	if err := checkBillReplacement(ctx, tx, vault, account, id, *input); err != nil {
@@ -511,6 +515,9 @@ func prepareTransaction(ctx context.Context, tx pgx.Tx, vault, account, id strin
 	if err == nil {
 		if input.Kind == current.Kind && input.Currency == current.Currency {
 			input.Stock = input.Stock.withPreviousCosts(current.Stock)
+			if err := input.Bill.keepCosts(current.Bill, input.Deleted); err != nil {
+				return bookTransaction{}, false, err
+			}
 		}
 		if input.PaymentMethod == "" {
 			input.PaymentMethod = current.PaymentMethod

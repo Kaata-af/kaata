@@ -188,6 +188,7 @@ async function main() {
   let outcome: "missing" | "ok" | "lost" | "refused" = "missing",
     revision = 0,
     rejectQuote = false,
+    supportsBillCosts = false,
     supportsQuotes = false,
     supportsDetails = true,
     supports = true;
@@ -223,6 +224,7 @@ async function main() {
             supports_cashbook: true,
             supports_bill_links: supports,
             supports_bill_details: supportsDetails,
+            ...(supportsBillCosts && { supports_bill_costs: true }),
             ...(supportsQuotes && { supports_bill_quotes: true }),
             supports_bill_replacements: supportsReplacements,
             can_access_transactions: true,
@@ -532,6 +534,19 @@ async function main() {
   assert.deepEqual(queued(), [], "deleting a confirmed sale purges queued files");
   assert.equal(await onHand(), 12000);
   assert.equal(await get(), undefined);
+  const privateSale = sale(0);
+  delete privateSale.stock;
+  privateSale.bill!.items = [{ name: "Box", qty_milli: 2000, unit_minor: 30000, unit_cost_minor: 12345 }];
+  const privateID = await write(privateSale);
+  const own = async () => (await read()).find((row) => row.id === privateID)!;
+  await syncTransactions(vault);
+  assert.equal((await own()).status, "pending", "wait for a capable server without losing cost");
+  supportsBillCosts = true;
+  await syncTransactions(vault);
+  assert.equal((await own()).bill!.items[0].unit_cost_minor, 12345);
+  assert.doesNotMatch(JSON.stringify(requests.at(-1).event), /:12345[,}]|unit_cost_minor|Box/);
+  await write("delete", await own());
+  await syncTransactions(vault);
   deferred = true;
   const nextId = await write(sale(0));
   assert.equal(balance(), 0);

@@ -48,6 +48,11 @@ export type DraftLine = SizeFields & {
   catalog?: CatalogPrice;
   catalogCost?: CatalogPrice;
   priceOverride?: boolean;
+  // Private buying price per handwritten unit. Persist only its converted
+  // value. A blank edit of a previously costed line explicitly clears it.
+  cost?: string;
+  costCurrency?: string;
+  hadCost?: boolean;
   savedQuote?: { value: string; price: number; currency: string };
   // Only a draft uses this compact editor. The saved line has a real,
   // localized description and quantity one, just like any other sale.
@@ -127,6 +132,7 @@ export function changeBillCurrency(draft: BillDraft, currency: string): BillDraf
     rates: undefined,
     items: draft.items.map((line) => ({
       ...line,
+      ...(line.cost && { costCurrency: line.costCurrency ?? draft.currency }),
       priceOverride: undefined,
       price: catalogPriceText(line.catalog, currency),
     })),
@@ -202,6 +208,10 @@ export function startBill(
         : {}),
       name: item.name,
       productId: item.product_id,
+      ...(item.unit_cost_minor !== undefined && {
+        cost: item.unit_cost_minor ? String(fromMinorUnits(item.unit_cost_minor)) : "",
+        hadCost: true,
+      }),
       ...(item.price_quote && {
         savedQuote: { value: item.price_quote, price: item.unit_minor, currency: row!.currency },
       }),
@@ -260,9 +270,23 @@ function priceQuote(draft: BillDraft, line: DraftLine, price: number) {
   return source + ":" + normalized;
 }
 
+function handwrittenCost(draft: BillDraft, line: DraftLine) {
+  if (line.productId) return;
+  if (!line.cost?.trim()) return line.hadCost ? 0 : undefined;
+  const minor = parsePrice(line.cost);
+  if (minor === null) return null;
+  if (!minor) return 0;
+  const currency = line.costCurrency ?? draft.currency;
+  return catalogPriceMinor({ currency, minor }, draft.currency, draft.rates?.[currency]) ?? null;
+}
+
 export function calculateBill(draft: BillDraft) {
-  const items = draft.items.map((line) => {
+  let invalidCost: number | undefined;
+  const items = draft.items.map((line, index) => {
     const item = readBillLine(line);
+    const cost = handwrittenCost(draft, line);
+    if (cost === null) invalidCost ??= index;
+    else if (cost !== undefined) item.unit_cost_minor = cost;
     const value = priceQuote(draft, line, item.unit_minor);
     if (value) item.price_quote = value;
     return item;
@@ -277,7 +301,7 @@ export function calculateBill(draft: BillDraft) {
       : null;
   const paid = draft.paid == null ? total : draft.paid.trim() ? parsePrice(draft.paid) : null;
   const due = total !== null && paid !== null && paid <= total ? total - paid : null;
-  return { items, subtotal, discount, bps, total, paid, due };
+  return { items, subtotal, discount, bps, total, paid, due, invalidCost };
 }
 
 /** Whether the discount itself is wrong. A bill that lacks a price or a quantity has no
@@ -310,7 +334,8 @@ export function prepareBill(
   original?: BillRow,
   customers: readonly BillCustomer[] = [],
 ): { input: TransactionInput } | { error: BillProblem; line?: number } {
-  const { items, subtotal, total, discount, bps, paid, due } = calculateBill(draft);
+  const { items, subtotal, total, discount, bps, paid, due, invalidCost } = calculateBill(draft);
+  if (invalidCost !== undefined) return { error: "invalidItem", line: invalidCost + 1 };
   // A linked balance carries its original reference in the signed customer entry.
   const number =
     original && hasBillDebt(original)

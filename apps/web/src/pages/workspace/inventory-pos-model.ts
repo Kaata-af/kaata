@@ -99,6 +99,8 @@ export type UnlistedLine = {
   price: string;
   currency: string;
   size?: string;
+  cost?: string;
+  costCurrency?: string;
 };
 
 // A handwritten size is part of the printed description. Only inventory
@@ -108,7 +110,7 @@ export function addUnlistedLine<T extends BillDraft & { splitPayment?: boolean }
   input: UnlistedLine,
   currencies: readonly string[],
 ): { draft: T; key: number } | {
-  error: "limit" | "splitUnavailable" | "invalidCurrency" | "invalidItem" | "invalidQuantity" | "invalidPrice";
+  error: "limit" | "splitUnavailable" | "invalidCurrency" | "invalidItem" | "invalidQuantity" | "invalidPrice" | "invalidCost";
 } {
   if (draft.splitPayment) return { error: "splitUnavailable" };
   if (draft.items.length >= BILL_ITEM_LIMIT) return { error: "limit" };
@@ -121,9 +123,14 @@ export function addUnlistedLine<T extends BillDraft & { splitPayment?: boolean }
     return { error: "invalidItem" };
   if (!parseQuantity(quantity)) return { error: "invalidQuantity" };
   if (!parsePrice(price)) return { error: "invalidPrice" };
+  const cost = input.cost?.trim();
+  const costCurrency = input.costCurrency ?? currency;
+  if (cost && (parsePrice(cost) === null || !currencies.includes(costCurrency) || isMetal(costCurrency)))
+    return { error: "invalidCost" };
   const key = 1 + Math.max(0, ...draft.items.map((line) => line.key));
   const started = changePOSCurrency(draft, currency);
-  return { draft: { ...draft, ...started, items: [...started.items, { key, name, quantity, price }] }, key };
+  const line = { key, name, quantity, price, ...(cost && { cost, costCurrency }) };
+  return { draft: { ...draft, ...started, items: [...started.items, line] }, key };
 }
 
 export function sellable(product: Product) {

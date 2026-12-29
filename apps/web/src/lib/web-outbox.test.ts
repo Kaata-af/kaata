@@ -1396,7 +1396,10 @@ test("a sale on credit is in the daybook and on the account at once", async () =
   offline();
   const id = await client.createWebPerson(shown(), { name: "New" });
   const person = shown().people.find((row) => row.relationship_id === id)!;
-  const row = await sell(onCredit(person));
+  const withCost = onCredit(person);
+  withCost.bill!.items[0].unit_cost_minor = 12345;
+  const row = await sell(withCost);
+  assert.doesNotMatch(JSON.stringify(shown().entries), /unit_cost_minor/);
   assert.deepEqual(amounts(), [300]);
   assert.equal(shown().entries[0].note, "#7");
   assert.equal(list("sales").size, 1);
@@ -1408,6 +1411,8 @@ test("a sale on credit is in the daybook and on the account at once", async () =
   assert.equal(event.event_id, ids[0]);
   assert.equal(event.payload.amount_afn, 300);
   assert.equal(transaction.bill.relationship_id, id);
+  assert.equal(transaction.bill.items[0].unit_cost_minor, 12345);
+  assert.doesNotMatch(JSON.stringify(event), /unit_cost_minor|:12345[,}]/);
 
   // Deleting the sale takes the amount off again.
   ledger = shown();
@@ -1773,7 +1778,7 @@ test("a list is read from where its copy ended", async () => {
 test("offline handwritten sale survives reconnect, appears once in cash, and moves no stock", async () => {
   const pos = await import("../pages/workspace/inventory-pos-model");
   offline();
-  const line = { name: "Tea", size: "box", quantity: "3", price: "11", currency: "AFN" };
+  const line = { name: "Tea", size: "box", quantity: "3", price: "11", cost: "10", currency: "AFN" };
   const result = pos.addUnlistedLine(pos.newPOSDraft("AFN"), line, ["AFN"]);
   assert.ok("draft" in result);
   const prepared = pos.preparePOS(result.draft, new Map(), ["AFN"], []);
@@ -1785,10 +1790,12 @@ test("offline handwritten sale survives reconnect, appears once in cash, and mov
     assert.equal(row.revision, revision);
     assert.equal(row.stock, undefined);
     assert.equal(list("stock").size, 0);
-    assert.deepEqual(row.bill?.items, [{ name: "Tea (box)", qty_milli: 3000, unit_minor: 1100 }]);
+    assert.deepEqual(row.bill?.items, [{ name: "Tea (box)", qty_milli: 3000, unit_minor: 1100, unit_cost_minor: 1000 }]);
+    assert.equal(domain.profitOf([row]).profit, 300n);
     const book = domain.deriveCashBook("AFN", row.date, ["AFN"], ["AFN"],
       { canCreate: true, canEdit: true, owner: "owner" }, [], [],
-      [{ ...row, status: revision ? "saved" : "pending" }], false);
+      [{ ...row, status: revision ? "saved" : "pending" }], false, [], false, new Map());
+    assert.equal(book.day.soldCost, 3000n);
     assert.equal(book.day.income, 3300n);
     assert.equal(book.day.sales, 3300n);
   }

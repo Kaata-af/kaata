@@ -135,4 +135,85 @@ func TestTransactionStockCostsPreserveLegacyEditsAndAccess(t *testing.T) {
 	converted.BaseRevision, converted.MutationID, converted.Currency = edited.Revision, uuid.NewString(), "USD"
 	checkCost(write(owner, converted, nil), nil)
 	checkCost(read(owner, edited.Revision, true).Transactions[0], nil)
+
+	id = uuid.NewString()
+	exec("UPDATE vault_members SET inventory_access='hidden' WHERE vault_id=$1 AND account_id=$2", book, clerk)
+	typed := billSale()
+	typed.Bill.PaidMinor = typed.AmountMinor
+	typed.Bill.Items[0].UnitCostMinor = newCost(1234567)
+	write(clerk, typed, errInventoryDenied)
+	first := write(owner, typed, nil)
+	if write(owner, typed, nil).Revision != first.Revision {
+		t.Fatal("typed retry was not idempotent")
+	}
+	noCost := func(v any) {
+		t.Helper()
+		raw, _ := json.Marshal(v)
+		if bytes.Contains(raw, []byte("unit_cost_minor")) || bytes.Contains(raw, []byte("1234567")) {
+			t.Fatal("cost leaked to reader without inventory access")
+		}
+	}
+	noCost(read(clerk, converted.BaseRevision+1, false))
+	typed.BaseRevision, typed.MutationID = first.Revision, uuid.NewString()
+	typed.Bill.Items[0].UnitCostMinor = nil
+	typed.Bill.Items[0], typed.Bill.Items[1] = typed.Bill.Items[1], typed.Bill.Items[0]
+	noCost(write(clerk, typed, nil))
+	noCost(write(clerk, typed, nil))
+	page := read(owner, first.Revision, true)
+	if !page.SupportsBillCosts || len(page.Transactions) != 1 {
+		t.Fatal("missing typed sale")
+	}
+	lines := page.Transactions[0].Bill.Items
+	if lines[0].UnitCostMinor != nil || lines[1].UnitCostMinor == nil || *lines[1].UnitCostMinor != 1234567 {
+		t.Fatal("legacy reorder lost or moved a cost")
+	}
+	typed.BaseRevision, typed.MutationID = page.Transactions[0].Revision, uuid.NewString()
+	typed.Bill.Items[0].Name = typed.Bill.Items[1].Name
+	noCost(write(owner, typed, nil))
+}
+
+func TestManualBillCostWire(t *testing.T) {
+	in := billSale()
+	in.Bill.Items[0].UnitCostMinor = newCost(10)
+	raw, _ := json.Marshal(in)
+	for _, invalid := range []string{"-1", "1000000000000", "0.5", "null", `10,"unit_cost_minor":20`} {
+		if _, ok := parseTransaction(bytes.Replace(raw, []byte(`"unit_cost_minor":10`), []byte(`"unit_cost_minor":`+invalid), 1)); ok {
+			t.Fatalf("accepted %s", invalid)
+		}
+	}
+	in.Bill.Items[0].ProductID = uuid.NewString()
+	raw, _ = json.Marshal(in)
+	if _, ok := parseTransaction(raw); ok {
+		t.Fatal("two possible costs for stock")
+	}
+}
+
+func TestHandwrittenCostLegacyMatching(t *testing.T) {
+	old := &transactionBill{Items: []billItem{{Name: "Box", Quantity: 1000, UnitCostMinor: newCost(5000)}}}
+	for _, tc := range []struct {
+		name  string
+		items []billItem
+		want  int64
+	}{
+		{"quantity edit", []billItem{{Name: "Box", Quantity: 2000}}, 5000},
+		{"renamed", []billItem{{Name: "Bag", Quantity: 1000}}, -1},
+		{"now stocked", []billItem{{Name: "Box", ProductID: uuid.NewString()}}, -1},
+		{"explicit clear", []billItem{{Name: "Box", UnitCostMinor: newCost(0)}}, 0},
+		{"ambiguous", []billItem{{Name: "Box"}, {Name: "Box"}}, -1},
+	} {
+		next := &transactionBill{Items: tc.items}
+		if err := next.keepCosts(old, false); err != nil {
+			t.Fatal(err)
+		}
+		for _, item := range next.Items {
+			c := item.UnitCostMinor
+			if (c == nil) != (tc.want == -1) || c != nil && *c != tc.want {
+				t.Errorf("wrong cost after %s", tc.name)
+			}
+		}
+	}
+	old.Items[0].UnitCostMinor = newCost(maxInventoryPrice)
+	if err := (&transactionBill{Items: []billItem{{Name: "Box", Quantity: 2000}}}).keepCosts(old, false); err == nil {
+		t.Fatal("inherited cost exceeds supported range")
+	}
 }

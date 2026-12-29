@@ -102,6 +102,7 @@ func TestLinkedBillAtomicLifecycle(t *testing.T) {
 	person := transferContacts(t, f, f.ownerAcct)[0]
 	id := uuid.NewString()
 	in := linkedSale(person)
+	in.Bill.Items[0].UnitCostMinor = newCost(876543210)
 	rel, entry := in.Bill.RelationshipID, in.Bill.EntryID
 	create := billEvent(t, f, in, EventEntryCreated, entry)
 	putBill(t, f, id, in, &create, 404, "customer_missing")
@@ -135,6 +136,12 @@ func TestLinkedBillAtomicLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	entries := projectEntries(p.Entries)
+	for _, public := range []any{view.Entries, entries, create.Payload} {
+		raw, err := json.Marshal(public)
+		if err != nil || bytes.Contains(raw, []byte("unit_cost_minor")) || bytes.Contains(raw, []byte("876543210")) {
+			t.Fatal("private cost reached the customer ledger")
+		}
+	}
 	if len(entries) != 1 || !entries[0].BillBalance {
 		t.Fatal("missing snapshot marker")
 	}

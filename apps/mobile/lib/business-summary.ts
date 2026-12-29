@@ -93,7 +93,7 @@ export type SummaryBook = {
     BookTransaction,
     "id" | "kind" | "date" | "currency" | "amount_minor" | "status" | "deleted"
   > & {
-    bill?: { customer: string; paid_minor: number; items: { product_id?: string }[] };
+    bill?: { customer: string; paid_minor: number; items: { product_id?: string; qty_milli?: number; unit_cost_minor?: number }[] };
     stock?: StockLine[];
     stockOnly?: boolean;
   })[];

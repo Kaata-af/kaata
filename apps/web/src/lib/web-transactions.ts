@@ -1,3 +1,4 @@
+import { withoutBillCosts } from "../../../mobile/lib/transaction-model";
 import {
   getWebSession,
   isSameWebSession,
@@ -125,11 +126,12 @@ export function transactionChange(
 // out. It also keeps what the products cost, and hides that from seats without
 // inventory access. None of this makes the answer another transaction.
 function savedFields(row: TransactionInput, kept: TransactionInput) {
+  const bill = row.bill ?? kept.bill;
   return JSON.stringify(
     transactionInput({
       ...row,
       payment_method: row.payment_method ?? kept.payment_method,
-      bill: row.bill ?? kept.bill,
+      bill: bill && withoutBillCosts(bill),
       stock: stockLines(row.stock ?? kept.stock ?? []),
     }),
   );

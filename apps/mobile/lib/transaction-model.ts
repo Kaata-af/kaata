@@ -3,7 +3,7 @@ import { stockLines, stockSource, stockTotal, type StockLine } from "./inventory
 import { isReceiptMethod, type ReceiptMethod } from "./receipt-method";
 import type { HLC } from "./hlc";
 
-export type BillItem = SizeFields & { name: string; qty_milli: number; unit_minor: number; product_id?: string; price_quote?: string };
+export type BillItem = SizeFields & { name: string; qty_milli: number; unit_minor: number; product_id?: string; price_quote?: string; unit_cost_minor?: number };
 export type Bill = {
   number?: string;
   checkout_id?: string;
@@ -178,7 +178,7 @@ function saleBill(bill: Bill, amount: number, currency: string, stock?: StockLin
     billSubtotal(bill.items) - bill.discount_minor !== amount
   )
     throw new Error("Invalid bill");
-  const items = bill.items.map(({ name, qty_milli, unit_minor, product_id, price_quote, ...fields }) => {
+  const items = bill.items.map(({ name, qty_milli, unit_minor, product_id, price_quote, unit_cost_minor, ...fields }) => {
     const size = readSizeFields(fields, qty_milli);
     if (size.size_id && !product_id) throw new Error("Missing product");
     if (!text(name, 100) || !name.trim()) throw new Error("Invalid bill item");
@@ -187,13 +187,18 @@ function saleBill(bill: Bill, amount: number, currency: string, stock?: StockLin
       (typeof product_id !== "string" || !transactionUUID.test(product_id))
     )
       throw new Error("Invalid product");
+    if (unit_cost_minor !== undefined && (
+      product_id || !Number.isSafeInteger(unit_cost_minor) || unit_cost_minor < 0 ||
+      unit_cost_minor > maxMoney || unit_cost_minor * qty_milli > maxMoney * 1000 + 499
+    )) throw new Error("Invalid handwritten cost");
     if (price_quote !== undefined && (
       !product_id || typeof price_quote !== "string" ||
       !/^[A-Z]{3}:(?:1\/)?\d{1,12}(?:\.\d{1,12})?$/.test(price_quote) ||
       price_quote.slice(0, 3) === currency || !/[1-9]/.test(price_quote.slice(4).replace(/^1\//, ""))
     )) throw new Error("Invalid bill quote");
     return { name, qty_milli, unit_minor, ...size, ...(product_id ? { product_id } : {}),
-      ...(price_quote && { price_quote }) };
+      ...(price_quote && { price_quote }),
+      ...(unit_cost_minor !== undefined && { unit_cost_minor }) };
   });
   const products = items.filter((line) => !!line.product_id);
   if (
@@ -262,6 +267,10 @@ export function transactionInput(data: TransactionInput): TransactionInput {
   };
 }
 
+export function withoutBillCosts(bill: Bill): Bill {
+  return { ...bill, items: bill.items.map(({ unit_cost_minor: _, ...line }) => line) };
+}
+
 export function withoutBillQuotes(bill: Bill): Bill {
   return { ...bill, items: bill.items.map(({ price_quote: _, ...line }) => line) };
 }
@@ -274,7 +283,7 @@ function sameFields(a: TransactionInput, b: TransactionInput, compareCosts = tru
     ...row,
     bill:
       row.bill && {
-        ...(compareCosts ? row.bill : withoutBillQuotes(row.bill)),
+        ...(compareCosts ? row.bill : withoutBillCosts(withoutBillQuotes(row.bill))),
         ...(!split && { checkout_id: undefined, checkout_size: undefined }),
       },
     stock: compareCosts ? row.stock ?? [] : stockLines(row.stock ?? []),

@@ -330,7 +330,9 @@ export function readBusinessSummary(
                 bill: {
                   customer: bill.customer,
                   paid_minor: bill.paid_minor,
-                  items: bill.items.map(({ product_id }) => ({ product_id })),
+                  items: bill.items.map(({ product_id, qty_milli, unit_cost_minor }) => ({
+                    product_id, qty_milli, ...(costs && unit_cost_minor !== undefined && { unit_cost_minor }),
+                  })),
                 },
               }),
               ...((stock || costs) &&

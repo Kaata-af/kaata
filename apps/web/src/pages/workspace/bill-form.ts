@@ -48,9 +48,9 @@ export type ReadBill =
   | { input: null; total: number | null; due: number | null; problem: BillProblemKey | "date" };
 
 export function readBillForm({ draft, method }: BillForm): ReadBill {
-  const { items, subtotal, discount, bps, total, paid, due } = calculateBill(draft);
+  const { items, subtotal, discount, bps, total, paid, due, invalidCost } = calculateBill(draft);
   const no = (problem: BillProblemKey | "date"): ReadBill => ({ input: null, total, due, problem });
-  if (!items.length || items.some((item) => !item.name || !item.qty_milli || !item.unit_minor))
+  if (invalidCost !== undefined || !items.length || items.some((item) => !item.name || !item.qty_milli || !item.unit_minor))
     return no("invalidItem");
   if (!Number.isFinite(subtotal) || !subtotal) return no("invalidTotal");
   if (discount === null || total === null) return no("invalidDiscount");

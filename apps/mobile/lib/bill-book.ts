@@ -1,4 +1,3 @@
-import { quote, quoteUnit } from "./exchange-quote";
 import { toAsciiDigits } from "./digits";
 import { toMinorUnits } from "./money";
 import { normalize } from "./search";
@@ -9,21 +8,7 @@ import type { PersonWithBalance } from "./types";
 
 export * from "./bill-draft";
 
-/** One exact printed rate per source. A historical edit can mix two rates
- * for one pair, in which case neither alone describes that bill. */
-export function receiptRates({ bill, currency }: Pick<BillRow, "bill" | "currency">) {
-  const lines = new Map<string, string>();
-  for (const { price_quote } of bill.items) {
-    if (!price_quote) continue;
-    const [source, rate] = price_quote.split(":");
-    const pair = quote(currency, source, rate);
-    const [whole, fraction = ""] = pair.value.split(".");
-    const value = whole + "." + fraction.padEnd(2, "0");
-    const text = quoteUnit(pair) + " = " + value + " " + pair.other;
-    lines.set(source, lines.has(source) && lines.get(source) !== text ? "" : text);
-  }
-  return [...lines.values()].filter(Boolean);
-}
+export { receiptRates } from "./bill-rates";
 
 export const billPaperSizes = ["58mm", "80mm", "A4", "A5", "A6"] as const;
 export type BillPaperSize = (typeof billPaperSizes)[number];

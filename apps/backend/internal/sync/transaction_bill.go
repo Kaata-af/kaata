@@ -10,11 +10,13 @@ import (
 
 type billItem struct {
 	sizeSnapshot
-	Name       string `json:"name"`
-	ProductID  string `json:"product_id,omitempty"`
-	Quantity   int64  `json:"qty_milli"`
-	UnitMinor  int64  `json:"unit_minor"`
-	PriceQuote string `json:"price_quote,omitempty"`
+	Name      string `json:"name"`
+	ProductID string `json:"product_id,omitempty"`
+	Quantity  int64  `json:"qty_milli"`
+	UnitMinor int64  `json:"unit_minor"`
+	// Private cost for a handwritten line. Products keep costs in stock.
+	UnitCostMinor *int64 `json:"unit_cost_minor,omitempty"`
+	PriceQuote    string `json:"price_quote,omitempty"`
 }
 
 // A snapshot of the printed lines, independent of the optional stock links.
@@ -40,7 +42,69 @@ func (b *transactionBill) equal(other *transactionBill) bool {
 		b.DiscountBPS == other.DiscountBPS &&
 		b.Customer == other.Customer && b.CustomerID == other.CustomerID &&
 		b.RelationshipID == other.RelationshipID && b.EntryID == other.EntryID && b.DiscountMinor == other.DiscountMinor &&
-		b.PaidMinor == other.PaidMinor && slices.Equal(b.Items, other.Items)
+		b.PaidMinor == other.PaidMinor && slices.EqualFunc(b.Items, other.Items, billItem.equal)
+}
+
+func (a billItem) equal(b billItem) bool {
+	x, y := a.UnitCostMinor, b.UnitCostMinor
+	a.UnitCostMinor, b.UnitCostMinor = nil, nil
+	return a == b && (x == y || x != nil && y != nil && *x == *y)
+}
+
+func (b *transactionBill) hasCosts() bool {
+	return b != nil && slices.ContainsFunc(b.Items, func(i billItem) bool { return i.UnitCostMinor != nil })
+}
+
+func (b *transactionBill) withoutCosts() *transactionBill {
+	if !b.hasCosts() {
+		return b
+	}
+	copy := *b
+	copy.Items = slices.Clone(b.Items)
+	for i := range copy.Items {
+		copy.Items[i].UnitCostMinor = nil
+	}
+	return &copy
+}
+
+// Old editors and readers without inventory access omit cost. Match only
+// unique handwritten descriptions on both sides, never array positions.
+// A zero explicitly clears an earlier cost. Deletion echoes are checked
+// field-for-field below, so identical lines can safely be restored there.
+func (b *transactionBill) keepCosts(old *transactionBill, deleting bool) error {
+	if b == nil || !old.hasCosts() {
+		return nil
+	}
+	count := func(lines []billItem, name string) int {
+		n := 0
+		for _, item := range lines {
+			if item.ProductID == "" && item.Name == name {
+				n++
+			}
+		}
+		return n
+	}
+	for i, line := range b.Items {
+		if line.ProductID != "" || line.UnitCostMinor != nil {
+			continue
+		}
+		if deleting && len(b.Items) == len(old.Items) {
+			b.Items[i].UnitCostMinor = old.Items[i].UnitCostMinor
+			continue
+		}
+		if count(b.Items, line.Name) != 1 || count(old.Items, line.Name) != 1 {
+			continue
+		}
+		for _, previous := range old.Items {
+			if previous.ProductID == "" && previous.Name == line.Name {
+				if c := previous.UnitCostMinor; c != nil && *c > 0 && line.Quantity > (maxInventoryPrice*1000+499) / *c {
+					return errInvalidBill
+				}
+				b.Items[i].UnitCostMinor = previous.UnitCostMinor
+			}
+		}
+	}
+	return nil
 }
 
 // Source currency and the exact sale quote per bill unit, never a cost quote.
@@ -96,9 +160,13 @@ func (b *transactionBill) UnmarshalJSON(raw []byte) error {
 		var product, quote *string
 		if !decodeBookObject(raw, map[string]any{
 			"name": &line.Name, "qty_milli": &line.Quantity, "unit_minor": &line.UnitMinor,
-			"price_quote": &quote, "product_id": &product, "size": &line.Size, "size_id": &line.SizeID, "size_factor": &line.SizeFactor,
-		}, "price_quote", "product_id", "size", "size_id", "size_factor") || !line.valid(line.Quantity) || (product == nil && line.SizeID != "") || !inventoryText(line.Name, 100, true) || line.Quantity < 1 || line.Quantity > maxInventoryMilli ||
+			"unit_cost_minor": &line.UnitCostMinor, "price_quote": &quote, "product_id": &product, "size": &line.Size, "size_id": &line.SizeID, "size_factor": &line.SizeFactor,
+		}, "unit_cost_minor", "price_quote", "product_id", "size", "size_id", "size_factor") || !line.valid(line.Quantity) || (product == nil && line.SizeID != "") || !inventoryText(line.Name, 100, true) || line.Quantity < 1 || line.Quantity > maxInventoryMilli ||
 			line.UnitMinor < 1 || line.UnitMinor > maxInventoryPrice {
+			return errInvalidBill
+		}
+		if c := line.UnitCostMinor; c != nil && (product != nil || *c < 0 || *c > maxInventoryPrice ||
+			(*c > 0 && line.Quantity > (maxInventoryPrice*1000+499) / *c)) {
 			return errInvalidBill
 		}
 		if quote != nil {

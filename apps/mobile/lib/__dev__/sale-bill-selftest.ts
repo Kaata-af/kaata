@@ -1,3 +1,6 @@
+import { profitOf } from "../profit";
+import { receiptRates } from "../bill-book";
+import { billRateCurrencies } from "../bill-rates";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { prepareBill, setBillRate, startBill, type BillRow } from "../bill-draft";
@@ -293,5 +296,28 @@ assert.deepEqual(
 );
 assert.equal(saleTotals(joined.sale).totalMinor, 2 * 54000);
 assert.ok("input" in prepareBill({ ...joined.sale, number: "9", payment: "cash" }));
+
+const manual = {
+  ...emptySale("AFN"), number: "9", items: [
+    { key: 1, name: "Box", quantity: "300", price: "11", cost: "10" },
+  ],
+};
+const manualSale = receipt(manual);
+assert.equal(manualSale.stock, undefined);
+assert.equal(manualSale.bill!.items[0].unit_cost_minor, 1000);
+assert.equal(profitOf([manualSale]).profit, 30000n);
+const edited = startBill("AFN", manualSale as BillRow);
+assert.equal(edited.items[0].cost, "10");
+edited.items[0].cost = "";
+assert.equal(receipt(edited).bill!.items[0].unit_cost_minor, 0);
+assert.equal(profitOf([receipt(edited)]).profit, 330000n);
+const foreignCost = { ...manual, items: [{ ...manual.items[0], price: "700", costCurrency: "USD" }] };
+assert.deepEqual(billRateCurrencies(foreignCost), ["USD"]);
+assert.ok("error" in prepareBill(foreignCost));
+const fx = receipt(setBillRate(foreignCost, "USD", "1/64.5"));
+assert.equal(fx.bill!.items[0].unit_cost_minor, 64500);
+assert.deepEqual(receiptRates(fx as BillRow), []);
+assert.equal(profitOf([fx]).profit, 1650000n);
+assert.equal(receipt(pricedBillDraft(foreignCost, board)).bill!.items[0].unit_cost_minor, 66000);
 
 console.log("sale bill: ok");

@@ -214,7 +214,7 @@ func (w *rialWork) convertRows(p *Projection) {
 			if b, ok := m["bill"].(map[string]any); ok {
 				change(b, "paid_minor", "discount_minor")
 				for _, l := range objects(b["items"]) {
-					change(l, "unit_minor")
+					change(l, "unit_minor", "unit_cost_minor")
 					delete(l, "price_quote") // The printed quote used the previous bill currency.
 				}
 				raw, _ := json.Marshal(b)
@@ -341,6 +341,13 @@ func (w *rialWork) atoms(p *Projection, rows []rialRow) []rt.Atom {
 					if price <= 0 || q > (rt.Max*1000+499)/price {
 						w.block(id, "bill")
 						continue
+					}
+					if cost := number(l["unit_cost_minor"]); cost > 0 {
+						if q > (rt.Max*1000+499)/cost {
+							w.block(id, "bill")
+							continue
+						}
+						add(id, u, "cost", fmt.Sprintf("%s/manual/%d", id, j), (q*cost+500)/1000)
 					}
 					add(fmt.Sprintf("%s/%d", id, j), u, "line", fmt.Sprintf("%s/%d", id, j), (q*price+500)/1000)
 				}

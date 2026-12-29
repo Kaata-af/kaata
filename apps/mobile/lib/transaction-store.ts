@@ -35,6 +35,7 @@ import {
   TransactionChangedError,
   transactionUUID,
   visibleTransaction,
+  withoutBillCosts,
   type BookTransaction,
   type StoredTransaction,
   type TransactionInput,
@@ -267,6 +268,10 @@ export async function readTransactionRows(db: SQLiteTx, vault: string, caps: Acc
     const current = visibleTransaction(
       belongs(row, caps) ? state : confirmedState(state.confirmed),
     );
+    if (current && (caps.canReadSaleCosts === false || !(caps.isOwner || caps.canReadInventory))) {
+      if (current.bill) current.bill = withoutBillCosts(current.bill);
+      if (current.server?.bill) current.server = { ...current.server, bill: withoutBillCosts(current.server.bill) };
+    }
     if (current) rows.push(current);
   }
   return rows;
@@ -447,6 +452,9 @@ export async function writeTransaction(
     const next = changeTransaction(current, original, edit, id, mutationId);
     const before = visibleTransaction(current);
     const after = next.pending;
+    if (typeof edit !== "string" && after?.bill?.items.some((item) => item.unit_cost_minor !== undefined) &&
+        (caps.canReadSaleCosts === false || !(caps.isOwner || caps.canReadInventory)))
+      throw new TransactionAccessError();
     const stockChange =
       (before?.stock?.length || after?.stock?.length) &&
       (after?.deleted ||
@@ -721,6 +729,7 @@ export function nextTransaction(
   detailsAvailable = true,
   costsAvailable = true,
   replacementsAvailable = true,
+  billCostsAvailable = true,
 ): Promise<(TransactionRecord & { replacement?: BillReplacementClaim | "wait" | "changed" }) | "blocked" | null> {
   return store(session, vault, "sync", async (db, caps) => {
     if (!caps.canAccessTransactions) return null;
@@ -742,6 +751,8 @@ export function nextTransaction(
           AND json_type(COALESCE(sending,pending),'$.bill.customer_id') IS NULL
           AND NOT EXISTS(SELECT 1 FROM json_each(COALESCE(sending,pending),'$.bill.items') item
             WHERE json_type(item.value,'$.product_id') IS NOT NULL)))
+        AND (?=1 OR NOT EXISTS (SELECT 1 FROM json_each(COALESCE(sending,pending),'$.bill.items') item
+          WHERE json_type(item.value,'$.unit_cost_minor') IS NOT NULL))
         AND (?=1 OR json_type(COALESCE(sending,pending),'$.stock') IS NULL)
         AND (?=1 OR NOT EXISTS (SELECT 1
           FROM json_each(COALESCE(sending,pending),'$.stock') line
@@ -761,6 +772,7 @@ export function nextTransaction(
       JSON.stringify(skip),
       detailsAvailable ? 1 : 0,
       linksAvailable ? 1 : 0,
+      billCostsAvailable ? 1 : 0,
       stockAvailable ? 1 : 0,
       costsAvailable ? 1 : 0,
       caps.owner,

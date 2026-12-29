@@ -2771,6 +2771,13 @@ function navigationTest() {
     }),
   );
   assert.ok(note(c.posted));
+  detail.book.rows = [{ ...row, bill: { ...row.bill, items: row.bill.items.map((item) =>
+    ({ ...item, unit_cost_minor: 987654321 })) } }];
+  detail.render();
+  const printedText = nodes(detail.hooks.tree).map((n) => n.props.children)
+    .filter((v) => typeof v === "string").join(" ");
+  assert.ok(printedText.includes(row.bill.customer));
+  assert.doesNotMatch(printedText, /987654321|9,?876,?543\.21/);
   detail.get(c.account)!.onPress();
   assert.deepEqual(detail.routes, [
     { pathname: "/person/[id]", params: { id: person.id, currency: "AFN" } },
@@ -2912,7 +2919,7 @@ async function receiptTest() {
     },
   });
   const quoted = { ...row, bill: { ...row.bill, items: row.bill.items.map((item) => ({
-    ...item, price_quote: "USD:1/64.50",
+    ...item, price_quote: "USD:1/64.50", unit_cost_minor: 987654321,
   })) } };
   const { outputBill, billDocument } = compileUI("../bill-receipt", {
     "expo-print": {
@@ -2958,6 +2965,7 @@ async function receiptTest() {
       for (const action of ["print", "share"] as const) {
         await outputBill(action, vault, row, current, size === "A4" ? undefined : size);
         const page = pages.at(-1)!;
+        assert.doesNotMatch(page.html, /unit_cost_minor|987654321|9,?876,?543\.21/);
         assert.equal(page.html.split("1 USD = 64.50 AFN").length, 2);
         assert.match(page.html, /dir="ltr"[^>]*>1 USD = 64\.50 AFN/);
         assert.ok(matchesMm(page.width, width), size);

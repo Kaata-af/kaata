@@ -26,24 +26,37 @@ export class CostRemainder {
   }
 }
 
+export type CostBill = {
+  items: readonly { product_id?: string; qty_milli?: number; unit_cost_minor?: number }[];
+};
+
+export function handwrittenCosts(bill?: CostBill) {
+  let cost = 0n;
+  for (const line of bill?.items ?? []) {
+    if (!line.product_id && line.unit_cost_minor && line.qty_milli)
+      cost += extendedStockMinor(line.qty_milli, line.unit_cost_minor);
+  }
+  return cost;
+}
+
 export function saleCost(
   sale: {
     currency: string;
-    bill?: { items: readonly { product_id?: string }[] };
+    bill?: CostBill;
     stock?: readonly StockLine[];
   },
   catalog: CostCatalog | undefined,
   remainder = new CostRemainder(),
 ): { cost: bigint | null; estimated: boolean } {
   const { stock, bill, currency } = sale;
-  if (
-    !stock?.length ||
-    (bill &&
-      (bill.items.length !== stock.length ||
-        bill.items.some((item, index) => item.product_id !== stock[index]?.product_id)))
-  )
+  const typed = bill?.items.filter((item) => !item.product_id) ?? [];
+  const products = bill?.items.filter((item) => item.product_id);
+  if (typed.some((item) => item.unit_cost_minor === undefined) ||
+      (products && (products.length !== (stock?.length ?? 0) ||
+        products.some((item, index) => item.product_id !== stock?.[index]?.product_id))))
     return { cost: null, estimated: false };
-  let cost = 0n;
+  let cost = handwrittenCosts(bill);
+  if (!stock?.length) return { cost: typed.length ? cost : null, estimated: false };
   const exact = new CostRemainder();
   let estimated = false;
   for (const line of stock) {

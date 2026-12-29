@@ -104,3 +104,10 @@ test("receipt quotes only the saved rates once each, including in RTL", () => {
   assert.match(html, /1,000 PKR = 236\.00 AFN/);
   assert.doesNotMatch(render({ sale: afn, currencyOnly: true }), / = /);
 });
+
+test("handwritten buying price is absent from the printable web receipt", () => {
+  const items = [{ ...afn.bill.items[0], unit_cost_minor: 987654321 }];
+  const html = render({ sale: { ...afn, bill: { ...afn.bill, items } }, currencyOnly: true });
+  assert.match(html, /Rice/);
+  assert.doesNotMatch(html, /unit_cost_minor|987654321|9,?876,?543\.21/);
+});

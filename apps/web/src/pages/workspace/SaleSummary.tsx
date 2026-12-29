@@ -1,4 +1,4 @@
-import { receiptRates } from "../../../../mobile/lib/bill-book";
+import { receiptRates } from "../../../../mobile/lib/bill-rates";
 import { formatBillDate } from "../../lib/customer-dates";
 import { useI18n } from "../../lib/i18n";
 import { billBookCopy, billNumber, formatQuantity, stockTotal } from "../../lib/mobile-domain";
