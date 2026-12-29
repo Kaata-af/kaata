@@ -1,0 +1,6 @@
+• Hide a shared customer from your list, or bring them back, right on their page. The other side keeps everything.
+• Remove a customer after you took back an invitation nobody had joined.
+• A bill on account shows its day in the customer's tally, not a wrong time.
+• When Kaata asks before deleting, the amount and the date stay in the right order.
+• "Compare balances" keeps what you typed while new entries arrive, and has a Close button.
+• Home opens faster if many of your invitations are still waiting.
