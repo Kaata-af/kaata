@@ -11,7 +11,7 @@ func TestProposalRequestWording(t *testing.T) {
 	for _, tc := range []struct{ locale, correction, removal, update, terms string }{
 		{"en", "asks to correct this tally", "asks to delete this tally", "Update Kaata", next + " instead of " + old},
 		{"fa", "می‌خواهد این ثبت اصلاح شود", "می‌خواهد این ثبت حذف شود", "کاتا را تازه کنید", next + " به‌جای " + old},
-		{"ps", "غواړي دا ثبت سم شي", "غواړي دا ثبت ړنګ شي", "کاتا تازه کړئ", "د " + old + " پر ځای " + next},
+		{"ps", "غواړي دا ثبت سم شي", "غواړي دا ثبت ړنګ شي", "کاټه تازه کړئ", "د " + old + " پر ځای " + next},
 	} {
 		direct := detailedPushBody("entry_created", tc.locale, "Ahmad", 7543, "b_to_a", "AFN", "b", true,
 			noticeChange{minor: 5012, direction: "a_to_b"})
