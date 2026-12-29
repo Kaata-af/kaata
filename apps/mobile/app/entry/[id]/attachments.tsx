@@ -254,23 +254,29 @@ function Editor({ vault, target }: { vault: string; target: MediaTarget }) {
       ) : catalog && (!access || access.offline) ? (
         <View style={styles.section}>
           <Text style={[styles.hint, dir]}>
-            {!access || access.denied
+            {access?.denied && local
               ? copy(
-                  "You can’t open these files.",
-                  "به این فایل‌ها دسترسی ندارید.",
-                  "دې فایلونو ته لاسرسی نه لرئ.",
+                  "Only files on this phone are available.",
+                  "فقط فایل‌های این تلفن در دسترس هستند.",
+                  "یوازې د دې موبایل فایلونه شته.",
                 )
-              : access?.session.jwt
+              : !access || access.denied
                 ? copy(
-                    "Connect to check for other files.",
-                    "برای دیدن فایل‌های دیگر به اینترنت وصل شوید.",
-                    "د نورو فایلونو لیدلو لپاره له انټرنېټ سره وصل شئ.",
+                    "You can’t open these files.",
+                    "به این فایل‌ها دسترسی ندارید.",
+                    "دې فایلونو ته لاسرسی نه لرئ.",
                   )
-                : copy(
-                    "Sign in to check for other files.",
-                    "برای دیدن فایل‌های دیگر وارد حساب شوید.",
-                    "د نورو فایلونو لیدلو لپاره خپل حساب ته ننوځئ.",
-                  )}
+                : access?.session.jwt
+                  ? copy(
+                      "Connect to check for other files.",
+                      "برای دیدن فایل‌های دیگر به اینترنت وصل شوید.",
+                      "د نورو فایلونو لیدلو لپاره له انټرنېټ سره وصل شئ.",
+                    )
+                  : copy(
+                      "Sign in to check for other files.",
+                      "برای دیدن فایل‌های دیگر وارد حساب شوید.",
+                      "د نورو فایلونو لیدلو لپاره خپل حساب ته ننوځئ.",
+                    )}
           </Text>
           <Button label={t("common.retry")} variant="secondary" onPress={reload} disabled={busy} />
         </View>

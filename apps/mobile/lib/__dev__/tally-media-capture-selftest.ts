@@ -428,6 +428,15 @@ async function savedTallyPage(scenario: string) {
     tree();
     await settleUI();
   };
+  if (scenario === "404" || scenario === "403") {
+    request.reject(new media.MediaError(Number(scenario)));
+    await settleUI();
+    assert.deepEqual(files(), scenario === "404" ? ["waiting", "saved"] : ["waiting"], scenario);
+    assert.equal(reconciled, scenario === "404" ? 0 : 1);
+    if (scenario === "403") assert.match(JSON.stringify(tree()), /Only files on this phone/);
+    hooks.unmount();
+    return;
+  }
   const photo = (id: string): MediaDraft => ({
     id,
     uri: id,
@@ -501,6 +510,8 @@ async function main() {
     "restricted",
     "pdf",
     "attached",
+    "403",
+    "404",
   ]) {
     await savedTallyPage(scenario);
   }

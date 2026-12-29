@@ -154,7 +154,7 @@ export function useMediaCatalog(vault: string | null, rows: readonly Row[], edit
         const catalog =
           session.jwt && session.accountId
             ? await queryTallyMedia(session, vault, batch).catch((err) => {
-                denied = err instanceof MediaError && [401, 403, 404].includes(err.status);
+                denied = err instanceof MediaError && [401, 403].includes(err.status);
                 return null;
               })
             : null;
@@ -171,7 +171,7 @@ export function useMediaCatalog(vault: string | null, rows: readonly Row[], edit
             answered.set(target.entry_id, remote.length);
           data.set(k, {
             session,
-            items: denied ? [] : withQueue(k, remote),
+            items: withQueue(k, remote),
             writable: !!catalog && canAddMedia(catalog, target),
             supportsPdf: catalog?.supports_pdf === true,
             offline: !catalog,
