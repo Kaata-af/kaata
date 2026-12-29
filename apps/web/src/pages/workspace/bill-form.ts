@@ -45,13 +45,19 @@ export const mayOwe = ({ bill, amount_minor }: Transaction & BillRow) =>
 
 export type ReadBill =
   | { input: WebBillEditInput; total: number; due: number; problem: null }
-  | { input: null; total: number | null; due: number | null; problem: BillProblemKey | "date" };
+  | {
+      input: null;
+      total: number | null;
+      due: number | null;
+      problem: BillProblemKey | "date" | "cost";
+    };
 
 export function readBillForm({ draft, method }: BillForm): ReadBill {
   const { items, subtotal, discount, bps, total, paid, due, invalidCost } = calculateBill(draft);
-  const no = (problem: BillProblemKey | "date"): ReadBill => ({ input: null, total, due, problem });
-  if (invalidCost !== undefined || !items.length || items.some((item) => !item.name || !item.qty_milli || !item.unit_minor))
+  const no = (problem: BillProblemKey | "date" | "cost"): ReadBill => ({ input: null, total, due, problem });
+  if (!items.length || items.some((item) => !item.name || !item.qty_milli || !item.unit_minor))
     return no("invalidItem");
+  if (invalidCost !== undefined) return no("cost");
   if (!Number.isFinite(subtotal) || !subtotal) return no("invalidTotal");
   if (discount === null || total === null) return no("invalidDiscount");
   if (paid === null || due === null) return no("invalidPaid");

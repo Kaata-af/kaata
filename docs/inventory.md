@@ -6,6 +6,8 @@ Open **Inventory** on the phone or in the web workspace. Both have a point of sa
 
 Pick products on an entry only when goods actually change hands. The same entry can contain several products. A quantity can include three decimal places, such as 1.250 kg. The picker suggests the sale price for outgoing goods and the cost for incoming goods. For a product priced in another currency, enter the exchange rate once. It converts the price, and for a sale also the cost, so [profit](transactions.md#profit) stays right. Check the amount before saving, especially after a discount. A manual amount never changes the number of units.
 
+Goods you never keep in stock can be sold too, for example when the supplier delivers straight to the buyer. When the search in the web point of sale finds nothing, choose **Sell “…”** and write the price. On a phone, type the item on the bill. The count doesn't change. If you can see purchase costs, you can also write what one unit cost you. That only counts for the [profit](transactions.md#profit). Customers never see it.
+
 | Event | Effect on stock |
 | --- | --- |
 | Sale or a customer tally marked **I gave**, with products | Subtract the selected quantities |
@@ -35,5 +37,7 @@ On the web, to change the direction or currency of an existing private tally wit
 Apply backend migrations through `126_inventory_permissions.sql` and update the API on every instance before rolling out the clients. The server preserves existing stock lines on compatible edits. Authorized deletion or voiding of a tally reverses its contribution. Editing a stock movement directly requires the acting user's Gold and stock permissions.
 
 Inventory uses the latest record per source. Transaction lines are stored in the same revision as the amount. Tally links stay private to their book and sync separately after the parent is accepted. A new tally may appear on another phone before its inventory link arrives. When retrying, keep the original tally ID and retry the link only.
+
+Exchange rates on a bill (`price_quote`) and the buying price of a typed item (`unit_cost_minor`) need the new server on every instance before the website and the apps. A server from before them refuses such a sale. Its refusal lacks `supports_bill_costs` and `supports_bill_quotes`, so the apps keep the sale and send it again. Once one is saved, never go back to such a server. It can't read the saved sale, and then the list of sales stops loading for the whole kaata.
 
 Before release, check a duplicate upload, a sale edited offline, a credit refusal, a void from the other phone, conflicting SKUs, a role downgrade and a backup restore. Compare counts on two devices with the web export after sync.

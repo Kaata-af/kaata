@@ -447,6 +447,16 @@ test("a save is confirmed when the server keeps what the edit left out", () => {
   const other = { ...phone, note: "", mutation_id: paid.mutation_id, revision: phone.revision + 1 };
   assert.equal(confirmsTransaction(other, paid), false);
   assert.ok(confirmsTransaction({ ...other, payment_method: "bank" }, paid));
+  // The copy of an older page has no exchange rate, and the server puts it back.
+  const [line] = stock;
+  const items = [{ name: "Tea", ...line, price_quote: "USD:1/64" }];
+  const saved: Transaction = {
+    ...initial, stock: [line], bill: { customer: "", items, discount_minor: 44, paid_minor: 29 },
+  };
+  const plain = { ...saved, bill: { ...saved.bill!, items: [{ name: "Tea", ...line }] } };
+  const removal = transactionChange(plain, null);
+  const removed = { ...saved, ...removal, bill: saved.bill, revision: saved.revision + 1 };
+  assert.ok(confirmsTransaction(removed, removal));
 });
 
 test("stock-only retry after a lost confirmation never creates a second loan", async () => {

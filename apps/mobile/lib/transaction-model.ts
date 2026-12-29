@@ -189,7 +189,7 @@ function saleBill(bill: Bill, amount: number, currency: string, stock?: StockLin
       throw new Error("Invalid product");
     if (unit_cost_minor !== undefined && (
       product_id || !Number.isSafeInteger(unit_cost_minor) || unit_cost_minor < 0 ||
-      unit_cost_minor > maxMoney || unit_cost_minor * qty_milli > maxMoney * 1000 + 499
+      unit_cost_minor > maxMoney
     )) throw new Error("Invalid handwritten cost");
     if (price_quote !== undefined && (
       !product_id || typeof price_quote !== "string" ||

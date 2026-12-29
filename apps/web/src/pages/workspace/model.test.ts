@@ -5,6 +5,7 @@ import {
   amountInput,
   balanceMap,
   defaultPersonEntryCurrency,
+  endField,
   entryDate,
   entryTimestamp,
   eventTime,
@@ -489,4 +490,16 @@ test("new entries after a same-day settlement retain their time and stable retry
   const original = new Date(2020, 1, 29, 16, 15).getTime();
   assert.equal(entryTimestamp("2020-02-29", openedAt, original), original);
   assert.equal(entryTimestamp("2020-02-28", openedAt), entryDate("2020-02-28"));
+});
+
+test("Enter in the fields of a list never sends the form around them", () => {
+  const press = (key: string, tagName: string) => {
+    let stopped = false;
+    endField({ key, target: { tagName } as Element, preventDefault: () => void (stopped = true) });
+    return stopped;
+  };
+  assert.equal(press("Enter", "INPUT"), true);
+  assert.equal(press("5", "INPUT"), false);
+  // A button still does what it says.
+  assert.equal(press("Enter", "BUTTON"), false);
 });

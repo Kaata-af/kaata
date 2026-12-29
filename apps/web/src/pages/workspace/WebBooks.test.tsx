@@ -93,6 +93,40 @@ test("bill form keeps exact thousandths, cents and payment, clears a linked bala
   assert.equal(readBillForm(form).problem, "date");
 });
 
+test("a saved bill shows, changes and clears what a typed item cost", () => {
+  const items = [
+    { name: "Tomato paste", qty_milli: 300_000, unit_minor: 1_100, unit_cost_minor: 1_000 },
+    { name: "Biscuits", qty_milli: 100_000, unit_minor: 2_200 },
+  ];
+  const row = {
+    ...bill,
+    amount_minor: 550_000,
+    stock: [],
+    bill: { ...bill.bill, items, discount_minor: 0, paid_minor: 0 },
+  } satisfies Transaction & { status: "saved" };
+  assert.equal(linesFixed(row), false);
+  const costs = (...typed: (string | undefined)[]) => {
+    const form = openBillForm(row);
+    assert.deepEqual(form.draft.items.map((line) => line.cost), ["10", undefined]);
+    form.draft.items = form.draft.items.map((line, index) => ({ ...line, cost: typed[index] }));
+    return readBillForm(form);
+  };
+  const saved = (...typed: (string | undefined)[]) => {
+    const { input } = costs(...typed);
+    assert.ok(input);
+    const result = prepareWebBillEdit(row, input);
+    assert.ok(result.ok);
+    // The customer's account is not touched by it.
+    assert.equal(result.edit.balanceCorrection, undefined);
+    return result.edit.change.bill?.items.map((line) => line.unit_cost_minor);
+  };
+  assert.deepEqual(saved("10", undefined), [1_000, undefined]);
+  assert.deepEqual(saved("9.50", "20"), [950, 2_000]);
+  // Left out, the server would keep the old one.
+  assert.deepEqual(saved(undefined, undefined), [0, undefined]);
+  assert.equal(costs("10", "20.555").problem, "cost");
+});
+
 test("record again uses fresh sale, number and tally IDs and retains cost and discount", () => {
   const form = openBillForm(bill);
   assert.ok("error" in newBillInput(bill, form));

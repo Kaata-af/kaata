@@ -43,6 +43,8 @@ export class ResponseError extends Error {
     readonly reversalId?: string,
     readonly replacementId?: string,
     readonly sourceId?: string,
+    /** The server knows the buying price of a typed line, so the refusal isn't about that. */
+    readonly knowsBillCosts?: boolean,
   ) {
     super("Transaction request failed");
   }
@@ -90,7 +92,8 @@ async function request(
       const reason = await response.json().catch(() => null);
       // Version conflicts are never a verdict on the queued mutation.
       if (reason?.error_code === "book_changed") throw new Error("book_changed");
-      throw new ResponseError(response.status, reason?.error_code, reason?.reversal_id, reason?.replacement_id, reason?.source_id);
+      throw new ResponseError(response.status, reason?.error_code, reason?.reversal_id, reason?.replacement_id, reason?.source_id,
+        reason?.supports_bill_costs === true);
     }
     return await response.json();
   } finally {
@@ -431,6 +434,13 @@ async function exchange(vault: string, includeCash: boolean, includeInventory: b
         ((err.status === 404 && err.code === "customer_missing") ||
           (err.status === 503 && err.code === "bill_pending"))
       ) {
+        delayed.push(id);
+        continue;
+      }
+      // The same during a deployment for a buying price. It is never left out of a sale, so
+      // the sale waits for a server that knows it.
+      if (err instanceof ResponseError && err.status === 400 && err.code === "invalid_transaction" &&
+          !err.knowsBillCosts && fields.bill?.items.some((item) => item.unit_cost_minor !== undefined)) {
         delayed.push(id);
         continue;
       }

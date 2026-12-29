@@ -185,7 +185,7 @@ async function main() {
     },
   }) as typeof import("../transaction-store");
   const requests: any[] = [];
-  let outcome: "missing" | "ok" | "lost" | "refused" = "missing",
+  let outcome: "missing" | "ok" | "lost" | "refused" | "older" | "invalid" = "missing",
     revision = 0,
     rejectQuote = false,
     supportsBillCosts = false,
@@ -259,6 +259,11 @@ async function main() {
             return Response.json({ error_code: "customer_missing" }, { status: 404 });
           if (outcome === "refused")
             return Response.json({ error_code: "credit_limit_exceeded" }, { status: 422 });
+          if (outcome === "older" || outcome === "invalid")
+            return Response.json({
+              error_code: "invalid_transaction",
+              ...(outcome === "invalid" && { supports_bill_costs: true }),
+            }, { status: 400 });
           if (outcome === "lost") throw Error("Lost reply");
         }
         return Response.json({ ...(body.transaction ?? body), id, revision: ++revision });
@@ -542,7 +547,17 @@ async function main() {
   await syncTransactions(vault);
   assert.equal((await own()).status, "pending", "wait for a capable server without losing cost");
   supportsBillCosts = true;
+  // During a deployment another server can answer the save than the one that was asked before.
+  outcome = "older";
   await syncTransactions(vault);
+  assert.equal((await own()).status, "pending", "an older server's refusal is no verdict");
+  outcome = "invalid";
+  await syncTransactions(vault);
+  assert.equal((await own()).status, "blocked");
+  outcome = "ok";
+  await write(privateSale, await own());
+  await syncTransactions(vault);
+  assert.equal((await own()).status, "saved");
   assert.equal((await own()).bill!.items[0].unit_cost_minor, 12345);
   assert.doesNotMatch(JSON.stringify(requests.at(-1).event), /:12345[,}]|unit_cost_minor|Box/);
   await write("delete", await own());

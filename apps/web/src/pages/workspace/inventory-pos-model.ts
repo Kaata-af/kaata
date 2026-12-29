@@ -122,7 +122,8 @@ export function addUnlistedLine<T extends BillDraft & { splitPayment?: boolean }
   if (!input.name.trim() || Array.from(name).length > 100 || /[\u0000\uD800-\uDFFF]/u.test(name))
     return { error: "invalidItem" };
   if (!parseQuantity(quantity)) return { error: "invalidQuantity" };
-  if (!parsePrice(price)) return { error: "invalidPrice" };
+  // Without a price the bill asks for it, like for a product that has none.
+  if (price.trim() && !parsePrice(price)) return { error: "invalidPrice" };
   const cost = input.cost?.trim();
   const costCurrency = input.costCurrency ?? currency;
   if (cost && (parsePrice(cost) === null || !currencies.includes(costCurrency) || isMetal(costCurrency)))

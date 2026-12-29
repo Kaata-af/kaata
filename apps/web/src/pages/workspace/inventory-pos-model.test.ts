@@ -488,6 +488,10 @@ test("a handwritten line is a phone bill item, never a stock movement", () => {
     { size: "x".repeat(100) }, { currency: "USD" }, { currency: "EUR" }])
     assert.ok("error" in addUnlistedLine(draft, { ...line, ...bad }, enabled));
   assert.ok("error" in addUnlistedLine({ ...draft, items: Array(50).fill(draft.items[0]) }, line, enabled));
+  // The counter adds it with only its name. It can't be sold before it has a price.
+  const unpriced = addUnlistedLine(newPOSDraft("AFN"), { ...line, price: "" }, enabled);
+  assert.ok("draft" in unpriced);
+  assert.ok("error" in preparePOS(unpriced.draft, catalog, enabled, []));
 });
 
 test("handwritten costs in either currency use the phone's profit rule", () => {

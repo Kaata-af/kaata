@@ -51,7 +51,8 @@ export function saleCost(
   const { stock, bill, currency } = sale;
   const typed = bill?.items.filter((item) => !item.product_id) ?? [];
   const products = bill?.items.filter((item) => item.product_id);
-  if (typed.some((item) => item.unit_cost_minor === undefined) ||
+  // Zero is what a cleared field saves. It says as little as a missing one.
+  if (typed.some((item) => !item.unit_cost_minor) ||
       (products && (products.length !== (stock?.length ?? 0) ||
         products.some((item, index) => item.product_id !== stock?.[index]?.product_id))))
     return { cost: null, estimated: false };

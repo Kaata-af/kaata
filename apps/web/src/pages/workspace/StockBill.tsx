@@ -24,11 +24,13 @@ import {
   beyondStock,
   billRateCurrencies,
   emptySale,
+  ratePrices,
   removeLine,
   saleFull,
   settleSale,
   stepLine,
   wrongDiscount,
+  wrongRate,
 } from "../../lib/mobile-sale";
 import { catalogCopy, say, stockText } from "../../lib/mobile-stock";
 import { webCustomerNumbersAvailable } from "../../lib/web-customer-numbers";
@@ -39,6 +41,7 @@ import { workspaceCopy } from "./copy";
 import { CustomerMenu } from "./CustomerMenu";
 import { DateButton } from "./DateField";
 import { HawalaAccountDialog, type HawalaAccountSeed } from "./HawalaAccountDialog";
+import { LineCost } from "./LineCost";
 import { posCopy } from "./inventory-pos-copy";
 import { ActionMenu, MenuChoices, usePanel } from "./MenuSheet";
 import { localDateValue, money, numberText } from "./model";
@@ -126,6 +129,10 @@ export function StockBill({
   useEffect(() => {
     if (problem?.place === "discount" || problem?.place === "more") setOpen(problem.place);
     if (problem?.place && problem.place !== "customer") setStep("bill");
+    if (problem?.place === "rate")
+      root.current
+        ?.querySelector<HTMLInputElement>(`[data-rate="${wrongRate(priced)}"] input`)
+        ?.focus();
     if (problem?.line === undefined) return;
     setStep("bill");
     show(problem.line, true);
@@ -146,10 +153,11 @@ export function StockBill({
     const [from, to] = [line, body].map((element) => element.getBoundingClientRect());
     if (from.top < to.top) body.scrollTop -= to.top - from.top;
     else if (from.bottom > to.bottom) body.scrollTop += from.bottom - to.bottom;
-    if (ask)
-      line
-        .querySelector<HTMLInputElement>("input[aria-invalid], .workspace-joined > input")
-        ?.focus({ preventScroll: true });
+    if (!ask) return;
+    // What is wrong comes first, also below a price that is right.
+    const wrong = line.querySelector<HTMLInputElement>("input[aria-invalid]");
+    const price = line.querySelector<HTMLInputElement>(".workspace-joined > input");
+    (wrong ?? price)?.focus({ preventScroll: true });
   }
 
   const label = (code: string) => metalUnitLabel(code, lang);
@@ -483,16 +491,37 @@ export function StockBill({
                   </strong>
                 )}
                 <span>{value === null ? "—" : <StockMoney minor={value} />}</span>
+                {own && (
+                  <button
+                    type="button"
+                    className="workspace-icon-button bill-line-remove"
+                    aria-label={`${c.removeLine} · ${item.name}`}
+                    title={c.removeLine}
+                    onClick={() => sale.update(removeLine(bill, key))}
+                  >
+                    <Icon name="trash" />
+                  </button>
+                )}
               </div>
               <div className="pos-line-fields">
                 <Stepper
                   value={item.quantity}
                   label={[item.name, item.size].filter(Boolean).join(" · ")}
-                  invalid={!!item.size_id && items[index].qty_milli % 1000 !== 0}
+                  invalid={
+                    !items[index].qty_milli ||
+                    (!!item.size_id && items[index].qty_milli % 1000 !== 0)
+                  }
+                  least={own ? 1000 : undefined}
                   onStep={(by) => sale.update(stepLine(bill, key, by))}
                   onType={(text) => sale.update(typeQuantity(bill, key, text))}
                 />
-                {!own && <bdi>{item.size ?? product?.unit}</bdi>}
+                {own ? (
+                  <span className="pos-line-word" aria-hidden="true">
+                    {c.price}
+                  </span>
+                ) : (
+                  <bdi>{item.size ?? product?.unit}</bdi>
+                )}
                 <span
                   className="workspace-joined"
                   style={{ "--digits": item.price.length } as CSSProperties}
@@ -519,6 +548,18 @@ export function StockBill({
                   <span dir="ltr">{label(part.currency)}</span>
                 </span>
               </div>
+              <LineCost
+                line={item}
+                currency={part.currency}
+                unitCost={items[index].unit_cost_minor}
+                onChange={(patch) =>
+                  sale.set({
+                    items: bill.items.map((line) =>
+                      line.key === key ? { ...line, ...patch } : line,
+                    ),
+                  })
+                }
+              />
               {settleSale({ ...bill, items: [item] }, products).gone && (
                 <small className="pos-short" role="status">
                   {catalogCopy[lang].missing}{" "}
@@ -653,7 +694,7 @@ export function StockBill({
               code={code}
               rate={priced.rates?.[code]}
               defaulted={priced.rates?.[code] !== bill.rates?.[code]}
-              hint={catalogCopy[lang].exchangeRateHint}
+              hint={catalogCopy[lang][ratePrices(priced, code) ? "exchangeRateHint" : "rateCost"]}
               onChange={(rate) => sale.update(typeRate(bill, code, rate))}
               onTap={(rate) => sale.update(tapRate(bill, code, rate))}
             />

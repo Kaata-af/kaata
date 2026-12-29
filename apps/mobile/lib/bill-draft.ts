@@ -84,6 +84,19 @@ export function blankLine(key: number, amountLabel?: string): DraftLine {
   };
 }
 
+/** What was typed as the buying price of a handwritten line. Once the field is empty its
+ *  currency goes too, so that the next amount counts in the one of the bill. */
+export const typeCost = (line: DraftLine, cost: string): Partial<DraftLine> => ({
+  cost: cost || undefined,
+  costCurrency: cost ? line.costCurrency : undefined,
+});
+
+/** The same bill for somebody who may not see what goods cost. */
+export const withoutCosts = (draft: BillDraft): BillDraft => ({
+  ...draft,
+  items: draft.items.map(({ cost: _, costCurrency: _currency, hadCost: _had, ...line }) => line),
+});
+
 export function hasBillDebt(row?: Pick<BookTransaction, "bill" | "amount_minor">): boolean {
   return !!row?.bill?.customer_id && row.amount_minor > row.bill.paid_minor;
 }
@@ -159,6 +172,7 @@ export function addBillProduct(
     last &&
     !last.productId &&
     !last.price &&
+    !last.cost &&
     last.quantity === "1" &&
     (!last.name || last.amountOnly)
       ? draft.items.slice(0, -1)
@@ -203,6 +217,8 @@ export function startBill(
       ...(bill.items.length === 1 &&
       amountLabel === item.name &&
       !item.product_id &&
+      // The single amount has no room for a buying price.
+      item.unit_cost_minor === undefined &&
       item.qty_milli === 1000
         ? { amountOnly: true }
         : {}),
@@ -277,7 +293,8 @@ function handwrittenCost(draft: BillDraft, line: DraftLine) {
   if (minor === null) return null;
   if (!minor) return 0;
   const currency = line.costCurrency ?? draft.currency;
-  return catalogPriceMinor({ currency, minor }, draft.currency, draft.rates?.[currency]) ?? null;
+  // A positive cost that rounds below one cent cannot be recorded as a clear.
+  return catalogPriceMinor({ currency, minor }, draft.currency, draft.rates?.[currency]) || null;
 }
 
 export function calculateBill(draft: BillDraft) {

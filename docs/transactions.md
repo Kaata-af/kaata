@@ -68,7 +68,7 @@ The web Daybook, the phone's Income & expenses page and the phone's Dashboard us
 
 For example, buy 10 chargers for 5,280 AFN, sell two for 1,584 and pay 200 for transport. The two chargers cost 1,056, so the profit is 328 AFN.
 
-An older sale without a saved cost uses today's cost price in the same currency. The breakdown marks that figure. A sale whose cost can't be found stays out of the profit, and the card says how many sales that affects. Add the cost price in **Products**. If the product has another currency, edit the sale and enter the exchange rate. Point of sale bills can't be edited this way. Delete such a bill and sell again. Sales without products count in full.
+An older sale without a saved cost uses today's cost price in the same currency. The breakdown marks that figure. A sale whose cost can't be found stays out of the profit, and the card says how many sales that affects. Add the cost price in **Products**. If the product has another currency, edit the sale and enter the exchange rate. Point of sale bills can't be edited this way. Delete such a bill and sell again. Sales without products count in full, less the purchase cost of a typed item where somebody wrote it.
 
 Members who can't see product costs get **Net**, which is income minus expenses. The Dashboard does the same if one of the combined Kaatas hides its costs.
 

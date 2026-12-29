@@ -46,9 +46,14 @@ func (b *transactionBill) equal(other *transactionBill) bool {
 }
 
 func (a billItem) equal(b billItem) bool {
-	x, y := a.UnitCostMinor, b.UnitCostMinor
+	same := a.sameCost(b)
 	a.UnitCostMinor, b.UnitCostMinor = nil, nil
-	return a == b && (x == y || x != nil && y != nil && *x == *y)
+	return a == b && same
+}
+
+func (a billItem) sameCost(b billItem) bool {
+	x, y := a.UnitCostMinor, b.UnitCostMinor
+	return x == y || x != nil && y != nil && *x == *y
 }
 
 func (b *transactionBill) hasCosts() bool {
@@ -67,44 +72,56 @@ func (b *transactionBill) withoutCosts() *transactionBill {
 	return &copy
 }
 
-// Old editors and readers without inventory access omit cost. Match only
-// unique handwritten descriptions on both sides, never array positions.
-// A zero explicitly clears an earlier cost. Deletion echoes are checked
-// field-for-field below, so identical lines can safely be restored there.
-func (b *transactionBill) keepCosts(old *transactionBill, deleting bool) error {
+// Old apps, and people who may not see costs, send the typed lines without them. Every line
+// gets its own cost back: first where nothing else changed, then by its name, and last by
+// its place when only the name was corrected. A cost that could belong to two different lines
+// is left out. A zero explicitly clears an earlier cost.
+func (b *transactionBill) keepCosts(old *transactionBill) {
 	if b == nil || !old.hasCosts() {
-		return nil
+		return
 	}
-	count := func(lines []billItem, name string) int {
-		n := 0
-		for _, item := range lines {
-			if item.ProductID == "" && item.Name == name {
-				n++
-			}
-		}
-		return n
+	type look struct {
+		name            string
+		quantity, price int64
+		place           int
 	}
-	for i, line := range b.Items {
-		if line.ProductID != "" || line.UnitCostMinor != nil {
-			continue
+	paired, taken := make([]bool, len(b.Items)), make([]bool, len(old.Items))
+	for rule, of := range []func(line billItem, place int) look{
+		func(l billItem, _ int) look { return look{name: l.Name, quantity: l.Quantity, price: l.UnitMinor} },
+		func(l billItem, _ int) look { return look{name: l.Name, price: l.UnitMinor} },
+		func(l billItem, _ int) look { return look{name: l.Name} },
+		func(l billItem, i int) look { return look{quantity: l.Quantity, price: l.UnitMinor, place: i} },
+	} {
+		if rule == 3 && len(b.Items) != len(old.Items) {
+			break
 		}
-		if deleting && len(b.Items) == len(old.Items) {
-			b.Items[i].UnitCostMinor = old.Items[i].UnitCostMinor
-			continue
-		}
-		if count(b.Items, line.Name) != 1 || count(old.Items, line.Name) != 1 {
-			continue
-		}
-		for _, previous := range old.Items {
-			if previous.ProductID == "" && previous.Name == line.Name {
-				if c := previous.UnitCostMinor; c != nil && *c > 0 && line.Quantity > (maxInventoryPrice*1000+499) / *c {
-					return errInvalidBill
+		alike := func(lines []billItem, done []bool) map[look][]int {
+			groups := map[look][]int{}
+			for i, line := range lines {
+				if line.ProductID == "" && !done[i] {
+					groups[of(line, i)] = append(groups[of(line, i)], i)
 				}
-				b.Items[i].UnitCostMinor = previous.UnitCostMinor
+			}
+			return groups
+		}
+		before := alike(old.Items, taken)
+		for key, now := range alike(b.Items, paired) {
+			earlier := before[key]
+			sameCost := !slices.ContainsFunc(earlier, func(i int) bool {
+				return !old.Items[i].sameCost(old.Items[earlier[0]])
+			})
+			// Of several equal lines, it doesn't matter which one is new.
+			if (len(now) > len(earlier) && rule > 0) || (len(now) < len(earlier) && !sameCost) {
+				continue
+			}
+			for n := range min(len(now), len(earlier)) {
+				paired[now[n]], taken[earlier[n]] = true, true
+				if line := &b.Items[now[n]]; line.UnitCostMinor == nil {
+					line.UnitCostMinor = old.Items[earlier[n]].UnitCostMinor
+				}
 			}
 		}
 	}
-	return nil
 }
 
 // Source currency and the exact sale quote per bill unit, never a cost quote.
@@ -165,8 +182,9 @@ func (b *transactionBill) UnmarshalJSON(raw []byte) error {
 			line.UnitMinor < 1 || line.UnitMinor > maxInventoryPrice {
 			return errInvalidBill
 		}
-		if c := line.UnitCostMinor; c != nil && (product != nil || *c < 0 || *c > maxInventoryPrice ||
-			(*c > 0 && line.Quantity > (maxInventoryPrice*1000+499) / *c)) {
+		// No limit for the whole line, as for the costs of products. An edit of somebody who may
+		// not see this cost would run into it, and find out by that how high the cost is.
+		if c := line.UnitCostMinor; c != nil && (product != nil || *c < 0 || *c > maxInventoryPrice) {
 			return errInvalidBill
 		}
 		if quote != nil {

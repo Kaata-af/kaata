@@ -3,10 +3,14 @@ import {
   BILL_ITEM_LIMIT,
   billBookCopy,
   billNumber,
+  calculateBill,
   formatQuantity,
   nextBillNumber,
   parseQuantity,
   prepareBill,
+  productNameKey,
+  productSearch,
+  sameProductCode,
   setBillRate,
   stockKey,
   toAsciiDigits,
@@ -16,20 +20,20 @@ import {
 } from "../../lib/mobile-domain";
 import {
   addAmount,
-  billRateCurrencies,
   emptySale,
   lineOf,
   putOnBill,
   saleTotals,
   settleSale,
+  wrongRate,
   type SaleBill,
 } from "../../lib/mobile-sale";
-import { catalogCopy, commaText, parsePrice, say } from "../../lib/mobile-stock";
+import { catalogCopy, commaText, parsePrice, say, stockCopy } from "../../lib/mobile-stock";
 import type { WebPerson } from "../../lib/web-ledger";
 import type { Transaction, TransactionChange } from "../../lib/web-transactions";
-import { badRate } from "./exchange-quote";
 import { posCopy } from "./inventory-pos-copy";
 import {
+  addUnlistedLine,
   changePOSCurrency,
   currencyParts,
   posSaleChange,
@@ -170,6 +174,74 @@ export function sellAmount(
   const { sale: next, key } = addAmount(sale, billBookCopy[lang].amount, currencies[0] ?? "");
   return key === null ? { problem: posCopy[lang].limit } : { sale: next, key };
 }
+
+/** What somebody looked for and the shop doesn't keep, as a line of its own. The bill then
+ *  asks for its price. Both counters use it. */
+export function sellTyped<T extends BillDraft & { splitPayment?: boolean }>(
+  sale: T,
+  name: string,
+  quantity: string,
+  currencies: readonly string[],
+  lang: Lang,
+): { sale: T; key: number } | { problem: string } {
+  const currency = sale.items.length ? sale.currency : (currencies[0] ?? "");
+  const added = addUnlistedLine(sale, { name, quantity, price: "", currency }, currencies);
+  if ("draft" in added) return { sale: added.draft, key: added.key };
+  switch (added.error) {
+    case "splitUnavailable":
+      return { problem: stockWebCopy[lang].amountOneCurrency };
+    case "limit":
+      return { problem: posCopy[lang].limit };
+    case "invalidQuantity":
+      return { problem: commaText(lang, quantity) ?? posCopy[lang].invalidQuantity };
+    case "invalidCurrency":
+      return { problem: billBookCopy[lang].invalidCurrency };
+    default:
+      return { problem: billBookCopy[lang].invalidItem };
+  }
+}
+
+/** The products of a category that fit the search. When it has none, those of all others: the
+ *  shop does keep it, and selling it as a typed item would leave its count too high. */
+export function searchGoods(products: readonly Product[], category: string, query: string) {
+  if (!category) return productSearch(products, query);
+  const found = productSearch(products.filter((p) => p.category.trim() === category), query);
+  if (!found.length) return productSearch(products, query);
+  if (!query.trim() || hasProduct(found, query)) return found;
+  // A partial match here must not hide an exact match in another category.
+  const exact = products.filter(matchesProduct(query));
+  return exact.length ? exact : found;
+}
+
+function matchesProduct(name: string) {
+  const key = productNameKey(name);
+  return (p: Product) =>
+    !p.archived && (productNameKey(p.name) === key || (!!p.sku && sameProductCode(p.sku, name)));
+}
+
+/** A partial match still lets the shop sell exactly what it typed. */
+export function hasProduct(products: readonly Product[], name: string) {
+  return products.some(matchesProduct(name));
+}
+
+/** Why a buying price can't be read. */
+export const costProblem = (lang: Lang, cost = "") =>
+  commaText(lang, cost) ?? catalogCopy[lang].invalidPrice;
+
+/** The first buying price that can't be read, in words. The line is known by its place. */
+export function wrongCost(draft: BillDraft, lang: Lang) {
+  const { invalidCost } = calculateBill(draft);
+  if (invalidCost === undefined) return;
+  const { cost, key } = draft.items[invalidCost];
+  const problem = parsePrice(cost ?? "") ? billBookCopy[lang].costRange : costProblem(lang, cost);
+  return { text: `${stockCopy[lang].purchaseCost}: ${problem}`, line: key };
+}
+
+/** Whether a tap on the buying price selects all of it, to be typed over. One that kept its
+ *  currency when the bill changed has to be emptied first. Only then the next one counts in
+ *  the currency of the bill, and the field says so. */
+export const typesOverCost = (line: BillDraft["items"][number], currency: string) =>
+  !line.costCurrency || line.costCurrency === currency;
 
 export const writeSplitPrice = (
   sale: WebSale,
@@ -417,9 +489,9 @@ export function prepareSale(
   }
 
   if (!currencies.includes(draft.currency)) return stop(b.invalidCurrency);
-  if (billRateCurrencies(draft).some((code) => badRate(draft.rates?.[code])))
+  if (wrongRate(draft))
     return stop(ratesCopy[lang].badRate, { place: "rate" });
-  const problem = unfinished(draft, lang);
+  const problem = unfinished(draft, lang) ?? wrongCost(draft, lang);
   if (problem) return { problem };
   const prepared = prepareBill(
     draft,

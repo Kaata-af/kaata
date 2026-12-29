@@ -7,6 +7,7 @@ import type { WebPerson } from "../../lib/web-ledger";
 import { exchangeRates } from "../../lib/web-rates";
 import type { Transaction } from "../../lib/web-transactions";
 import { quotedRate } from "./exchange-quote";
+import { ratesCopy } from "./rates-copy";
 import {
   addPOSProduct,
   addUnlistedLine,
@@ -18,18 +19,23 @@ import {
   addToSale,
   changeSaleCurrency,
   currentSale,
+  hasProduct,
   joinSale,
   nameLine,
   openSale,
   prepareSale,
   readSale,
   saleParts,
+  searchGoods,
   sellAmount,
+  sellTyped,
   tapRate,
   typePrice,
   typeQuantity,
   typeRate,
+  typesOverCost,
   writeSplitPrice,
+  wrongCost,
   type Paid,
   type WebSale,
 } from "./stock-sale";
@@ -497,4 +503,110 @@ test("new Inventory accepts the same handwritten lines for cash and credit", () 
   assert.deepEqual(credit.bill?.items, sale.bill?.items);
   const split = { ...bill([flour], [charger]), splitPayment: true };
   assert.ok("error" in addUnlistedLine(split, line, currencies));
+});
+
+/** What was searched for, sold with these prices. */
+function typed(sale: WebSale, name: string, quantity: string, price: string, cost = "") {
+  const next = sellTyped(sale, name, quantity, currencies, "en");
+  assert.ok("sale" in next, "problem" in next ? next.problem : "");
+  const items = next.sale.items.map((line) =>
+    line.key === next.key ? { ...line, price, ...(cost && { cost, costCurrency: "AFN" }) } : line,
+  );
+  return { sale: { ...next.sale, items }, key: next.key };
+}
+
+test("what the shop doesn't keep is sold as it was typed, with its buying price or without", () => {
+  const { sale } = typed(bill([flour]), "  Tomato paste ", "300", "11", "10");
+  const [cash] = save(typed(sale, "Biscuits", "100", "22").sale);
+  // Only the product leaves the stock.
+  assert.deepEqual(cash.stock?.map((line) => line.product_id), [flour.id]);
+  assert.deepEqual(cash.bill?.items.slice(1), [
+    { name: "Tomato paste", qty_milli: 300_000, unit_minor: 1_100, unit_cost_minor: 1_000 },
+    { name: "Biscuits", qty_milli: 100_000, unit_minor: 2_200 },
+  ]);
+  const owes = { ...sale, customerId: zahra.user_id, customer: zahra.name };
+  const [credit] = save(owes, "account", { paid: "0" });
+  assert.equal(credit.bill?.paid_minor, 0);
+  assert.ok(credit.bill?.entry_id);
+  assert.equal(credit.bill?.items[1].unit_cost_minor, 1_000);
+
+  // Added again, it is a line of its own. The first may have another price.
+  assert.equal(typed(sale, "Tomato paste", "1", "12").sale.items.length, 3);
+  // It asks for its price like a product that has none.
+  const unpriced = sellTyped(emptySale(), "Tomato paste", "1", currencies, "en");
+  assert.ok("sale" in unpriced);
+  assert.equal(stopped(unpriced.sale).line, unpriced.key);
+});
+
+test("a typed item that can't be added says why", () => {
+  const why = (sale: WebSale, name = "Tea", quantity = "1", lang: "en" | "fa" | "ps" = "en") => {
+    const next = sellTyped(sale, name, quantity, currencies, lang);
+    assert.ok("problem" in next, "it was added");
+    assert.ok(next.problem.trim());
+    return next.problem;
+  };
+  for (const lang of ["en", "fa", "ps"] as const) {
+    const said = [
+      why({ ...bill([flour], [charger]), splitPayment: true }, "Tea", "1", lang),
+      why({ ...emptySale(), items: Array(50).fill(bill([flour]).items[0]) }, "Tea", "1", lang),
+      why(emptySale(), "Tea", "0", lang),
+      why(emptySale(), "x".repeat(101), "1", lang),
+    ];
+    assert.equal(new Set(said).size, said.length, said.join("\n"));
+  }
+  // A thousand written with a comma is asked about here too.
+  assert.notEqual(why(emptySale(), "Tea", "1,250"), why(emptySale(), "Tea", "0"));
+});
+
+test("a buying price that can't be read stops the sale at its line, an empty one never does", () => {
+  const first = typed(emptySale(), "Tomato paste", "300", "11");
+  const { sale, key } = typed(first.sale, "Biscuits", "100", "22", "10.555");
+  for (const cost of ["10.555", "-1", "ten"]) {
+    const items = sale.items.map((line) => (line.key === key ? { ...line, cost } : line));
+    const problem = stopped({ ...sale, items });
+    assert.equal(problem.line, key, cost);
+    assert.match(problem.text, /^Purchase cost: /);
+    assert.deepEqual(wrongCost({ ...sale, items }, "en"), problem);
+  }
+  assert.equal(wrongCost(first.sale, "en"), undefined);
+  const items = sale.items.map((line) => (line.key === key ? { ...line, cost: "1,250" } : line));
+  assert.match(stopped({ ...sale, items }).text, /^Purchase cost: .*without a comma: .?1250/);
+  // What is missing in the line itself is said first.
+  const unpriced = sale.items.map((line) => ({ ...line, price: "" }));
+  assert.match(stopped({ ...sale, items: unpriced }).text, /^Write the price of/);
+});
+
+test("a buying price in another currency asks for its rate and keeps its currency until emptied", () => {
+  const { sale } = typed(emptySale(), "Tomato paste", "300", "11", "10");
+  const [line] = sale.items;
+  assert.equal(typesOverCost(line, "AFN"), true);
+  assert.equal(typesOverCost({ ...line, costCurrency: undefined }, "USD"), true);
+  assert.equal(typesOverCost(line, "USD"), false);
+
+  const dollars = changeSaleCurrency(sale, "USD");
+  const items = dollars.items.map((item) => ({ ...item, price: "0.2" }));
+  assert.deepEqual(stopped({ ...dollars, items }), { text: ratesCopy.en.badRate, place: "rate" });
+  const [saved] = save(typeRate({ ...dollars, items }, "AFN", quotedRate("USD", "AFN", "70")));
+  assert.equal(saved.bill?.items[0].unit_cost_minor, 14);
+  const tiny = typeRate({ ...dollars, items: [{ ...items[0], cost: "0.15" }] }, "AFN", "70");
+  assert.equal(stopped(tiny).line, items[0].key);
+  assert.match(stopped(tiny).text, /bill currency/);
+});
+
+test("a product of another category isn't offered as a typed item", () => {
+  const juice = { ...flour, id: crypto.randomUUID(), name: "Tomato juice", category: "Drinks" };
+  const paste = { ...flour, id: crypto.randomUUID(), name: "Tomato paste", category: "Food" };
+  const goods = [juice, paste];
+  assert.deepEqual(searchGoods(goods, "Drinks", ""), [juice]);
+  assert.deepEqual(searchGoods(goods, "Drinks", "tomato"), [juice]);
+  assert.deepEqual(searchGoods(goods, "Drinks", "paste"), [paste]);
+  assert.deepEqual(searchGoods(goods, "", "tomato"), goods);
+  assert.deepEqual(searchGoods(goods, "Drinks", "biscuits"), []);
+  // Its name inside a longer one is another item.
+  assert.equal(hasProduct(goods, "Tomato"), false);
+  assert.equal(hasProduct(goods, " tomato Paste"), true);
+  assert.equal(hasProduct([{ ...paste, name: "کیک ۱" }], "كيك 1"), true);
+  assert.equal(hasProduct([{ ...paste, archived: true }], "Tomato paste"), false);
+  const plain = { ...paste, name: "Tomato" };
+  assert.deepEqual(searchGoods([juice, plain], "Drinks", "Tomato"), [plain]);
 });

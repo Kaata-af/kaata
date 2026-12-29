@@ -1,6 +1,7 @@
-import { quote, quoteUnit } from "./exchange-quote";
+import { badRate, quote, quoteUnit } from "./exchange-quote";
 import { setBillRate, type BillDraft, type BillRow } from "./bill-draft";
 import type { ExchangeRates } from "./exchange-rates";
+import { parsePrice } from "./inventory-view";
 import { saleRateDefaults } from "./rates-model";
 
 /** One exact printed rate per source. A historical edit can mix two rates
@@ -34,6 +35,24 @@ export function billRateCurrencies(draft: BillDraft) {
     ),
   ];
 }
+
+/** Whether a rate prices something on this bill, or is only there for a buying price. */
+export const ratePrices = (draft: BillDraft, code: string) =>
+  draft.items.some((line) => line.catalog?.currency === code);
+
+/** The currency whose rate can't be read, or is missing for a buying price. A price can be
+ *  written by hand instead, and then its rate may stay empty. */
+export const wrongRate = (draft: BillDraft) =>
+  billRateCurrencies(draft).find((code) => {
+    const rate = draft.rates?.[code];
+    return (
+      badRate(rate) ||
+      (!rate?.trim() &&
+        draft.items.some(
+          (line) => !line.productId && line.costCurrency === code && parsePrice(line.cost ?? ""),
+        ))
+    );
+  });
 
 // Derive prices for review and checkout. Only rates that somebody entered are
 // stored or carried to the next sale.

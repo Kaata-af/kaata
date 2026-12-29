@@ -2,14 +2,26 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nProvider, type Lang } from "../../lib/i18n";
-import { calculateBill, type Product } from "../../lib/mobile-domain";
+import { billBookCopy, calculateBill, type Product } from "../../lib/mobile-domain";
 import { addAmount, emptySale, saleTotals } from "../../lib/mobile-sale";
-import { stockCopy } from "../../lib/mobile-stock";
+import { catalogCopy, stockCopy } from "../../lib/mobile-stock";
+import type { InventorySeat } from "../../lib/web-inventory-access";
 import type { WebLedger } from "../../lib/web-ledger";
-import { addToSale, prepareSale, saleParts, typeRate, type WebSale } from "./stock-sale";
-import { stockWebCopy } from "./stock-web-copy";
+import {
+  addToSale,
+  changeSaleCurrency,
+  nameLine,
+  prepareSale,
+  saleParts,
+  sellTyped,
+  typeRate,
+  type WebSale,
+} from "./stock-sale";
+import { sellTypedText, stockWebCopy } from "./stock-web-copy";
 import { StockBill } from "./StockBill";
+import { InventoryBookSeat } from "./use-inventory";
 import type { Sale } from "./use-sale";
+import { WebProAccess } from "./WebPro";
 
 const languages: Lang[] = ["en", "fa", "ps"];
 const currencies = ["AFN", "USD"];
@@ -87,20 +99,29 @@ function sale(of: WebSale, more: Partial<Sale> = {}): Sale {
   };
 }
 const ledger = { vault_id: id(), people: [], permissions: [] } as unknown as WebLedger;
-const show = (lang: Lang, of: Sale, listed: readonly Product[] = products) =>
+const show = (
+  lang: Lang,
+  of: Sale,
+  listed: readonly Product[] = products,
+  seat: InventorySeat = "manage",
+) =>
   renderToStaticMarkup(
     <I18nProvider initial={lang}>
-      <StockBill
-        sale={of}
-        ledger={ledger}
-        products={listed}
-        canWrite
-        canAddCustomer={false}
-        empty={<p>nothing yet</p>}
-        onAmount={nothing}
-        onEmptied={nothing}
-        onRefreshLedger={async () => undefined}
-      />
+      <WebProAccess.Provider value="active">
+        <InventoryBookSeat.Provider value={seat}>
+          <StockBill
+            sale={of}
+            ledger={ledger}
+            products={listed}
+            canWrite
+            canAddCustomer={false}
+            empty={<p>nothing yet</p>}
+            onAmount={nothing}
+            onEmptied={nothing}
+            onRefreshLedger={async () => undefined}
+          />
+        </InventoryBookSeat.Provider>
+      </WebProAccess.Provider>
     </I18nProvider>,
   );
 const read = (html: string) =>
@@ -170,11 +191,77 @@ test("a rate can always be written, and is never written by Kaata when rates are
   assert.ok(!show("en", sale(bill([flour]))).includes("rate-field"));
 });
 
-test("an amount without a product has a place for its name", () => {
+test("an amount without a product has a place for its name, and only then for its cost", () => {
   const { sale: amount } = addAmount(emptySale(), "Amount", "AFN");
   const html = show("en", sale(amount));
   assert.match(html, /class="bill-line-name"/);
   assert.ok(html.includes(`placeholder="${stockCopy.en.lineName}"`));
+  assert.doesNotMatch(html, /pos-line-cost/);
+  assert.match(show("en", sale(nameLine(amount, amount.items[0].key, "Repair", "en"))), /pos-line-cost/);
+});
+
+test("a typed item names its price and can be removed at any quantity", () => {
+  const next = sellTyped(bill([flour]), "Tomato paste", "300", currencies, "en");
+  assert.ok("sale" in next);
+  for (const lang of languages) {
+    const [product, typed] = show(lang, sale(next.sale)).match(/<li data-line.*?<\/li>/gs)!;
+    assert.match(typed, /bill-line-remove/);
+    assert.ok(read(typed).includes(` ${stockCopy[lang].price} `), read(typed));
+    assert.doesNotMatch(product, /bill-line-remove|pos-line-word/);
+  }
+});
+
+test("a typed item can have a buying price, only for people who may see costs", () => {
+  const next = sellTyped(bill([flour]), "Tomato paste", "300", currencies, "en");
+  assert.ok("sale" in next);
+  const priced = (cost?: string): WebSale => ({
+    ...next.sale,
+    items: next.sale.items.map((line) =>
+      line.key === next.key ? { ...line, price: "11", cost, costCurrency: "AFN" } : line,
+    ),
+  });
+  const cost = (html: string): string[] =>
+    html.match(/<label class="pos-line-cost">.*?<\/label>/gs) ?? [];
+  for (const lang of languages) {
+    // One field, for the typed line. The product has its own purchase cost.
+    const [field, ...more] = cost(show(lang, sale(priced("10"))));
+    assert.equal(more.length, 0);
+    assert.match(field, /value="10"/);
+    assert.doesNotMatch(field, /aria-invalid/);
+    const text = read(field);
+    assert.ok(text.startsWith(stockCopy[lang].purchaseCost), text);
+    assert.ok(text.includes(billBookCopy[lang].costHint), text);
+    assert.doesNotMatch(cost(show(lang, sale(priced())))[0], /aria-invalid/);
+
+    const [wrong] = cost(show(lang, sale(priced("10.555"))));
+    assert.match(wrong, /aria-invalid="true"/);
+    assert.ok(read(wrong).includes(catalogCopy[lang].invalidPrice));
+  }
+  const hidden = show("en", sale(priced("10")), products, "hidden");
+  assert.equal(cost(hidden).length, 0);
+  assert.doesNotMatch(hidden, /Purchase cost|value="10"/);
+
+  // In another currency the cost stays what was paid, and the rate says what it is for.
+  const dollars = show("en", sale(changeSaleCurrency(priced("10"), "USD")));
+  assert.match(read(cost(dollars)[0]), /AFN/);
+  const only = { ...changeSaleCurrency(priced("10"), "USD") };
+  only.items = only.items.filter((line) => !line.productId);
+  assert.ok(read(show("en", sale(only))).includes(catalogCopy.en.rateCost));
+  const converted = sale(typeRate(only, "AFN", "70"));
+  assert.match(read(cost(show("en", converted))[0]), /0\.14 USD/);
+  assert.doesNotMatch(read(show("en", converted, products, "hidden")), /0\.14 USD/);
+});
+
+test("the offer names exactly what was typed", () => {
+  for (const lang of languages) {
+    const said = sellTypedText(lang, "$& {name} پیاله");
+    if (lang !== "en") {
+      assert.match(sellTypedText(lang, "Tea"), /\p{Script=Arabic}/u);
+      assert.match(billBookCopy[lang].costHint, /\p{Script=Arabic}/u);
+    }
+    assert.ok(said.replace(/[\u2066-\u2069\u200e\u200f]/g, "").includes("$& {name} پیاله"), said);
+    assert.notEqual(sellTypedText(lang, "a"), sellTypedText(lang, "b"));
+  }
 });
 
 test("an empty, an unconfirmed and a finished sale each have their own page", () => {

@@ -310,7 +310,7 @@
 .stock-bill .pos-lines > li:last-child {
   border-block-end: 1px solid var(--workspace-line);
 }
-.stock-bill .pos-line-fields > .workspace-joined.workspace-joined {
+.stock-bill :is(.pos-line-fields, .pos-line-cost) > .workspace-joined.workspace-joined {
   --field: calc(var(--digits) * 0.68em + 54px);
   flex: 100 1 92px;
   min-width: max(92px, var(--field));
@@ -321,18 +321,18 @@
   flex-wrap: wrap;
 }
 /* The number stands beside its currency, on either side. */
-.stock-bill .pos-line-fields > .workspace-joined > input {
+.stock-bill :is(.pos-line-fields, .pos-line-cost) > .workspace-joined > input {
   padding-inline: 8px 6px;
   text-align: right;
 }
-.stock-bill .pos-line-fields > .workspace-joined > span {
+.stock-bill :is(.pos-line-fields, .pos-line-cost) > .workspace-joined > span {
   padding-inline: 0 10px;
 }
-.stock-bill:dir(rtl) .pos-line-fields > .workspace-joined > input {
+.stock-bill:dir(rtl) :is(.pos-line-fields, .pos-line-cost) > .workspace-joined > input {
   padding-inline: 6px 8px;
   text-align: left;
 }
-.stock-bill:dir(rtl) .pos-line-fields > .workspace-joined > span {
+.stock-bill:dir(rtl) :is(.pos-line-fields, .pos-line-cost) > .workspace-joined > span {
   padding-inline: 10px 0;
 }
 .stock-bill .pos-line-fields > bdi {

@@ -18,6 +18,9 @@ function normalize(raw: string) {
     .replace(/[\u064b-\u065f\u200c]/g, "");
 }
 
+/** Compare names with the same spellings and digits accepted by inventory search. */
+export const productNameKey = (name: string) => normalize(name).trim().replace(/\s+/g, " ");
+
 export function productSearch(products: readonly Product[], query: string) {
   const terms = normalize(query).trim().split(/\s+/);
   return products.filter((item) => {

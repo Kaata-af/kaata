@@ -272,6 +272,10 @@
   font-size: 14px;
   line-height: 20px;
 }
+/* A typed name stands in a field, taller than the amount beside it. */
+.pos-line-name:has(> .bill-line-name) {
+  align-items: center;
+}
 .pos-line-name strong {
   min-width: 0;
   font-weight: 500;
@@ -289,17 +293,50 @@
   color: var(--workspace-muted);
   font-size: 13px;
 }
-.pos-line-fields > .workspace-joined.workspace-joined {
+:is(.pos-line-fields, .pos-line-cost) > .workspace-joined.workspace-joined {
   flex: 0 1 150px;
   display: flex;
   margin-inline-start: auto;
 }
-.pos-line-fields > .workspace-joined > input {
+:is(.pos-line-fields, .pos-line-cost) > .workspace-joined > input {
   text-align: end;
 }
-.pos-line-fields > .workspace-joined > span {
+:is(.pos-line-fields, .pos-line-cost) > .workspace-joined > span {
   padding-inline: 0 10px;
   font-size: 13px;
+}
+/* The currency itself reads left to right, so its sides don't turn with the form. */
+:is(.pos-line-fields, .pos-line-cost) > .workspace-joined:dir(rtl) > span {
+  padding-inline: 10px 0;
+}
+/* Which of the two prices of a typed item this is. */
+.pos-line-word {
+  flex: 1 1 min-content;
+  min-width: min-content;
+  text-align: end;
+}
+.pos-line-word + .workspace-joined.workspace-joined {
+  margin-inline-start: 0;
+}
+/* What a typed item cost the shop, below its price. */
+.pos-lines .pos-line-cost {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 12px;
+  font-size: 13px;
+}
+.pos-line-cost > span:first-child {
+  flex: 1;
+  min-width: 0;
+}
+.pos-line-cost > small {
+  flex: 0 0 100%;
+}
+/* Exactly what was typed, so a long name takes a second line. */
+.pos-typed {
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 .pos-lines small {
   color: var(--workspace-muted);

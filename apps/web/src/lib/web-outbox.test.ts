@@ -7,6 +7,7 @@ import type { InventoryChange } from "./web-inventory";
 import type { RecordFeed } from "./web-records";
 import type { Transaction } from "./web-transactions";
 import type { WebLedger } from "./web-ledger";
+import { withoutBillCosts } from "../../../mobile/lib/transaction-model";
 import { localDateValue } from "../pages/workspace/model";
 import { fakeBrowser } from "./web-outbox.fixture";
 
@@ -1392,6 +1393,31 @@ test("a refused new sale can be recorded again", async () => {
   assert.notDeepEqual(pushes[0].ids, pushes[1].ids);
 });
 
+test("a sale waits for a server that knows what is in it", async () => {
+  const items = [{ name: "Rice", qty_milli: 1000, unit_minor: 50000, unit_cost_minor: 40000 }];
+  for (const change of [onCredit(), sale({ bill: { customer: "", items, discount_minor: 0, paid_minor: 50000 } })]) {
+    offline();
+    change.bill!.items = items;
+    await sell(change);
+    answers = [status(400, "invalid_transaction")];
+    await online();
+    assert.deepEqual(states(), ["waiting"]);
+    assert.equal(outbox.heldReason(outbox.outboxItems()[0]), "server_older");
+    // An answer that got lost may have saved it. Then the older server is no verdict either.
+    answers = [lost];
+    await outbox.sendOutbox();
+    answers = [status(400, "invalid_transaction")];
+    await outbox.sendOutbox();
+    assert.deepEqual(states(), ["uncertain"]);
+    answers = [() => Response.json({ error_code: "invalid_transaction", supports_bill_costs: true }, { status: 400 })];
+    await outbox.sendOutbox();
+    assert.deepEqual(states(), ["invalid_transaction"]);
+    await outbox.redoRefusedItem(auth.getWebSession()!, ledger, outbox.outboxItems()[0].id);
+    assert.deepEqual(states(), ["sent"]);
+    await outbox.dropOutboxItems(auth.getWebSession()!, outbox.sentOutboxItems(vault));
+  }
+});
+
 test("a sale on credit is in the daybook and on the account at once", async () => {
   offline();
   const id = await client.createWebPerson(shown(), { name: "New" });
@@ -1773,6 +1799,40 @@ test("a list is read from where its copy ended", async () => {
   assert.equal(copy?.after, 1);
   const next = await feeds.readFeed("sales", reader, 1, first.about);
   assert.deepEqual([next.rows.length, next.after, next.whole], [1, 2, false]);
+});
+
+test("the copy of an older page is read again for the costs it left out", async () => {
+  const session = auth.getWebSession()!;
+  const reader = { session, vaultID: vault, signal: place().signal, owner: true };
+  const items = [{ name: "Rice", qty_milli: 1000, unit_minor: 50000, unit_cost_minor: 40000 }];
+  const { id } = await sell(sale({ bill: { customer: "", items, discount_minor: 0, paid_minor: 50000 } }));
+  const { rows: [row], about } = await feeds.readFeed("sales", reader, 0);
+  const plain = withoutBillCosts(row.bill!);
+  const cost = async () => {
+    const copy = (await feeds.readFeedCopy(session, vault, "sales"))!;
+    return [copy.after, copy.rows.get(id)?.bill?.items[0].unit_cost_minor];
+  };
+  const olderPage = (all: boolean) =>
+    store.inWebStore(session, ["copies", "rows"], "readwrite", (stores) => {
+      const key = feeds.feedCopyKey("sales", vault);
+      if (all) stores("copies").put({ key, feed: "sales", vault, after: row.revision, about });
+      stores("rows").put({ vault, feed: "sales", key: id, row: { ...row, bill: plain } });
+    });
+  await olderPage(true);
+  assert.deepEqual(await cost(), [0, undefined], "it is still shown until it was read");
+  await feeds.refreshFeedCopy(session, vault, "sales", true, { atOnce: true });
+  assert.deepEqual(await cost(), [row.revision, 40000]);
+  // Another tab still runs the older page. What it saved comes again with the next answer.
+  await olderPage(false);
+  assert.deepEqual(await cost(), [row.revision, undefined]);
+  const next = await feeds.readFeed("sales", reader, row.revision - 1, about);
+  await feeds.keepFeedCopy(session, vault, "sales", row.revision - 1, next);
+  assert.deepEqual(await cost(), [row.revision, 40000]);
+  // Its own answers never complete a copy that this page has only half read.
+  await olderPage(true);
+  const nothing = { rows: [], about, after: row.revision, whole: false };
+  await feeds.keepFeedCopy(session, vault, "sales", row.revision, nothing);
+  assert.deepEqual(await cost(), [0, undefined]);
 });
 
 test("offline handwritten sale survives reconnect, appears once in cash, and moves no stock", async () => {

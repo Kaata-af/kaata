@@ -3,9 +3,8 @@ import type { Inventory } from "../components/InventoryControls";
 import { changeBillCurrency, prepareBill, setBillRate, type BillCustomer } from "./bill-draft";
 import { billFailure, duplicateBillNumber, nextBillNumber } from "./bill-book";
 import { billBookCopy } from "./bill-book-copy";
-import { billRateCurrencies, pricedBillDraft } from "./bill-rates";
+import { billRateCurrencies, pricedBillDraft, wrongRate } from "./bill-rates";
 import { getCurrentCurrencyCode } from "./currency";
-import { badRate } from "./exchange-quote";
 import type { ExchangeRates } from "./exchange-rates";
 import { useRates } from "./exchange-rates-store";
 import { getLocale, t } from "./i18n";
@@ -140,7 +139,7 @@ export function useSale(inventory?: Inventory, account: string | null = null) {
         line: settled.gone.key,
       });
     const draft = price(settled.sale);
-    if (billRateCurrencies(draft).some((code) => badRate(draft.rates?.[code])))
+    if (wrongRate(draft))
       return void stop({ text: ratesCopy[locale].badRate, place: "rate" });
     const { unfinished, totalMinor } = saleTotals(draft);
     if (unfinished)

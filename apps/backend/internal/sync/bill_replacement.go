@@ -45,7 +45,7 @@ func (s *billReplacementSource) UnmarshalJSON(raw []byte) error {
 
 // Validate under the same book lock as the ordinary or linked sale write.
 // A bound replay may arrive after the source was edited or deleted.
-func checkBillReplacement(ctx context.Context, tx pgx.Tx, vault, account, id string, input transactionInput) error {
+func checkBillReplacement(ctx context.Context, tx pgx.Tx, vault, account, id string, input *transactionInput) error {
 	source := input.Replacement
 	if source == nil {
 		return nil
@@ -53,7 +53,7 @@ func checkBillReplacement(ctx context.Context, tx pgx.Tx, vault, account, id str
 	if source.ID == id {
 		return errInvalidBill
 	}
-	if err := priorBillReplacementRefusal(ctx, tx, vault, account, id, input); err != nil {
+	if err := priorBillReplacementRefusal(ctx, tx, vault, account, id, *input); err != nil {
 		return err
 	}
 	var replacement, mutation, actor, originalMutation string
@@ -105,6 +105,9 @@ func checkBillReplacement(ctx context.Context, tx pgx.Tx, vault, account, id str
 	if input.Stock.loseSizes(old.Stock) {
 		return errInventorySizeLost
 	}
+	// The earlier bill is deleted next, so its costs move along as in any other edit.
+	input.Stock = input.Stock.withPreviousCosts(old.Stock)
+	input.Bill.keepCosts(old.Bill)
 	return nil
 }
 

@@ -209,7 +209,7 @@ func (h *Handler) BookTransactions(w http.ResponseWriter, r *http.Request) {
 		raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
 		in, valid := parseTransaction(raw)
 		if !ledgerUUID(id) || err != nil || !valid {
-			httpx.ErrorCode(w, http.StatusBadRequest, "invalid_transaction", "invalid transaction")
+			writeInvalidTransaction(w, "invalid transaction")
 			return
 		}
 		input = &in
@@ -219,6 +219,13 @@ func (h *Handler) BookTransactions(w http.ResponseWriter, r *http.Request) {
 	}
 	result, err := h.svc.bookTransactions(unitsContext(r), vault, claims.AccountID, claims.InstallID, id, after, input)
 	writeTransactionResponse(w, result, err)
+}
+
+// A server from before a field refuses a sale that has it, with this same code. Without the
+// word that the field is known here, an app keeps the sale and sends it again later.
+func writeInvalidTransaction(w http.ResponseWriter, message string) {
+	httpx.JSON(w, http.StatusBadRequest, map[string]any{"error": message, "error_code": "invalid_transaction",
+		"supports_bill_costs": true, "supports_bill_quotes": true})
 }
 
 func writeTransactionResponse(w http.ResponseWriter, result any, err error) {
@@ -246,7 +253,7 @@ func writeTransactionResponse(w http.ResponseWriter, result any, err error) {
 	case errors.Is(err, errBillPrivate):
 		httpx.ErrorCode(w, http.StatusUnprocessableEntity, "bill_requires_private_customer", err.Error())
 	case errors.Is(err, errInvalidBill):
-		httpx.ErrorCode(w, http.StatusBadRequest, "invalid_transaction", err.Error())
+		writeInvalidTransaction(w, err.Error())
 	case errors.Is(err, errBillRejected):
 		httpx.ErrorCode(w, http.StatusUnprocessableEntity, "bill_entry_rejected", err.Error())
 	case errors.Is(err, credit.ErrLimit):
@@ -489,7 +496,7 @@ func prepareTransaction(ctx context.Context, tx pgx.Tx, vault, account, id strin
 	if !canReadInventory && (input.Stock.hasCosts() || input.Bill.hasCosts()) {
 		return bookTransaction{}, false, errInventoryDenied
 	}
-	if err := checkBillReplacement(ctx, tx, vault, account, id, *input); err != nil {
+	if err := checkBillReplacement(ctx, tx, vault, account, id, input); err != nil {
 		return bookTransaction{}, false, err
 	}
 	var current bookTransaction
@@ -515,9 +522,7 @@ func prepareTransaction(ctx context.Context, tx pgx.Tx, vault, account, id strin
 	if err == nil {
 		if input.Kind == current.Kind && input.Currency == current.Currency {
 			input.Stock = input.Stock.withPreviousCosts(current.Stock)
-			if err := input.Bill.keepCosts(current.Bill, input.Deleted); err != nil {
-				return bookTransaction{}, false, err
-			}
+			input.Bill.keepCosts(current.Bill)
 		}
 		if input.PaymentMethod == "" {
 			input.PaymentMethod = current.PaymentMethod

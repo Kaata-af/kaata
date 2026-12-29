@@ -76,6 +76,7 @@ first version could have lost or doubled an amount.
 | `person_changed`, `settlement_changed`                                                                                                 | download, compare what the person reviewed, build again; refuse only if it differs |
 | `not_member`, `vault_unknown`, `visibility_restricted`, `device_removed`                                                               | refused, or "may have been saved" for an item that was sent before                 |
 | The reasons in `FINAL_REFUSAL`, for example `credit_limit_exceeded` and `insufficient_role`, and validation errors for a first attempt | refused                                                                            |
+| `invalid_transaction` for a sale with a typed purchase cost or exchange rate, and no word that the server supports that field          | keep. An older server answered during a deployment                                 |
 
 An item that is kept shows its reason in the list, and the person can remove it.
 

@@ -61,7 +61,8 @@ function newer<Feed extends FeedName>(
 ): FeedRow<Feed> {
   if (!old) return row;
   if (feed === "hawalas") return mergeHawalaHeads([old as HawalaRecord], [row as HawalaRecord])[0];
-  return row.revision > old.revision ? row : old;
+  // An older page can have kept the same revision without the fields it doesn't know.
+  return row.revision >= old.revision ? row : old;
 }
 
 /** Deleted rows stay in it, so that a late answer cannot bring them back. */
@@ -146,7 +147,15 @@ type StoredAbout<Feed extends FeedName> = {
   vault: string;
   after: number;
   about: FeedAbout<Feed>;
+  /** The `FIELDS` of the page that wrote it. */
+  fields?: number;
 };
+/** Goes up when this page reads more from a row than before. 1: what a typed item cost. */
+const FIELDS: Partial<Record<FeedName, number>> = { sales: 1 };
+/** Up to where a copy is complete. One of an older page lacks fields in every row, so it is
+ *  shown, but read again from the start. */
+const readUpTo = ({ feed, after, fields = 0 }: StoredAbout<FeedName>) =>
+  fields < (FIELDS[feed] ?? 0) ? 0 : after;
 type StoredRow = { vault: string; feed: FeedName; key: string; row: FeedRow<FeedName> };
 type Stores = (name: StoreName) => IDBObjectStore;
 
@@ -175,7 +184,7 @@ export function readFeedCopy<Feed extends FeedName>(
     return {
       rows: new Map(rows.map(({ key, row }) => [key, row as FeedRow<Feed>])),
       about: kept.about,
-      after: kept.after,
+      after: readUpTo(kept),
     };
   }).catch(() => undefined);
 }
@@ -215,7 +224,7 @@ export async function keepFeedCopy<Feed extends FeedName>(
     const kept = await stored<StoredAbout<Feed> | undefined>(store("copies").get(key));
     // Another tab may know newer ones.
     if (kept && kept.after > changes.after) return;
-    if (kept && !changes.whole && kept.after >= from)
+    if (kept && !changes.whole && readUpTo(kept) >= from)
       await putRows(store, vaultID, feed, changes.rows);
     else {
       const rows = all?.values() ?? (changes.whole ? changes.rows : undefined);
@@ -230,6 +239,7 @@ export async function keepFeedCopy<Feed extends FeedName>(
       vault: vaultID,
       after: changes.after,
       about,
+      fields: FIELDS[feed],
     } satisfies StoredAbout<Feed>);
   });
 }
@@ -280,7 +290,7 @@ export async function refreshFeedCopy(
       stored<StoredAbout<FeedName> | undefined>(store("copies").get(feedCopyKey(feed, vaultID))),
     );
     if (!kept && !evenNew) return;
-    const from = kept?.after ?? 0;
+    const from = kept ? readUpTo(kept) : 0;
     const place = { session, vaultID, owner, signal: new AbortController().signal };
     const changes = await readFeed(feed, place, from, kept?.about);
     await keepFeedCopy(session, vaultID, feed, from, changes);

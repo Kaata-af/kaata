@@ -17,4 +17,4 @@ export {
   type SaleBill,
 } from "../../../mobile/lib/sale-bill";
 export { wrongDiscount } from "../../../mobile/lib/bill-draft";
-export { billRateCurrencies } from "../../../mobile/lib/bill-rates";
+export { billRateCurrencies, ratePrices, wrongRate } from "../../../mobile/lib/bill-rates";
