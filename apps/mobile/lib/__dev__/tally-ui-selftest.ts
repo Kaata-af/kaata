@@ -121,11 +121,13 @@ const mocks: Record<string, any> = {
   "../lib/format": {
     formatAmount: String,
     formatRelative: () => "yesterday",
-    formatTimestamp: () => exactTimestamp,
+    formatTimestamp: (ms: number) => ms === billSaved ? "saved clock" : exactTimestamp,
+    formatDate: (ms: number) => ms === businessNoon ? "bill day" : "wrong day",
   },
   "../lib/bidi": require("../bidi"),
   "../lib/money": require("../money"),
   "../lib/tokens": { radius: { sm: 8, md: 12, pill: 999 }, icon: { trailing: 16 }, TOUCH_MIN: 44 },
+  "../lib/transaction-date": require("../transaction-date"),
   "../lib/transfer-fill": require("../transfer-fill"),
   "../lib/i18n": {
     getLocale: () => (rtl ? "fa" : "en"),
@@ -328,6 +330,18 @@ function render(props: any) {
   cursor = 0;
   return drawn(EntryRow(row(props)));
 }
+// Account bills use UTC noon as a day marker. In Kabul that would read 4:30 PM.
+const billSaved = new Date(2026, 10, 10, 8, 17).getTime();
+const businessNoon = new Date(2026, 10, 10, 12).getTime();
+const billDay = Date.UTC(2026, 10, 10, 12);
+for (const recorded of [billSaved, undefined, billDay, billSaved - 86400000, 0]) {
+  slots = [];
+  const entry = Object.freeze({ ...base.entry, created_at: billDay, recorded_at_ms: recorded, bill_balance: 1 });
+  const expected = recorded === billSaved ? "saved clock" : "bill day";
+  const time = nodes(render({ ...base, entry })).find((n) => n.props.accessibilityLabel === expected);
+  assert.ok(time && words(time).startsWith(expected), "the tally shows " + expected);
+}
+slots = [];
 function opened(props: any) {
   slots = [];
   const closed = render(props);
