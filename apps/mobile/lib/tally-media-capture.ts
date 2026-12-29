@@ -10,7 +10,17 @@ import { isTallyPdf, MAX_TALLY_MEDIA_BYTES as maxBytes } from "./tally-media-for
 export const maxRecordingSeconds = 120;
 export type Audio = typeof import("expo-audio");
 export type CaptureFailure =
-  "update" | "camera" | "microphone" | "image" | "voice" | "pdf" | "pdfSize";
+  | "update"
+  | "camera"
+  | "microphone"
+  | "image"
+  | "imageSize"
+  | "imageCount"
+  | "picker"
+  | "storage"
+  | "voice"
+  | "pdf"
+  | "pdfSize";
 
 export function discardDraft(uri: string) {
   // Never delete the user's original photo, document or a persistent attachment.
@@ -83,11 +93,26 @@ export async function microphone(): Promise<Audio | CaptureFailure> {
   return allowed ? audio : "microphone";
 }
 
-async function jpeg(source: string, sizeLimit: number): Promise<MediaDraft> {
+function photoFailure(error: unknown, fallback: "picker" | "image"): CaptureFailure {
+  const code = String((error as { code?: unknown } | null)?.code ?? "");
+  if (/ENOSPC|SQLITE_FULL|no space left|disk is full/i.test(code + " " + String(error)))
+    return "storage";
+  if (/CAMERA_PERMISSION/.test(code)) return "camera";
+  if (/FAILED_TO_READ/.test(code)) return "image";
+  return fallback;
+}
+
+async function jpeg(
+  source: string,
+  sizeLimit: number,
+): Promise<MediaDraft | "imageSize" | "image"> {
   const { ImageManipulator, SaveFormat } = await import("expo-image-manipulator");
   // Downsample at decode time, then re-encode the pixels into a new JPEG.
   // Never send a picker URI, a source filename or the original EXIF data.
-  const context = ImageManipulator.manipulate(source, { maxWidth: sizeLimit, maxHeight: sizeLimit });
+  const context = ImageManipulator.manipulate(source, {
+    maxWidth: sizeLimit,
+    maxHeight: sizeLimit,
+  });
   try {
     const image = await context.renderAsync();
     try {
@@ -97,8 +122,9 @@ async function jpeg(source: string, sizeLimit: number): Promise<MediaDraft> {
         if (size > 0 && size <= maxBytes)
           return { id: randomUUID(), kind: "image", content_type: "image/jpeg", uri };
         discardDraft(uri);
+        if (!size) return "image";
       }
-      throw new Error("oversize receipt");
+      return "imageSize";
     } finally {
       image.release();
     }
@@ -118,28 +144,37 @@ export async function photos(
   if (camera && !(await picker.requestCameraPermissionsAsync()).granted) return "camera";
   if (!current()) return [];
   // The system photo picker grants access to selected files only.
-  const result = camera
-    ? await picker.launchCameraAsync({ mediaTypes: ["images"], quality: 1 })
-    : await picker.launchImageLibraryAsync({
-        mediaTypes: ["images"],
-        quality: 1,
-        allowsMultipleSelection: remaining > 1,
-        selectionLimit: remaining,
-      });
+  let result: import("expo-image-picker").ImagePickerResult;
+  try {
+    result = camera
+      ? await picker.launchCameraAsync({ mediaTypes: ["images"], quality: 1 })
+      : await picker.launchImageLibraryAsync({
+          mediaTypes: ["images"],
+          quality: 1,
+          allowsMultipleSelection: remaining > 1,
+          selectionLimit: remaining,
+        });
+  } catch (error) {
+    return photoFailure(error, "picker");
+  }
   if (result.canceled) return [];
   const drafts: MediaDraft[] = [];
+  let keep = false;
   try {
     // Sequential processing caps memory even when selecting four large photos.
-    if (result.assets.length > remaining) throw new Error("too many photos");
+    if (result.assets.length > remaining) return "imageCount";
     for (const asset of result.assets) {
-      if (!current()) break;
-      drafts.push(await jpeg(asset.uri, sizeLimit));
+      if (!current()) return [];
+      const draft = await jpeg(asset.uri, sizeLimit);
+      if (typeof draft === "string") return draft;
+      drafts.push(draft);
     }
+    keep = true;
     return drafts;
   } catch (error) {
-    for (const draft of drafts) discardDraft(draft.uri);
-    throw error;
+    return photoFailure(error, "image");
   } finally {
+    if (!keep) for (const draft of drafts) discardDraft(draft.uri);
     for (const asset of result.assets) discardDraft(asset.uri);
   }
 }

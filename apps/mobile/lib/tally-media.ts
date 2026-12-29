@@ -26,6 +26,7 @@ export type MediaItem = Omit<MediaDraft, "uri"> &
     byte_size: number;
     can_delete: boolean;
     local?: "waiting" | "blocked";
+    failure?: MediaFailure;
   };
 export type MediaCatalog = {
   attachments: MediaItem[];
@@ -66,8 +67,21 @@ function validKind(file: Pick<MediaDraft, "content_type" | "kind">) {
 export function sharedAudience(link?: TabLink | null) {
   return link ? (link.group_id ? "group:" + link.group_id : "tab:" + link.tab_id) : "private";
 }
+// Zero still means ready and one is a legacy refusal. New nonzero values
+// keep an allowlisted reason for the next visit, never server text or paths.
+export type MediaFailure = "gold" | "conflict" | number;
+function refusalCode(reason: MediaFailure) {
+  return reason === "gold" ? 2 : reason === "conflict" ? 3 : reason;
+}
+function refusalReason(code: number): MediaFailure {
+  return code === 2 ? "gold" : code === 3 ? "conflict" : code;
+}
+
 export class MediaError extends Error {
-  constructor(readonly status: number) {
+  constructor(
+    readonly status: number,
+    readonly failure: MediaFailure = status,
+  ) {
     super("attachment_failure");
   }
 }
@@ -75,7 +89,8 @@ export class MediaError extends Error {
 async function readDraft(draft: MediaDraft) {
   if (!uuid.test(draft.id) || !validKind(draft)) throw new MediaError(415);
   const file = new File(draft.uri);
-  if (!file.exists || file.size > MAX_BYTES) throw new MediaError(413);
+  if (!file.exists || file.size <= 0) throw new MediaError(404);
+  if (file.size > MAX_BYTES) throw new MediaError(413);
   const bytes = await file.bytes();
   if (!bytes.length || bytes.length > MAX_BYTES) throw new MediaError(413);
   if (draft.kind === "pdf" && !isTallyPdf(bytes)) throw new MediaError(415);
@@ -207,7 +222,14 @@ async function request<T>(
       },
       signal: controller.signal,
     });
-    if (!response.ok) throw new MediaError(response.status);
+    if (!response.ok) {
+      if (response.status === 403 || response.status === 409) {
+        const code = (await response.json().catch(() => null))?.error_code;
+        if (code === "pro_required") throw new MediaError(403, "gold");
+        if (code === "attachment_conflict") throw new MediaError(409, "conflict");
+      }
+      throw new MediaError(response.status);
+    }
     const result = await read(response);
     await applyForCurrentSession(session, async () => {});
     return result;
@@ -375,7 +397,12 @@ export async function queuedTallyMedia(
     if (isLimitedVault(vault)) return [];
     return rows
       .filter((row) => keys.has(mediaTargetKey(row)))
-      .map((row) => ({ ...row, can_delete: true, local: row.blocked ? "blocked" : "waiting" }));
+      .map((row) => ({
+        ...row,
+        can_delete: true,
+        local: row.blocked ? "blocked" : "waiting",
+        failure: row.blocked ? refusalReason(row.blocked) : undefined,
+      }));
   });
 }
 
@@ -526,7 +553,7 @@ async function drain() {
           // A PUT reply may have been lost. Metadata alone cannot prove that
           // the object is readable or that it's safe to drop our local copy.
           if (existing.content_type !== item.content_type || existing.byte_size !== item.byte_size)
-            throw new MediaError(409);
+            throw new MediaError(409, "conflict");
           const stored = await request(
             session,
             vault,
@@ -600,7 +627,7 @@ async function drain() {
           db.runAsync(
             `UPDATE tally_media_outbox SET attempts=attempts+1,next_at=?,blocked=? WHERE id=? AND vault_id=? AND ${owned} AND entry_id=?`,
             retry,
-            blocked ? 1 : 0,
+            blocked ? (tally(item) ? refusalCode(err.failure) : 1) : 0,
             item.id,
             vault,
             ...principal(session),
@@ -645,8 +672,8 @@ export async function addTallyMedia(
     require("./app-lock-privacy") as typeof import("./app-lock-privacy");
   const { getActiveVaultIdSyncMaybe } = require("./db-tx") as typeof import("./db-tx");
   const account = session.accountId;
-  if (!account || !session.jwt || !tally(target) || !hasGold() || getAppLockPrivacy())
-    throw new MediaError(403);
+  if (!hasGold()) throw new MediaError(403, "gold");
+  if (!account || !session.jwt || !tally(target) || getAppLockPrivacy()) throw new MediaError(403);
   if (isLimitedVault(vault)) {
     // Restricted helpers only see the live server projection.
     await upload(session, vault, { ...target, ...draft }, await readDraft(draft));

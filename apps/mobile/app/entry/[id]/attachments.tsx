@@ -33,11 +33,73 @@ import {
   removeTallyMedia,
   retryTallyMedia,
   type MediaDraft,
+  type MediaFailure,
   type MediaItem,
   type MediaTarget,
 } from "../../../lib/tally-media";
 import { typography } from "../../../lib/tokens";
 import { mediaText as copy, useMediaCatalog } from "../../../lib/use-tally-attachments";
+
+function failureText(reason?: MediaFailure | "storage") {
+  switch (reason) {
+    case 409:
+      return copy(
+        "The attachment limit has been reached.",
+        "شمار پیوست‌ها به حد مجاز رسیده است.",
+        "د ضمیمو شمېر ټاکلي حد ته رسېدلی دی.",
+      );
+    case 413:
+      return copy(
+        "Choose a file up to 4 MB.",
+        "فایلی تا ۴ مگابایت انتخاب کنید.",
+        "تر ۴ مېګابایټو پورې فایل وټاکئ.",
+      );
+    case 415:
+      return copy(
+        "This file format isn’t supported.",
+        "این نوع فایل پشتیبانی نمی‌شود.",
+        "د دې ډول فایل ملاتړ نه کېږي.",
+      );
+    case 403:
+      return copy(
+        "You don’t have permission to make this change.",
+        "اجازهٔ این تغییر را ندارید.",
+        "د دې بدلون اجازه نه لرئ.",
+      );
+    case 404:
+      return copy(
+        "This tally or file is no longer available.",
+        "این ثبت یا فایل دیگر در دسترس نیست.",
+        "دا ثبت یا فایل نور نشته.",
+      );
+    case 507:
+      return copy(
+        "There’s no room for more files in this kaata.",
+        "در این کاتا برای فایل‌های بیشتر جا نیست.",
+        "په دې کاټه کې د نورو فایلونو لپاره ځای نشته.",
+      );
+    case "conflict":
+      return copy(
+        "A different file was already saved. Reload and try again.",
+        "فایل دیگری ذخیره شده است. صفحه را تازه کنید و دوباره تلاش کنید.",
+        "بل فایل خوندي شوی دی. پاڼه تازه کړئ او بیا هڅه وکړئ.",
+      );
+    case "gold":
+      return copy(
+        "Kaata Gold is required to add files.",
+        "برای افزودن فایل‌ها به کاتا گولد نیاز دارید.",
+        "د فایلونو د زیاتولو لپاره کاټه ګولډ ته اړتیا لرئ.",
+      );
+    case "storage":
+      return copy(
+        "Free up space on this phone and try again.",
+        "در این تلفن جا خالی کنید و دوباره تلاش کنید.",
+        "په دې موبایل کې ځای خالي کړئ او بیا هڅه وکړئ.",
+      );
+    default:
+      return null;
+  }
+}
 
 export default function AttachmentsScreen() {
   const { vaultId, id, scope } = useLocalSearchParams<{
@@ -103,7 +165,7 @@ function Editor({ vault, target }: { vault: string; target: MediaTarget }) {
   const files = access?.items ?? [];
   const existing = files.filter((item) => !drafts.some((d) => d.id === item.id));
   const local = existing.some((item) => item.local);
-  const blocked = existing.some((item) => item.local === "blocked");
+  const blocked = existing.find((item) => item.local === "blocked");
   const allowPdf = !!access?.supportsPdf && !existing.some((item) => item.kind === "pdf");
   const full =
     !allowPdf &&
@@ -118,20 +180,22 @@ function Editor({ vault, target }: { vault: string; target: MediaTarget }) {
     try {
       await work();
     } catch (e) {
-      if (active.current)
+      if (active.current) {
+        const reason =
+          e instanceof MediaError
+            ? e.failure
+            : /ENOSPC|SQLITE_FULL|no space left|disk is full/i.test(String(e))
+              ? "storage"
+              : undefined;
         setError(
-          e instanceof MediaError && [409, 413, 415, 507].includes(e.status)
-            ? copy(
-                "This file couldn’t be saved. Check its size, format and the attachment limit.",
-                "این فایل ذخیره نشد. اندازه، نوع و شمار پیوست‌ها را بررسی کنید.",
-                "دا فایل خوندي نه شو. اندازه، بڼه او د ضمیمو شمېر وګورئ.",
-              )
-            : copy(
-                "Couldn’t complete this change. Check your connection and access, then retry.",
-                "تغییر انجام نشد. اتصال و دسترسی خود را بررسی و دوباره تلاش کنید.",
-                "بدلون ترسره نه شو. اړیکه او لاسرسی وګورئ او بیا هڅه وکړئ.",
-              ),
+          failureText(reason) ??
+            copy(
+              "Couldn’t complete this change. Check your connection and access, then retry.",
+              "تغییر انجام نشد. اتصال و دسترسی خود را بررسی و دوباره تلاش کنید.",
+              "بدلون ترسره نه شو. اړیکه او لاسرسی وګورئ او بیا هڅه وکړئ.",
+            ),
         );
+      }
     } finally {
       pending.current = false;
       if (active.current) {
@@ -210,11 +274,12 @@ function Editor({ vault, target }: { vault: string; target: MediaTarget }) {
         <View style={styles.section}>
           <Text style={[styles.hint, dir]}>
             {blocked
-              ? copy(
+              ? (failureText(blocked.failure) ??
+                copy(
                   "Some files couldn’t upload. They are still on this phone.",
                   "برخی فایل‌ها بارگذاری نشدند و هنوز در این تلفن هستند.",
                   "ځینې فایلونه پورته نه شول. لا هم په دې موبایل کې دي.",
-                )
+                ))
               : copy(
                   "Files on this phone will upload once the tally syncs.",
                   "پس از همگام‌سازی ثبت، فایل‌های این تلفن بارگذاری می‌شوند.",
@@ -242,6 +307,7 @@ function Editor({ vault, target }: { vault: string; target: MediaTarget }) {
       {access && ((access.writable && !full) || drafts.length > 0) ? (
         <View style={styles.section}>
           <TallyMediaPicker
+            audienceShown
             drafts={drafts}
             onChange={setDrafts}
             disabled={working || locked}

@@ -79,12 +79,14 @@ async function picker() {
   });
   let drafts: MediaDraft[] = [];
   let allowPdf = false;
+  let audienceShown = false;
   const buttons = () =>
     nodes(
       hooks.render(() =>
         picker.TallyMediaPicker({
           drafts,
           allowPdf,
+          audienceShown,
           onChange: (next: MediaDraft[]) => {
             drafts = next;
           },
@@ -114,6 +116,16 @@ async function picker() {
     buttons().some((b) => b.accessibilityLabel === "PDF"),
     false,
   );
+  assert.match(JSON.stringify(hooks.tree), /PDFs stay/);
+  audienceShown = true;
+  buttons();
+  assert.doesNotMatch(
+    JSON.stringify(hooks.tree),
+    /PDFs stay/,
+    "the page already explains the audience",
+  );
+  assert.match(picker.mediaFailure("imageSize"), /4 MB/);
+  assert.match(picker.mediaFailure("storage"), /space/);
   const open = () =>
     buttons()
       .find((b) => b.accessibilityLabel === "Open PDF")!
@@ -387,6 +399,7 @@ async function savedTallyPage() {
   await settleUI();
   assert.ok(tree().some((n) => n.type === "Picker"));
   assert.doesNotMatch(JSON.stringify(tree()), /sign in/i);
+  assert.equal(tree().find((n) => n.type === "Picker")!.props.audienceShown, true);
   locked = true;
   assert.ok(!tree().some((n) => n.type === "File"));
   assert.ok(tree().find((n) => n.type === "Picker")!.props.disabled);
@@ -429,6 +442,7 @@ async function main() {
     ["file:///cache/empty.m4a", 0],
     ["file:///cache/large.m4a", 4 * 1024 * 1024 + 1],
   ]);
+  let failure = "";
   const capture = compileUI("../tally-media-capture", {
     "./tally-media-format": require("../tally-media-format"),
     "./expo-go": runtime,
@@ -487,6 +501,9 @@ async function main() {
       requestCameraPermissionsAsync: async () => ({ granted: permission }),
       launchCameraAsync: async () => ({ assets: [{ uri: "file:///cache/camera.jpg" }] }),
       launchImageLibraryAsync: async (options: any) => {
+        if (failure === "picker") throw new Error("picker unavailable");
+        if (failure === "count")
+          return { assets: Array(3).fill({ uri: "file:///pictures/photo.heic" }) };
         assert.deepEqual(options.mediaTypes, ["images"]);
         assert.equal(options.selectionLimit, 2);
         return { assets: [{ uri: "file:///pictures/photo.heic" }] };
@@ -502,9 +519,10 @@ async function main() {
             renderAsync: async () => ({
               release() {},
               saveAsync: async ({ format, compress }: any) => {
+                if (failure === "space") throw new Error("ENOSPC");
                 assert.equal(format, "jpeg");
                 const uri = "file:///cache/jpeg-" + ++index;
-                sizes.set(uri, compress > 0.8 ? 5_000_000 : 1_000_000);
+                sizes.set(uri, failure === "size" || compress > 0.8 ? 5_000_000 : 1_000_000);
                 return { uri };
               },
             }),
@@ -537,6 +555,16 @@ async function main() {
   assert.ok(!sizes.has("file:///cache/camera.jpg"));
   capture.discardDraft(photo.uri);
   assert.ok(!sizes.has(photo.uri));
+  for (const [caseName, expected] of [
+    ["space", "storage"],
+    ["size", "imageSize"],
+    ["picker", "picker"],
+    ["count", "imageCount"],
+  ]) {
+    failure = caseName;
+    assert.equal(await capture.photos(false, 2, current), expected);
+  }
+  failure = "";
   assert.equal(capture.voiceDraft("file:///cache/voice.m4a").content_type, "audio/mp4");
   for (const name of ["missing", "empty", "large"])
     assert.throws(() => capture.voiceDraft("file:///cache/" + name + ".m4a"));

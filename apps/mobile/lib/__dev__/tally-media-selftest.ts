@@ -66,6 +66,7 @@ async function main() {
   });
   let voiceUploads = 0;
   let voiceId = "";
+  let expired = false;
   let productServer = false;
   let productWritable = false;
   let productQueries = 0;
@@ -307,6 +308,7 @@ async function main() {
         if (url === root + "private/" + entry + "/" + voiceId) {
           assert.equal(init.method, "PUT");
           assert.equal(init.headers["Content-Type"], "audio/mp4");
+          if (expired) return Response.json({ error_code: "pro_required" }, { status: 403 });
           voiceUploads++;
           return Response.json({
             ...target,
@@ -443,6 +445,20 @@ async function main() {
     assert.ok(![...files.keys()].some((key) => key.includes(saved.id)), "evict oldest first");
     cache.clearTallyCache();
     assert.equal(files.size, 0);
+    expired = true;
+    voiceId = randomUUID();
+    await api.addTallyMedia(session, vault, target, { ...voice, id: voiceId });
+    await api.flushTallyMedia();
+    const [refused] = await api.queuedTallyMedia(session, vault, [target]);
+    assert.equal(refused.local, "blocked");
+    assert.equal(
+      refused.failure,
+      "gold",
+      "a refused upload explains the actual problem after reload",
+    );
+    expired = false;
+    await api.retryTallyMedia(session, vault, target);
+    assert.equal(count(), 0);
     const shared = { ...target, scope: "shared" };
     const tab = randomUUID();
     sql.prepare("INSERT INTO tab_links VALUES(?,?,'a',NULL,'review')").run(tab, vault);

@@ -80,10 +80,30 @@ export function mediaFailure(reason: CaptureFailure | "play") {
         "د غږ ثبتولو لپاره مایکروفون ته اجازه ورکړئ.",
       );
     case "image":
+      return copy("Couldn’t read this photo.", "این عکس خوانده نشد.", "دا عکس ونه لوستل شو.");
+    case "imageSize":
       return copy(
-        "Couldn’t add the photo. Try another image.",
-        "عکس اضافه نشد. عکس دیگری را امتحان کنید.",
-        "عکس زیات نشو. بل عکس وټاکئ.",
+        "Choose a smaller photo. The limit is 4 MB.",
+        "عکس کوچک‌تری انتخاب کنید. حد آن ۴ مگابایت است.",
+        "کوچنی عکس وټاکئ. حد یې ۴ مېګابایټه دی.",
+      );
+    case "imageCount":
+      return copy(
+        "A tally can have up to four photos.",
+        "هر ثبت تا چهار عکس می‌تواند داشته باشد.",
+        "هر ثبت تر څلورو عکسونو پورې لرلی شي.",
+      );
+    case "picker":
+      return copy(
+        "Couldn’t open the camera or photo library.",
+        "کمره یا گالری عکس‌ها باز نشد.",
+        "کمره یا د عکسونو ګالري خلاصه نه شوه.",
+      );
+    case "storage":
+      return copy(
+        "Free up space on this phone and try again.",
+        "در این تلفن جا خالی کنید و دوباره تلاش کنید.",
+        "په دې موبایل کې ځای خالي کړئ او بیا هڅه وکړئ.",
       );
     case "pdf":
       return copy(
@@ -793,6 +813,7 @@ type PickerProps = {
   voiceCount?: number;
   allowPdf?: boolean;
   billBook?: boolean;
+  audienceShown?: boolean;
   shared?: boolean;
 };
 
@@ -1042,7 +1063,7 @@ function MediaControls(props: PickerProps & { filePicker: FilePicker }) {
           ))}
         </View>
       )}
-      {drafts.length > 0 && (
+      {drafts.length > 0 && !props.audienceShown && (
         <Text style={[s.hint, textDir(rtl)]}>
           {shared
             ? copy(
