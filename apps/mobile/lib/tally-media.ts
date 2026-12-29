@@ -495,7 +495,7 @@ async function drain() {
           AND NOT EXISTS (SELECT 1 FROM app_meta d JOIN event_log ev ON ev.event_id=e.current_event_id
             WHERE d.key='deletion_undo_ref:'||e.current_event_id AND ev.server_acked_at IS NULL)
           AND NOT EXISTS (SELECT 1 FROM event_log ev WHERE ev.event_id=e.current_event_id AND ev.server_acked_at IS NULL
-            AND ev.rejected_at IS NULL AND json_extract(ev.payload_json,'$.record_again')=1))
+            AND ev.rejected_at IS NULL AND json_extract(ev.payload_json,'$.entry_move_id')=ev.event_id))
         OR (EXISTS (SELECT 1 FROM event_log ev WHERE ev.target_id=m.entry_id AND ev.vault_id=m.vault_id
           AND ev.event_type='entry_created' AND ev.rejected_at IS NOT NULL)
           AND NOT EXISTS (SELECT 1 FROM event_log correction WHERE correction.vault_id=m.vault_id

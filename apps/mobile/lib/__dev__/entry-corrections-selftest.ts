@@ -187,10 +187,16 @@ async function checkMoveReplica(folder: string): Promise<void> {
     .pluck().get(competing.entryId);
   assert.equal(competingVisible(), 1.41);
   assert.deepEqual(visibility(), { removed: 1, received: null });
+  // The other phone could not know about a photo waiting only here.
+  const queued = randomUUID();
+  database.prepare(`INSERT INTO tally_media_outbox(id,vault_id,account_id,install_id,entry_id,scope,kind,content_type,data)
+    VALUES(?,?,?,?,?,'private','image','image/jpeg',x'0102')`).run(queued, vaultId, account, installId, events[0].target_id);
   await ingest.ingestPulledEvents([events[1]], Date.now());
   await sweep.sweepVaultNow(vaultId);
   assert.deepEqual(visibility(), { removed: 1, received: 2.14 });
   assert.equal(competingVisible(), undefined);
+  assert.equal(database.prepare("SELECT entry_id FROM tally_media_outbox WHERE id=?").pluck().get(queued),
+    events[1].target_id, "pending photo follows the ordinary move pulled from another phone");
   assert.deepEqual(await ops.readEntryMoveStatus(competing.moveId), { ok: false, reason: "changed" });
   assert.deepEqual(databaseErrors, []);
 }

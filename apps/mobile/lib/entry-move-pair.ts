@@ -20,11 +20,12 @@ export function validEntryMovePair(remove: LedgerEvent, replace: LedgerEvent): b
 export function recordAgainStockKey(moveId: string) { return `entry_record_again_stock:${moveId}`; }
 
 /** Called in the same transaction as authenticated acknowledgement. */
-export async function keepRecordAgainMedia(tx: SQLiteTx, vault: string, moveId: string) {
+export async function keepEntryMoveMedia(tx: SQLiteTx, vault: string, moveId: string) {
   const pair = await tx.getFirstAsync<{ source: string; replacement: string }>(
     `SELECT d.target_id AS source,c.target_id AS replacement FROM event_log d JOIN event_log c
      ON c.vault_id=d.vault_id AND c.event_type='entry_created' AND json_extract(c.payload_json,'$.entry_move_id')=d.event_id
-     WHERE d.event_id=? AND d.vault_id=? AND json_extract(d.payload_json,'$.record_again')=1
+     WHERE d.event_id=? AND d.vault_id=? AND d.event_type='entry_deleted'
+       AND json_extract(d.payload_json,'$.entry_move_id')=d.event_id
        AND d.server_acked_at IS NOT NULL AND c.server_acked_at IS NOT NULL`, moveId, vault,
   );
   if (!pair) return;

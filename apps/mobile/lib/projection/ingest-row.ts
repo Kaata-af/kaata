@@ -33,7 +33,7 @@ import { isKnownEventType } from "../events";
 import { getAppMetaInTx, getDb, getInstallIdSync, setAppMetaInTx, type SQLiteTx } from "../db-tx";
 import { deserializeHLC, serializeHLC, tickReceive, type HLC } from "../hlc";
 import { applyEventMutex } from "./index";
-import { entryMoveId, keepRecordAgainMedia } from "../entry-move-pair";
+import { entryMoveId, keepEntryMoveMedia } from "../entry-move-pair";
 import { stageRecurringTallyPull } from "../recurring-tally-conflict";
 
 // app_meta key for the persisted HLC frontier (kept in sync with
@@ -343,7 +343,7 @@ export async function ingestPulledEvents(
           ev.event_id,
         );
         const move = entryMoveId(ev);
-        if (move && ev.vault_id) await keepRecordAgainMedia(db, ev.vault_id, move);
+        if (move && ev.vault_id) await keepEntryMoveMedia(db, ev.vault_id, move);
         const seq = ev.author_seq ?? null;
         if (seq != null) {
           await db.runAsync(

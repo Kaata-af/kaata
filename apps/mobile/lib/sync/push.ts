@@ -31,7 +31,7 @@ import { getSessionJWT } from "../auth";
 import { getAppMeta, setAppMeta } from "../db";
 import { getDb, getInstallIdSync, getSessionAccountIdSync, isLimitedVault, withIsolatedLedgerWrite, type SQLiteTx } from "../db-tx";
 import { isTallyNoteEventType, isUserLedgerEventType } from "../events";
-import { keepRecordAgainMedia, recordAgainStockKey, revertEntryMove } from "../entry-move-pair";
+import { keepEntryMoveMedia, recordAgainStockKey, revertEntryMove } from "../entry-move-pair";
 import { refuseDependentTransferUndo, transferOriginalConfirmed } from "../transfer-undo-outbox";
 import { applyEventMutex } from "../projection";
 import { notifyProjectionConflictsChanged } from "../projection-conflicts";
@@ -656,7 +656,7 @@ async function pushBatch(
         await revertEntryMove(db, vaultId, moveId, rejectedList[0].reason, now);
         return;
       }
-      if (moveId && again?.record_again) await keepRecordAgainMedia(db, vaultId, moveId);
+      if (moveId) await keepEntryMoveMedia(db, vaultId, moveId);
       const pairReason = rejectedList[0]?.reason;
       if (pairId && !moveId && !originalTransfer && pairReason &&
         (["transfer_requires_private_accounts", "transfer_conflict", "invalid_transfer", "shared_tally_required",
