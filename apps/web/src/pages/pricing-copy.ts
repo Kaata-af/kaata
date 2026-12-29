@@ -52,7 +52,7 @@ const en = {
           { name: "Cash book, income and expenses" },
           { name: "Hawala journal with slips" },
           { name: "Gold and silver by weight" },
-          { name: "Customer groups, credit limits and transfers" },
+          { name: "Customer groups, credit limits, moving a balance to another customer" },
         ],
       },
       {
@@ -172,7 +172,7 @@ const fa: typeof en = {
           { name: "دفتر نقدی، دخل و خرچ" },
           { name: "دفتر حواله با رسید" },
           { name: "طلا و نقره به وزن" },
-          { name: "گروپ‌های مشتری‌ها، حد قرض و انتقال پول" },
+          { name: "گروپ‌های مشتری‌ها، حد قرض و انتقال بیلانس به حساب مشتری دیگر" },
         ],
       },
       {
@@ -292,7 +292,7 @@ const ps: typeof en = {
           { name: "د نغدو کتاب، عاید او لګښتونه" },
           { name: "د حوالو دفتر له رسیدونو سره" },
           { name: "سره او سپین زر په وزن" },
-          { name: "د پېرودونکو ډلې، د پور حدونه او د پیسو لېږد" },
+          { name: "د پېرودونکو ډلې، د پور حدونه او د بل پېرودونکي حساب ته د بیلانس لېږد" },
         ],
       },
       {

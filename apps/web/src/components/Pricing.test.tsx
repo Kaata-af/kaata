@@ -70,7 +70,7 @@ test("the public plans distinguish individual dashboards and income from Gold fe
   const [free, pro] = html.split(/<h3[^>]*>Kaata Gold<\/h3>/);
   assert.match(free, /Income and expenses, plus a dashboard for each Kaata/);
   assert.match(free, /Team access and permissions/);
-  assert.match(free, /Transfer between customer accounts/);
+  assert.match(free, /Move a balance to another customer/);
   assert.match(free, /Hawala journal.*WhatsApp.*Telegram/);
   assert.doesNotMatch(pro, /Hawala journal/);
   assert.match(pro, /4 photos/);
@@ -81,7 +81,7 @@ test("the public plans distinguish individual dashboards and income from Gold fe
   assert.match(pro, /You pay once\. It never renews or takes money by itself/);
   assert.match(pro, /12 months for the price of 10/);
   assert.match(pro, /No HesabPay\? Write to us on WhatsApp/);
-  assert.doesNotMatch(pro, /Transfer between customer accounts/);
+  assert.doesNotMatch(pro, /Move a balance to another customer/);
   assert.match(pro, /Charts of all your kaatas/);
   assert.match(pro, /voice note of up to 2 minutes/);
   assert.match(pro, /A PDF with every entry/);

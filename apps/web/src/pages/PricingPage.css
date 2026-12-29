@@ -180,6 +180,9 @@
   .price-table [scope="row"] {
     overflow-wrap: anywhere;
   }
+  .landing-pricing[lang="en"] .price-table [scope="row"] {
+    text-wrap: balance;
+  }
   .price-buy > .gold-offers {
     grid-template-columns: minmax(0, 1fr);
   }

@@ -86,7 +86,7 @@ const en = {
   "pricing.free.item5": "Shared tallies, approvals, notifications and reminders",
   "pricing.free.item6": "PDF / CSV statements and WhatsApp sharing",
   "pricing.free.item7": "Income and expenses, plus a dashboard for each Kaata",
-  "pricing.free.item8": "Transfer between customer accounts",
+  "pricing.free.item8": "Move a balance to another customer",
   "pricing.free.item9": "Hawala journal with printable slips and WhatsApp or Telegram sharing",
   "pricing.free.note":
     "Sign in and connect to the internet for hawala, sharing, team access and backups. These are free too.",
@@ -370,7 +370,7 @@ const fa: Record<keyof typeof en, string> = {
   "pricing.free.item5": "ثبت‌های مشترک، تأییدها، اعلان‌ها و یادآوری‌ها",
   "pricing.free.item6": "صورت‌حساب PDF / CSV و اشتراک‌گذاری در واتساپ",
   "pricing.free.item7": "دخل و خرچ و داشبورد جداگانه برای هر کاتا",
-  "pricing.free.item8": "انتقال بین حساب‌های مشتریان",
+  "pricing.free.item8": "انتقال بیلانس به حساب مشتری دیگر",
   "pricing.free.item9": "روزنامچهٔ حواله با چاپ رسید و ارسال از طریق واتساپ یا تلگرام",
   "pricing.free.note":
     "برای حواله، شریک ساختن حساب، دسترسی تیم و نسخۀ پشتیبان، وارد حساب‌تان شوید و به انترنت وصل شوید. این‌ها هم رایگان است.",
@@ -656,7 +656,7 @@ const ps: Record<keyof typeof en, string> = {
   "pricing.free.item5": "ګډې راکړې ورکړې، تاییدونه، خبرتیاوې او یادونې",
   "pricing.free.item6": "د PDF / CSV حساب پاڼې او په واټس‌اپ کې شریکول",
   "pricing.free.item7": "عاید او لګښتونه او د هرې کاټې جلا ډشبورډ",
-  "pricing.free.item8": "د پېرودونکو د حسابونو ترمنځ لېږد",
+  "pricing.free.item8": "د بل پېرودونکي حساب ته د بیلانس لېږد",
   "pricing.free.item9": "د حوالو ورځنی دفتر، د رسید چاپ او په واټساپ یا ټیلیګرام کې شریکول",
   "pricing.free.note":
     "د حوالې، د حساب شریکولو، د ټیم د لاسرسي او شاتړ لپاره خپل حساب ته ننوځئ او له انټرنېټ سره وصل شئ. دا هم وړیا دي.",
