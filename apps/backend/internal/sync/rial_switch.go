@@ -121,14 +121,14 @@ func (s *Service) prepareRial(ctx context.Context, tx pgx.Tx, vault, from string
 	settings := rialChange{Currency: cur, Default: def, Enabled: enabled}
 	preview := &rialPreview{Blocks: []rt.Block{}, Names: map[string]string{}}
 	w := &rialPlan{rialWork: rialWork{From: from, Rows: rows, Before: before, Changed: map[string]bool{}, Preview: preview, Offset: offset}, Seq: seq, Projection: &p, Backup: rialBackup{Settings: settings, Rows: map[string]rialRow{}}}
-	preview.PhonesEnabled = s.rialPhones
+	preview.PhonesEnabled = s.rialPhones.enabled(vault)
 	preview.MinimumPhone = minimumRialPhone
 	preview.Phones, err = rialPhones(ctx, tx, vault, seq)
 	if err != nil {
 		return nil, err
 	}
 	var reviewPhones []string
-	preview.PhonesClosed = (!web || len(preview.Phones) > 0) && !s.rialPhones
+	preview.PhonesClosed = (!web || len(preview.Phones) > 0) && !preview.PhonesEnabled
 	if preview.PhonesClosed {
 		w.block(vault, "phone")
 	}
@@ -224,7 +224,7 @@ func (s *Service) prepareRial(ctx context.Context, tx pgx.Tx, vault, from string
 	if len(change.Enabled) > 64 {
 		w.block(vault, "range")
 	}
-	change.Token = rialHash(vault, seq, settings, before, from, undo, offset, reviewPhones)
+	change.Token = rialHash(vault, seq, settings, before, from, undo, offset, preview.PhonesEnabled, reviewPhones)
 	preview.Change = change
 	customers := map[string]bool{}
 	for id, e := range p.Entries {

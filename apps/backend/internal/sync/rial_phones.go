@@ -12,8 +12,33 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// Default false. Set only at server startup after the phone rollout.
-func (s *Service) EnableRialPhones(enabled bool) { s.rialPhones = enabled }
+type rialPhoneRollout struct {
+	all    bool
+	vaults map[string]bool
+}
+
+// ConfigureRialPhones runs once at startup. One invalid item closes the entire
+// list. Never use this setting to relax compatibility checks on switched books.
+func (s *Service) ConfigureRialPhones(raw string) {
+	s.rialPhones = rialPhoneRollout{}
+	if raw == "1" {
+		s.rialPhones.all = true
+		return
+	}
+	vaults := make(map[string]bool)
+	for _, item := range strings.Split(raw, ",") {
+		id := strings.ToLower(strings.TrimSpace(item))
+		if !ledgerUUID(id) {
+			return
+		}
+		vaults[id] = true
+	}
+	s.rialPhones.vaults = vaults
+}
+
+func (r rialPhoneRollout) enabled(vault string) bool {
+	return r.all || r.vaults[strings.ToLower(vault)]
+}
 
 type rialPhone struct {
 	Name         string     `json:"name"`
@@ -129,7 +154,7 @@ func rialPhones(ctx context.Context, tx pgx.Tx, vault string, seq int64) ([]rial
 // A readiness observation is advisory. Even if a first insert waits for a
 // vault lock, return the already-authorized page within a bounded time.
 func (s *Service) noteRialPull(r *http.Request, vault, account, device string, seq int64) {
-	if !s.rialPhones || r.Header.Get("X-Kaata-Rial-Phone") != "2" {
+	if !s.rialPhones.enabled(vault) || r.Header.Get("X-Kaata-Rial-Phone") != "2" {
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), time.Second)
