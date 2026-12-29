@@ -221,7 +221,7 @@ func (s *Service) inventory(ctx context.Context, vault, account, device, kind, i
 
 func readInventory(ctx context.Context, tx pgx.Tx, vault, account string, after int64, permissions []string) (inventoryPage, error) {
 	page := inventoryPage{Records: []inventoryRecord{}, Permissions: permissions, SupportsAdjustmentUndo: true}
-	rows, err := tx.Query(ctx, `SELECT r.id::text,r.kind,r.revision,r.mutation_id::text,r.data,COALESCE(u.original_id::text,'')
+	rows, err := tx.Query(ctx, `SELECT r.id::text,r.kind,r.revision,r.mutation_id::text,r.data,COALESCE(u.original_id::text,''),(extract(epoch FROM r.recorded_at)*1000000)::bigint
  FROM inventory_records r LEFT JOIN inventory_adjustment_undos u
    ON r.kind='adjustment' AND u.vault_id=r.vault_id AND u.reversal_id=r.id
  WHERE r.vault_id=$1::uuid AND r.is_current AND r.revision>$2 ORDER BY r.revision LIMIT $3`, vault, after, transactionPageSize+1)
@@ -236,7 +236,7 @@ func readInventory(ctx context.Context, tx pgx.Tx, vault, account string, after 
 		}
 		var row inventoryRecord
 		var raw []byte
-		if err := rows.Scan(&row.ID, &row.Kind, &row.Revision, &row.MutationID, &raw, &row.UndoesAdjustmentID); err != nil {
+		if err := rows.Scan(&row.ID, &row.Kind, &row.Revision, &row.MutationID, &raw, &row.UndoesAdjustmentID, &row.RecordedAtUS); err != nil {
 			return page, err
 		}
 		if !decodeBookObject(raw, row.fields(row.Kind), "sizes", "size", "size_id", "size_factor") {
@@ -352,11 +352,11 @@ func saveInventory(ctx context.Context, tx pgx.Tx, vault, account, kind, id stri
 	// happened to Gold or to its tally since, so a repeat is never refused. Only
 	// the original actor with the exact payload can recover that revision.
 	var current bool
-	repeated := tx.QueryRow(ctx, `SELECT revision,is_current FROM inventory_records
+	repeated := tx.QueryRow(ctx, `SELECT revision,is_current,(extract(epoch FROM recorded_at)*1000000)::bigint FROM inventory_records
 	 WHERE vault_id=$1::uuid AND kind=$2 AND id=$3::uuid AND account_id=$4::uuid
 	 AND mutation_id=$5::uuid AND base_revision=$6 AND data=$7::jsonb`,
 		vault, kind, id, account, in.MutationID, in.BaseRevision, data)
-	switch err := repeated.Scan(&saved.Revision, &current); {
+	switch err := repeated.Scan(&saved.Revision, &current, &saved.RecordedAtUS); {
 	case err == nil && current:
 		return saved, false, nil
 	case err == nil:
@@ -452,7 +452,7 @@ func saveInventory(ctx context.Context, tx pgx.Tx, vault, account, kind, id stri
 	}
 	err = tx.QueryRow(ctx, `INSERT INTO inventory_records(vault_id,revision,base_revision,mutation_id,account_id,kind,id,data)
  VALUES($1::uuid,next_inventory_revision($1::uuid),$2,$3::uuid,$4::uuid,$5,$6::uuid,$7::jsonb)
- RETURNING revision`, vault, in.BaseRevision, in.MutationID, account, kind, id, data).Scan(&saved.Revision)
+ RETURNING revision,(extract(epoch FROM recorded_at)*1000000)::bigint`, vault, in.BaseRevision, in.MutationID, account, kind, id, data).Scan(&saved.Revision, &saved.RecordedAtUS)
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
 		if pgErr.ConstraintName == "inventory_sku" {

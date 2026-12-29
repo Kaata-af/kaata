@@ -100,6 +100,7 @@ func TestBookCheckoutAtomicRetryAndLegacyEdits(t *testing.T) {
 		}
 		return result.(bookTransaction)
 	}
+	sales[0].Bill.Items[0].PriceQuote = "USD:1/64.50"
 	seed(firstProduct, "AFN")
 	writeSingle(sales[0].ID, sales[0].transactionInput, errInvalidBill)
 	checkoutSave(sales, errStockProductMissing)
@@ -117,16 +118,23 @@ func TestBookCheckoutAtomicRetryAndLegacyEdits(t *testing.T) {
 
 	edit := sales[0].transactionInput
 	legacyBill := *edit.Bill
+	legacyBill.Items = append([]billItem(nil), legacyBill.Items...)
+	legacyBill.Items[0].PriceQuote = ""
 	legacyBill.CheckoutID, legacyBill.CheckoutSize = "", 0
 	edit.Bill = &legacyBill
 	edit.BaseRevision, edit.MutationID, edit.Note = saved[0].Revision, uuid.NewString(), "Corrected note"
 	edited := writeSingle(saved[0].ID, edit, nil)
-	if edited.Revision != 3 || !edited.Bill.equal(saved[0].Bill) {
+	expected := *saved[0].Bill
+	if expected.Items[0].PriceQuote != "USD:1/64.50" {
+		t.Fatal("missing quote before legacy edit")
+	}
+	expected.Items = legacyBill.Items
+	if edited.Revision != 3 || !edited.Bill.equal(&expected) {
 		t.Fatalf("legacy edit lost checkout metadata: %+v", edited)
 	}
 	edit.BaseRevision, edit.MutationID, edit.Deleted = edited.Revision, uuid.NewString(), true
 	deleted := writeSingle(saved[0].ID, edit, nil)
-	if !deleted.Deleted || !deleted.Bill.equal(saved[0].Bill) {
+	if !deleted.Deleted || !deleted.Bill.equal(&expected) {
 		t.Fatalf("legacy deletion lost checkout metadata: %+v", deleted)
 	}
 	if replayed := checkoutSave(sales, nil); replayed[0].Revision != saved[0].Revision || replayed[1].Revision != saved[1].Revision {

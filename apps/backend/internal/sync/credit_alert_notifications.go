@@ -527,7 +527,7 @@ func creditAlertPushBody(locale string) string {
 	case "fa":
 		return "به حد هشدار قرض رسیده‌اید. برای بررسی، کاتا را باز کنید."
 	case "ps":
-		return "د پور د خبرتیا حد ته رسېدلی. د کتلو لپاره کاټا پرانیزئ."
+		return "د پور د خبرتیا حد ته رسېدلی. د کتلو لپاره کاټه پرانیزئ."
 	default:
 		return "A credit alert threshold was reached. Open Kaata to review."
 	}

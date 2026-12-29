@@ -479,6 +479,9 @@ func (s *Service) rialSwitch(ctx context.Context, v, account, device, from strin
 				}
 				blocks = append(blocks, b)
 			}
+			// Only the owner signs the reviewed plan. It is a hash over every record, so private
+			// amounts such as a buying price could be guessed from it.
+			plan.Preview.Change.Token = ""
 			plan.Preview.Phones = nil
 			plan.Preview.Names = names
 			plan.Preview.Records = 0

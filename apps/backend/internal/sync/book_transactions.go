@@ -65,6 +65,7 @@ type transactionInput struct {
 }
 
 type bookTransaction struct {
+	RecordedAtUS int64                `json:"recorded_at_us,omitempty"`
 	ID           string               `json:"id"`
 	Revision     int64                `json:"revision"`
 	ReplacesBill *billReplacementLink `json:"replaces_bill,omitempty"`
@@ -72,6 +73,9 @@ type bookTransaction struct {
 }
 
 func (v bookTransaction) withVisibleCosts(allowed bool) bookTransaction {
+	if !allowed {
+		v.Bill = v.Bill.withoutCosts()
+	}
 	if !allowed && v.Stock.hasCosts() {
 		v.Stock = slices.Clone(v.Stock)
 		for i := range v.Stock {
@@ -90,6 +94,8 @@ type transactionPage struct {
 	SupportsBillLinks     bool              `json:"supports_bill_links"`
 	SupportsBillDetails   bool              `json:"supports_bill_details"`
 	SupportsReplacements  bool              `json:"supports_bill_replacements"`
+	SupportsBillCosts     bool              `json:"supports_bill_costs"`
+	SupportsBillQuotes    bool              `json:"supports_bill_quotes"`
 	SupportsStockCosts    bool              `json:"supports_stock_costs"`
 	Transactions          []bookTransaction `json:"transactions"`
 	Permissions           []string          `json:"permissions"`
@@ -148,6 +154,13 @@ func parseTransactionFields(raw []byte, id *string) (transactionInput, bool) {
 		(in.Replacement != nil && (id != nil || in.Bill == nil || in.Deleted || in.BaseRevision != 0 || in.Bill.CheckoutID != "")) {
 		return in, false
 	}
+	if in.Bill != nil {
+		for _, item := range in.Bill.Items {
+			if item.PriceQuote != "" && item.PriceQuote[:3] == in.Currency {
+				return in, false
+			}
+		}
+	}
 	switch in.Kind {
 	case "sale", "purchase":
 	case "income", "expense":
@@ -196,7 +209,7 @@ func (h *Handler) BookTransactions(w http.ResponseWriter, r *http.Request) {
 		raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
 		in, valid := parseTransaction(raw)
 		if !ledgerUUID(id) || err != nil || !valid {
-			httpx.ErrorCode(w, http.StatusBadRequest, "invalid_transaction", "invalid transaction")
+			writeInvalidTransaction(w, "invalid transaction")
 			return
 		}
 		input = &in
@@ -206,6 +219,13 @@ func (h *Handler) BookTransactions(w http.ResponseWriter, r *http.Request) {
 	}
 	result, err := h.svc.bookTransactions(unitsContext(r), vault, claims.AccountID, claims.InstallID, id, after, input)
 	writeTransactionResponse(w, result, err)
+}
+
+// A server from before a field refuses a sale that has it, with this same code. Without the
+// word that the field is known here, an app keeps the sale and sends it again later.
+func writeInvalidTransaction(w http.ResponseWriter, message string) {
+	httpx.JSON(w, http.StatusBadRequest, map[string]any{"error": message, "error_code": "invalid_transaction",
+		"supports_bill_costs": true, "supports_bill_quotes": true})
 }
 
 func writeTransactionResponse(w http.ResponseWriter, result any, err error) {
@@ -233,7 +253,7 @@ func writeTransactionResponse(w http.ResponseWriter, result any, err error) {
 	case errors.Is(err, errBillPrivate):
 		httpx.ErrorCode(w, http.StatusUnprocessableEntity, "bill_requires_private_customer", err.Error())
 	case errors.Is(err, errInvalidBill):
-		httpx.ErrorCode(w, http.StatusBadRequest, "invalid_transaction", err.Error())
+		writeInvalidTransaction(w, err.Error())
 	case errors.Is(err, errBillRejected):
 		httpx.ErrorCode(w, http.StatusUnprocessableEntity, "bill_entry_rejected", err.Error())
 	case errors.Is(err, credit.ErrLimit):
@@ -433,17 +453,17 @@ const transactionColumns = `id::text, revision, mutation_id::text, kind, amount_
  CASE WHEN bill IS NOT NULL THEN (
    SELECT jsonb_build_object('id', r.source_id, 'revision', r.source_revision, 'mutation_id', r.source_mutation_id)
    FROM bill_replacements r WHERE r.vault_id=book_transactions.vault_id AND r.replacement_id=book_transactions.id
- ) END`
+ ) END, (extract(epoch FROM recorded_at)*1000000)::bigint`
 
 func (v *bookTransaction) columns() []any {
 	return []any{&v.ID, &v.Revision, &v.MutationID, &v.Kind, &v.AmountMinor, &v.Currency,
-		&v.Date, &v.Category, &v.Note, &v.Deleted, &v.Stock, &v.PaymentMethod, &v.Bill, &v.ReplacesBill}
+		&v.Date, &v.Category, &v.Note, &v.Deleted, &v.Stock, &v.PaymentMethod, &v.Bill, &v.ReplacesBill, &v.RecordedAtUS}
 }
 
 func readTransactions(ctx context.Context, tx pgx.Tx, vault string, after int64, permissions []string, canReadInventory bool) (transactionPage, error) {
 	page := transactionPage{CanAccessTransactions: true, CanReadInventory: canReadInventory,
 		SupportsCashbook: true, SupportsHawalas: true, SupportsBillLinks: true, SupportsBillDetails: true, SupportsReplacements: true,
-		SupportsStockCosts: true, Transactions: []bookTransaction{}, Permissions: permissions}
+		SupportsBillCosts: true, SupportsBillQuotes: true, SupportsStockCosts: true, Transactions: []bookTransaction{}, Permissions: permissions}
 	rows, err := tx.Query(ctx, `SELECT `+transactionColumns+` FROM book_transactions
  WHERE vault_id=$1::uuid AND is_current AND revision>$2 ORDER BY revision LIMIT $3`,
 		vault, after, transactionPageSize+1)
@@ -473,10 +493,10 @@ func prepareTransaction(ctx context.Context, tx pgx.Tx, vault, account, id strin
 	defer func() {
 		failure = savedBefore(ctx, tx, "book_transactions", vault, account, id, input.MutationID, input.BaseRevision, failure)
 	}()
-	if !canReadInventory && input.Stock.hasCosts() {
+	if !canReadInventory && (input.Stock.hasCosts() || input.Bill.hasCosts()) {
 		return bookTransaction{}, false, errInventoryDenied
 	}
-	if err := checkBillReplacement(ctx, tx, vault, account, id, *input); err != nil {
+	if err := checkBillReplacement(ctx, tx, vault, account, id, input); err != nil {
 		return bookTransaction{}, false, err
 	}
 	var current bookTransaction
@@ -502,9 +522,20 @@ func prepareTransaction(ctx context.Context, tx pgx.Tx, vault, account, id strin
 	if err == nil {
 		if input.Kind == current.Kind && input.Currency == current.Currency {
 			input.Stock = input.Stock.withPreviousCosts(current.Stock)
+			input.Bill.keepCosts(current.Bill)
 		}
 		if input.PaymentMethod == "" {
 			input.PaymentMethod = current.PaymentMethod
+		}
+		// An older client deleting a sale echoes the lines without their quotes.
+		// Restore only that metadata before the exact deletion check. Edits
+		// replace the receipt, including any quotes the editor dropped.
+		if input.Deleted && current.Bill != nil && input.Bill != nil && len(input.Bill.Items) == len(current.Bill.Items) {
+			for i := range input.Bill.Items {
+				if input.Bill.Items[i].PriceQuote == "" {
+					input.Bill.Items[i].PriceQuote = current.Bill.Items[i].PriceQuote
+				}
+			}
 		}
 		if current.Bill != nil && input.Bill == nil {
 			if current.Kind != input.Kind || current.Currency != input.Currency ||
@@ -597,9 +628,9 @@ func saveTransaction(ctx context.Context, tx pgx.Tx, vault, account, id string, 
  vault_id,revision,id,base_revision,mutation_id,account_id,kind,amount_minor,currency,occurred_on,category,note,deleted,stock,payment_method,bill)
  VALUES ($1::uuid,(SELECT COALESCE(MAX(revision),0)+1 FROM book_transactions WHERE vault_id=$1::uuid),
  $2::uuid,$3,$4::uuid,$5::uuid,$6,$7,$8,$9::text::date,$10,$11,$12,$13::jsonb,NULLIF($14,''),$15::jsonb)
- ON CONFLICT (vault_id,mutation_id) DO NOTHING RETURNING revision`, vault, id, input.BaseRevision,
+ ON CONFLICT (vault_id,mutation_id) DO NOTHING RETURNING revision,(extract(epoch FROM recorded_at)*1000000)::bigint`, vault, id, input.BaseRevision,
 		input.MutationID, account, input.Kind, input.AmountMinor, input.Currency, input.Date,
-		input.Category, input.Note, input.Deleted, input.Stock, input.PaymentMethod, input.Bill).Scan(&saved.Revision)
+		input.Category, input.Note, input.Deleted, input.Stock, input.PaymentMethod, input.Bill).Scan(&saved.Revision, &saved.RecordedAtUS)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return bookTransaction{}, false, errTransactionConflict
 	}

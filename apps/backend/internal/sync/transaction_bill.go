@@ -5,6 +5,7 @@ import (
 	"errors"
 	"regexp"
 	"slices"
+	"strings"
 )
 
 type billItem struct {
@@ -13,6 +14,9 @@ type billItem struct {
 	ProductID string `json:"product_id,omitempty"`
 	Quantity  int64  `json:"qty_milli"`
 	UnitMinor int64  `json:"unit_minor"`
+	// Private cost for a handwritten line. Products keep costs in stock.
+	UnitCostMinor *int64 `json:"unit_cost_minor,omitempty"`
+	PriceQuote    string `json:"price_quote,omitempty"`
 }
 
 // A snapshot of the printed lines, independent of the optional stock links.
@@ -38,7 +42,97 @@ func (b *transactionBill) equal(other *transactionBill) bool {
 		b.DiscountBPS == other.DiscountBPS &&
 		b.Customer == other.Customer && b.CustomerID == other.CustomerID &&
 		b.RelationshipID == other.RelationshipID && b.EntryID == other.EntryID && b.DiscountMinor == other.DiscountMinor &&
-		b.PaidMinor == other.PaidMinor && slices.Equal(b.Items, other.Items)
+		b.PaidMinor == other.PaidMinor && slices.EqualFunc(b.Items, other.Items, billItem.equal)
+}
+
+func (a billItem) equal(b billItem) bool {
+	same := a.sameCost(b)
+	a.UnitCostMinor, b.UnitCostMinor = nil, nil
+	return a == b && same
+}
+
+func (a billItem) sameCost(b billItem) bool {
+	x, y := a.UnitCostMinor, b.UnitCostMinor
+	return x == y || x != nil && y != nil && *x == *y
+}
+
+func (b *transactionBill) hasCosts() bool {
+	return b != nil && slices.ContainsFunc(b.Items, func(i billItem) bool { return i.UnitCostMinor != nil })
+}
+
+func (b *transactionBill) withoutCosts() *transactionBill {
+	if !b.hasCosts() {
+		return b
+	}
+	copy := *b
+	copy.Items = slices.Clone(b.Items)
+	for i := range copy.Items {
+		copy.Items[i].UnitCostMinor = nil
+	}
+	return &copy
+}
+
+// Old apps, and people who may not see costs, send the typed lines without them. Every line
+// gets its own cost back: first where nothing else changed, then by its name, and last by
+// its place when only the name was corrected. A cost that could belong to two different lines
+// is left out. A zero explicitly clears an earlier cost.
+func (b *transactionBill) keepCosts(old *transactionBill) {
+	if b == nil || !old.hasCosts() {
+		return
+	}
+	type look struct {
+		name            string
+		quantity, price int64
+		place           int
+	}
+	paired, taken := make([]bool, len(b.Items)), make([]bool, len(old.Items))
+	for rule, of := range []func(line billItem, place int) look{
+		func(l billItem, _ int) look { return look{name: l.Name, quantity: l.Quantity, price: l.UnitMinor} },
+		func(l billItem, _ int) look { return look{name: l.Name, price: l.UnitMinor} },
+		func(l billItem, _ int) look { return look{name: l.Name} },
+		func(l billItem, i int) look { return look{quantity: l.Quantity, price: l.UnitMinor, place: i} },
+	} {
+		if rule == 3 && len(b.Items) != len(old.Items) {
+			break
+		}
+		alike := func(lines []billItem, done []bool) map[look][]int {
+			groups := map[look][]int{}
+			for i, line := range lines {
+				if line.ProductID == "" && !done[i] {
+					groups[of(line, i)] = append(groups[of(line, i)], i)
+				}
+			}
+			return groups
+		}
+		before := alike(old.Items, taken)
+		for key, now := range alike(b.Items, paired) {
+			earlier := before[key]
+			sameCost := !slices.ContainsFunc(earlier, func(i int) bool {
+				return !old.Items[i].sameCost(old.Items[earlier[0]])
+			})
+			// Of several equal lines, it doesn't matter which one is new.
+			if (len(now) > len(earlier) && rule > 0) || (len(now) < len(earlier) && !sameCost) {
+				continue
+			}
+			for n := range min(len(now), len(earlier)) {
+				paired[now[n]], taken[earlier[n]] = true, true
+				if line := &b.Items[now[n]]; line.UnitCostMinor == nil {
+					line.UnitCostMinor = old.Items[earlier[n]].UnitCostMinor
+				}
+			}
+		}
+	}
+}
+
+// Source currency and the exact sale quote per bill unit, never a cost quote.
+var priceQuotePattern = regexp.MustCompile(`^[A-Z]{3}:(1/)?[0-9]{1,12}(\.[0-9]{1,12})?$`)
+var nonzeroDigit = regexp.MustCompile(`[1-9]`)
+
+func validPriceQuote(value string) bool {
+	if !priceQuotePattern.MatchString(value) {
+		return false
+	}
+	return nonzeroDigit.MatchString(strings.TrimPrefix(value[4:], "1/"))
 }
 
 var billNumberPattern = regexp.MustCompile(`^[\p{L}\p{N}][\p{L}\p{N}._/-]{0,31}$`)
@@ -80,13 +174,24 @@ func (b *transactionBill) UnmarshalJSON(raw []byte) error {
 	seen := make(map[string]bool)
 	for i, raw := range lines {
 		line := &b.Items[i]
-		var product *string
+		var product, quote *string
 		if !decodeBookObject(raw, map[string]any{
 			"name": &line.Name, "qty_milli": &line.Quantity, "unit_minor": &line.UnitMinor,
-			"product_id": &product, "size": &line.Size, "size_id": &line.SizeID, "size_factor": &line.SizeFactor,
-		}, "product_id", "size", "size_id", "size_factor") || !line.valid(line.Quantity) || (product == nil && line.SizeID != "") || !inventoryText(line.Name, 100, true) || line.Quantity < 1 || line.Quantity > maxInventoryMilli ||
+			"unit_cost_minor": &line.UnitCostMinor, "price_quote": &quote, "product_id": &product, "size": &line.Size, "size_id": &line.SizeID, "size_factor": &line.SizeFactor,
+		}, "unit_cost_minor", "price_quote", "product_id", "size", "size_id", "size_factor") || !line.valid(line.Quantity) || (product == nil && line.SizeID != "") || !inventoryText(line.Name, 100, true) || line.Quantity < 1 || line.Quantity > maxInventoryMilli ||
 			line.UnitMinor < 1 || line.UnitMinor > maxInventoryPrice {
 			return errInvalidBill
+		}
+		// No limit for the whole line, as for the costs of products. An edit of somebody who may
+		// not see this cost would run into it, and find out by that how high the cost is.
+		if c := line.UnitCostMinor; c != nil && (product != nil || *c < 0 || *c > maxInventoryPrice) {
+			return errInvalidBill
+		}
+		if quote != nil {
+			if product == nil || !validPriceQuote(*quote) {
+				return errInvalidBill
+			}
+			line.PriceQuote = *quote
 		}
 		if product != nil {
 			if !ledgerUUID(*product) || seen[*product+line.SizeID] {

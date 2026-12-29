@@ -137,6 +137,14 @@ func TestCreditPushExactCombinedCrossingOpaqueDeliveryAndRearm(t *testing.T) {
 	if err := f.pool.QueryRow(t.Context(), `SELECT install_id::text FROM credit_push_subscriptions`).Scan(&storedInstall); err != nil || storedInstall != f.deviceID {
 		t.Fatalf("client spoofed install %s %v", storedInstall, err)
 	}
+	// A private sale recorded for this contact must not affect alert content.
+	if _, err := f.pool.Exec(t.Context(), `INSERT INTO book_transactions(vault_id,revision,id,base_revision,mutation_id,account_id,kind,amount_minor,currency,occurred_on,category,note,deleted,stock,payment_method,bill)
+		VALUES($1,1,gen_random_uuid(),0,gen_random_uuid(),$2,'sale',100,'USD','2024-02-29','','',false,'[]','cash',
+		jsonb_build_object('customer','Customer','relationship_id',$3::text,'customer_id',gen_random_uuid(),'discount_minor',0,'paid_minor',100,
+			'items',jsonb_build_array(jsonb_build_object('name','Box','qty_milli',1000,'unit_minor',100,'unit_cost_minor',987654321))))`,
+		f.vaultID, f.accountID, rel); err != nil {
+		t.Fatal(err)
+	}
 	// No initial worker scan: registration itself must baseline zero exposure.
 	pushCreditCurrency(t, f, rel, "debt", "4999.99", "USD")
 	pushCreditCurrency(t, f, rel, "debt", "100000", "AFN")
@@ -180,6 +188,11 @@ func TestCreditPushExactCombinedCrossingOpaqueDeliveryAndRearm(t *testing.T) {
 	var resolved map[string]any
 	if r.Code != 200 || json.Unmarshal(r.Body.Bytes(), &resolved) != nil || resolved["relationship_id"] != rel || resolved["owner_scope"] != "account:"+f.accountID || resolved["event_key"] != eventKey {
 		t.Fatalf("private event lookup %d %s", r.Code, r.Body.String())
+	}
+	for _, body := range []string{string(all), r.Body.String()} {
+		if strings.Contains(body, "unit_cost_minor") || strings.Contains(body, "987654321") {
+			t.Fatal("private sale cost leaked through an alert")
+		}
 	}
 	if resolved["person_id"] == rel || resolved["person_id"] == "" {
 		t.Fatal("routing must use actual person user_b_id")

@@ -163,3 +163,21 @@ func TestTransactionBillLegacyEditsAndStockClassification(t *testing.T) {
 	sale.BaseRevision, sale.MutationID, sale.Stock = withMethod.Revision, uuid.NewString(), stockLines{}
 	save(sale, gold.ErrRequired)
 }
+
+func TestBillPriceQuote(t *testing.T) {
+	in := billSale()
+	in.Currency = "AFN"
+	in.Bill.Items[0].ProductID = uuid.NewString()
+	in.Bill.Items[0].PriceQuote = "USD:1/64.50"
+	in.Stock = in.Bill.stock()
+	raw, _ := json.Marshal(in)
+	out, ok := parseTransaction(raw)
+	if !ok || !out.transactionChange.equal(in.transactionChange) {
+		t.Fatalf("lost quote: %s", raw)
+	}
+	for _, invalid := range []string{"", "USD:0", "USD:1/0.00", "AFN:64", "USD:1e9", "usd:2", "USD:1/2/3", "USD:1.1234567890123"} {
+		if _, ok := parseTransaction(bytes.Replace(raw, []byte("USD:1/64.50"), []byte(invalid), 1)); ok {
+			t.Fatalf("accepted %q", invalid)
+		}
+	}
+}

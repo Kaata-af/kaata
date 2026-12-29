@@ -539,3 +539,27 @@ func TestRialReadinessNeverWithholdsPull(t *testing.T) {
 	defer exec("ALTER TABLE rial_phone_sync DROP CONSTRAINT fixture_no_write")
 	check(0)
 }
+
+// The token is a hash over every record. A private amount could be guessed from it.
+func TestRialPlanTokenIsForTheOwner(t *testing.T) {
+	f := newM2Fixture(t)
+	helper := f.seedAccount(t, "rial-helper@example.test")
+	if _, err := f.pool.Exec(t.Context(), `INSERT INTO vault_members(vault_id,account_id,role,invited_by,accepted_at,inventory_access,can_access_transactions)
+ VALUES($1,$2,'editor',$3,NOW(),'hidden',true)`, f.vaultID, helper, f.ownerAcct); err != nil {
+		t.Fatal(err)
+	}
+	in := billSale()
+	in.Currency, in.Bill.PaidMinor, in.Bill.Items[0].UnitCostMinor = "IRR", in.AmountMinor, newCost(2)
+	if _, err := f.svc.bookTransactions(t.Context(), f.vaultID, f.ownerAcct, f.anchorDeviceID, uuid.NewString(), 0, &in); err != nil {
+		t.Fatal(err)
+	}
+	for account, owner := range map[string]bool{f.ownerAcct: true, helper: false} {
+		plan, err := f.svc.rialSwitch(t.Context(), f.vaultID, account, f.anchorDeviceID, "IRR", false, 270, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if token := plan.(*rialPreview).Change.Token; (token != "") != owner {
+			t.Fatalf("owner %v received the token %q", owner, token)
+		}
+	}
+}

@@ -166,7 +166,7 @@ func checkBillChange(ctx context.Context, tx pgx.Tx, vault string, old bookTrans
 		return nil
 	}
 	if !slices.EqualFunc(b.stock(), next.Stock, stockLine.sameMovement) {
-		if old.Bill == nil || !slices.EqualFunc(old.Stock, next.Stock, stockLine.sameMovement) || !slices.Equal(old.Bill.Items, b.Items) {
+		if old.Bill == nil || !slices.EqualFunc(old.Stock, next.Stock, stockLine.sameMovement) || !slices.EqualFunc(old.Bill.Items, b.Items, billItem.equal) {
 			return errInvalidBill
 		}
 	}

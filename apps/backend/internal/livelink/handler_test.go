@@ -169,6 +169,11 @@ func TestLiveLink(t *testing.T) {
 	event("entry_deleted", moved, rel, obj{"entry_move_id": move, "move_before": obj{"note": "SecretMoved"}})
 	entry(other, "debt", "USD", "40.03", "SecretMoved", 105, obj{"entry_move_id": move})
 	sale := entry(rel, "debt", "USD", "7.35", "SecretSale", 106, obj{"bill_balance": true})
+	// The sale holds private costs. Only the corresponding debt is public.
+	exec(`INSERT INTO book_transactions(vault_id,revision,id,base_revision,mutation_id,account_id,kind,amount_minor,currency,occurred_on,category,note,deleted,stock,payment_method,bill)
+	  VALUES($1,1,$2,0,$3,$4,'sale',735,'USD','2024-02-29','','',false,'[]','cash',$5::jsonb)`,
+		book, id(), id(), owner, obj{"entry_id": sale, "customer_id": user, "relationship_id": rel, "customer": "Aziz",
+			"discount_minor": 0, "paid_minor": 0, "items": []obj{{"name": "SecretGoods", "qty_milli": 1000, "unit_minor": 735, "unit_cost_minor": 987654321}}})
 	const secret = "live-test-only-session-authentication"
 	h := New(db, "https://kaata.af", "")
 	httpx.SetAccountIDResolver(func(r *http.Request) string { c, _ := auth.ClaimsFromContext(r.Context()); return c.AccountID })
@@ -342,7 +347,7 @@ func TestLiveLink(t *testing.T) {
 			if w.Code != 200 || !strings.Contains(body, "Aziz") || !strings.Contains(body, "sale") || !strings.Contains(body, "7.35") {
 				t.Fatalf("statement status %d, expected sale", w.Code)
 			}
-			for _, bad := range []string{"93777123456", "947263", "customer_number", "Secret", owner, member, book, rel, user, sale, "Old words", "<script>", "ThirdParty", strings.TrimPrefix(live, publicPath)} {
+			for _, bad := range []string{"93777123456", "947263", "customer_number", "unit_cost_minor", "987654321", "Secret", owner, member, book, rel, user, sale, "Old words", "<script>", "ThirdParty", strings.TrimPrefix(live, publicPath)} {
 				if strings.Contains(body, bad) {
 					t.Fatalf("private field %s", bad)
 				}
