@@ -3759,7 +3759,7 @@ export default function PersonDetailScreen() {
   const balanceFirst = !ready && !changingCurrency && firstBalance;
   const showBalances = ready || balanceFirst;
   const showMoneyButtons = canCreate && (ready ? !!writableEntryCurrency : firstBalance);
-  const hasShared = personCurrencyRows(person).some((row) => row.tab_id);
+  const hasShared = personCurrencyRows(person).some((row) => row.shared_for_list ?? row.tab_id);
   const showDock = ready
     ? canCreate || showNoteAction || hasHistory
     : showMoneyButtons || (firstBalance && hasTallies);

@@ -2595,6 +2595,17 @@ async function tallyButtonsTests() {
   await flush();
   assert.equal(find("EmptyCustomer")!.props.onEdit, undefined, "not for a clerk who may only add");
   unmount();
+  // The invitation was taken back before anybody joined: private again, as on Home.
+  for (const shared of [0, 1]) {
+    fixture();
+    entries = [];
+    boundaries = [];
+    settlement = { count: 0, lastSettledAtMs: null };
+    person = { ...person, balance: 0, tab_id: "withdrawn", shared_for_list: shared };
+    await flush();
+    assert.equal(find("EmptyCustomer")!.props.removable, !shared);
+    unmount();
+  }
   // The hint would be wrong where only the other side writes, or for a clerk.
   fixture();
   canAmend = false;
