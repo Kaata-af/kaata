@@ -5365,9 +5365,9 @@ const personSettledSql = (currencyCode: string) => `CASE
    AND NOT EXISTS (SELECT 1 FROM tab_outbox o JOIN tab_links ol ON ol.tab_id=o.tab_id AND ol.vault_id=o.vault_id
         WHERE ol.vault_id=r.vault_id AND ol.relationship_id=r.id AND ol.currency=${currencySqlLiteral(currencyCode)})
    AND NOT EXISTS (SELECT 1 FROM entries le WHERE le.relationship_id = r.id
-        AND le.vault_id = r.vault_id AND le.deleted_at IS NULL AND ${entryCurrencyMatchesSql("le", currencyCode)} AND ${privateEntryCurrentSql("le")})
+        AND +le.vault_id = r.vault_id AND le.deleted_at IS NULL AND ${entryCurrencyMatchesSql("le", currencyCode)} AND ${privateEntryCurrentSql("le")})
    AND NOT EXISTS (SELECT 1 FROM entries le WHERE le.relationship_id=r.id
-        AND le.vault_id=r.vault_id AND le.deleted_at IS NULL AND ${entryCurrencyMatchesSql("le", currencyCode)}
+        AND +le.vault_id=r.vault_id AND le.deleted_at IS NULL AND ${entryCurrencyMatchesSql("le", currencyCode)}
         AND ${entryRecordedAtSql("le")} > COALESCE((SELECT marked.linked_at FROM tab_links marked
           WHERE marked.vault_id=r.vault_id AND marked.relationship_id=r.id AND marked.currency=${currencySqlLiteral(currencyCode)}
             AND NOT ${unjoinedInvitationSql("marked")}

@@ -1139,6 +1139,28 @@ async function main() {
     assert.deepEqual(snapshot(), settled, "a closed chapter cannot be un-zeroed by cancellation");
     assert.equal((await db.listAllPeople("vault", "AFN"))[0].is_settled, 1);
   });
+  await test("a waiting invitation never makes Home read every tally of the shop", async () => {
+    // The two indexes as the phone has them. SQLite prefers the book's one.
+    for (const index of ["idx_entries_relationship", "idx_entries_vault_created"])
+      store.exec(source.match(new RegExp(`CREATE INDEX IF NOT EXISTS ${index}[^;]+;`))![0]);
+    const queries: [string, unknown[]][] = [];
+    const real = sqlite.getAllAsync;
+    sqlite.getAllAsync = async (sql: string, ...args: any[]) => {
+      queries.push([sql, args]);
+      return real(sql, ...args);
+    };
+    try {
+      await db.listAllPeopleForSearch("vault", "AFN", { allCurrencies: true });
+    } finally {
+      sqlite.getAllAsync = real;
+    }
+    const plans = queries.flatMap(([sql, args]) =>
+      (store.prepare("EXPLAIN QUERY PLAN " + sql).all(...args) as { detail: string }[]).map((row) => row.detail),
+    );
+    const reads = plans.filter((detail) => /^(SEARCH|SCAN) (pe|le)\b/.test(detail));
+    assert.ok(reads.length > 0);
+    assert.deepEqual(reads.filter((detail) => !detail.includes("idx_entries_relationship")), []);
+  });
   store.close();
   console.log(`${passed} passed, ${failed} failed`);
   if (failed) process.exitCode = 1;

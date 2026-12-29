@@ -44,9 +44,11 @@ export function privateEntryBeforeCurrentLinkSql(entry = "pe", selected = "tl"):
   return `${privateEntryCurrentSql(entry)} AND ${entryRecordedAtSql(entry)}<=${selected}.linked_at`;
 }
 
+// The + keeps SQLite on the customer's index. Without it the book's index wins
+// and Home reads every tally of the shop again for each waiting invitation.
 export function retainedPrivateHistorySql(selected = "tl"): string {
   return `(${unjoinedInvitationSql(selected)} AND EXISTS(SELECT 1 FROM entries pe
-    WHERE pe.vault_id=${selected}.vault_id AND pe.relationship_id=${selected}.relationship_id
+    WHERE +pe.vault_id=${selected}.vault_id AND pe.relationship_id=${selected}.relationship_id
       AND ${effectiveEntryCurrencySql("pe")}=${selected}.currency AND pe.deleted_at IS NULL
       AND ${privateEntryBeforeCurrentLinkSql("pe", selected)})
     AND NOT EXISTS(SELECT 1 FROM tab_entries proposed WHERE proposed.tab_id=${selected}.tab_id
@@ -74,7 +76,7 @@ export function unjoinedOpeningPrivateAdjustmentSql(selected = "tl", privateExtr
     WHERE opening.tab_id=${selected}.tab_id AND opening.kind='opening'
       AND opening.status<>'disputed' AND opening.voided_by_entry_id IS NULL)
     THEN (SELECT ${signedEntryMinorSumSql("pe", `${privateEntryBeforeCurrentLinkSql("pe", selected)} AND (${privateExtra})`)}
-      FROM entries pe WHERE pe.vault_id=${selected}.vault_id AND pe.relationship_id=${selected}.relationship_id
+      FROM entries pe WHERE +pe.vault_id=${selected}.vault_id AND pe.relationship_id=${selected}.relationship_id
         AND ${effectiveEntryCurrencySql("pe")}=${selected}.currency AND pe.deleted_at IS NULL)
     ELSE 0 END`;
 }
