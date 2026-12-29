@@ -1,6 +1,7 @@
 import { randomUUID } from "expo-crypto";
 import { applyForUnchangedLocalSession, SessionChangedError } from "./auth";
 import { emptyRelationshipSql, listLedgerCurrencies, removalBalances } from "./db";
+import { sharedCustomerSql } from "./tabs/history";
 import {
   getAppMetaInTx,
   getDb,
@@ -145,7 +146,7 @@ async function inspect(
        r.field_hlcs AS version,u.field_hlcs AS userVersion,${emptyRelationshipSql("r")} AS empty,
        EXISTS(SELECT 1 FROM relationships o WHERE o.user_b_id=r.user_b_id AND o.archived_at IS NULL
          AND o.vault_id<>r.vault_id) AS elsewhere,
-       EXISTS(SELECT 1 FROM tab_links t WHERE t.relationship_id=r.id AND t.vault_id=r.vault_id) AS shared,
+       ${sharedCustomerSql} AS shared,
        (SELECT json_group_array(json_array(t.tab_id,t.rev,t.closed_at,t.other_joined_at)) FROM tab_links t
          WHERE t.relationship_id=r.id AND t.vault_id=r.vault_id) AS links
        FROM relationships r JOIN users u ON u.id=r.user_b_id

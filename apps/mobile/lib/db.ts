@@ -96,6 +96,7 @@ import {
   privateEntryCurrentSql,
   releasedPrivateHistorySql,
   retainedPrivateHistorySql,
+  sharedCustomerSql,
   unjoinedInvitationSql,
   unjoinedOpeningPrivateAdjustmentSql,
   unknownHistorySql,
@@ -5246,6 +5247,7 @@ const TAB_UNSYNCED_SQL = `CASE WHEN (CASE (
 /** The tab-aware SELECT columns shared by selectAllPeopleRaw and getPerson. */
 const TAB_PERSON_COLUMNS = `
             tl.tab_id AS tab_id,
+            ${sharedCustomerSql} AS shared_for_list,
             EXISTS(SELECT 1 FROM tab_outbox co WHERE co.tab_id=tl.tab_id AND co.vault_id=tl.vault_id AND co.op='close') AS tab_close_pending,
             tl.other_account_name AS tab_account_name,
             CASE WHEN tl.tab_id IS NULL THEN 0 ELSE

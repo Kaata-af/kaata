@@ -2176,7 +2176,7 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
         icon: "eye-off-outline",
         onPress: () => {
           const person = menuPerson();
-          if (person) void removeCustomer(person, false);
+          if (person && isSharedCustomer(person)) void removeCustomer(person, false);
         },
       });
     else if (sheetFor && needsQuestion([sheetFor])) {

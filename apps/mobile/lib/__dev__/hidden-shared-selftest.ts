@@ -69,6 +69,7 @@ async function main() {
   const load = () =>
     compileUI("../hidden-shared-customers", {
       "./db-tx": dbTx,
+      "./tabs/history": require("../tabs/history"),
       "./auth": auth,
       "./vault-api": api,
       "expo-crypto": { randomUUID },
@@ -79,6 +80,9 @@ async function main() {
   let changes = 0;
   const unsubscribe = client.subscribeHiddenSharedCustomers(() => changes++);
   await assert.rejects(client.hideSharedCustomer(book, randomUUID()), /not_shared_customer/);
+  sql.exec("UPDATE tab_links SET unjoined_invitation=1,closed_at=2 WHERE tab_id='one'");
+  await assert.rejects(client.hideSharedCustomer(book, rel), /not_shared_customer/);
+  sql.exec("INSERT INTO tab_entries VALUES ('one','entry')");
   await client.hideSharedCustomer(book, rel);
   await client.flushHiddenSharedCustomers(null);
   assert.equal(changes, 1);

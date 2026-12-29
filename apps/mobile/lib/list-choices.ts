@@ -7,6 +7,7 @@ import {
   subscribeHiddenSharedCustomers,
 } from "./hidden-shared-customers";
 import { readKeepSettledCustomers, subscribeKeepSettledCustomers } from "./keep-settled-customers";
+import { sharedCustomerSql } from "./tabs/history";
 
 export type ListChoices = {
   /** Customers with a shared account that were hidden. */
@@ -51,9 +52,9 @@ export async function readListChoices(vaultId: string): Promise<ListChoices> {
   const rows = await (
     await getDb()
   ).getAllAsync<{ person: string }>(
-    `SELECT DISTINCT user_b_id AS person FROM relationships
-      WHERE vault_id = ? AND archived_at IS NULL
-        AND id IN (SELECT value FROM json_each(?))`,
+    `SELECT DISTINCT r.user_b_id AS person FROM relationships r
+      WHERE r.vault_id = ? AND r.archived_at IS NULL
+        AND r.id IN (SELECT value FROM json_each(?)) AND ${sharedCustomerSql}`,
     vaultId,
     JSON.stringify(accounts),
   );

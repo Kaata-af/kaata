@@ -4,6 +4,7 @@ import { isValidCurrencyCode } from "./currency-scope";
 import { parseEnabledCurrencies } from "./currency-settings";
 import { getFirstRowSync } from "./db-tx";
 import { customerNumberSql } from "./customer-numbers";
+import { sharedCustomerSql } from "./tabs/history";
 import { firstPerson } from "./first-frame";
 import { storedGroupIds } from "./group-memberships";
 import { homePicture } from "./home-memory";
@@ -65,8 +66,7 @@ function readCustomerFirst(vaultId: string, personId: string): CustomerFirst | n
        r.default_entry_currency AS currency,
        (SELECT json_group_object(g.id, g.name) FROM customer_groups g
          WHERE g.vault_id=r.vault_id AND g.archived_at IS NULL) AS groups,
-       EXISTS(SELECT 1 FROM tab_links t WHERE t.vault_id=r.vault_id AND t.relationship_id=r.id)
-         AS shared,
+       ${sharedCustomerSql} AS shared,
        v.currency AS book_currency, v.default_entry_currency AS book_default,
        (SELECT value FROM vault_settings WHERE vault_id=v.id AND key='default_entry_currency')
          AS setting_default,

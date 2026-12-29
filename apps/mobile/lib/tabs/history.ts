@@ -7,6 +7,17 @@ import { effectiveEntryCurrencySql } from "../currency-scope";
 import { entryRecordedAtSql } from "../entry-date";
 import { signedEntryMinorSumSql } from "../money-sql";
 
+// Match sharedPeriodsSQL on the server. Only a withdrawn, unused invitation
+// can be ignored. Check every period and currency of this relationship (r).
+export const sharedPeriodSql = `(t.closed_at IS NULL OR t.unjoined_invitation IS NOT 1 OR EXISTS (
+  SELECT 1 FROM tab_entries e WHERE e.tab_id=t.tab_id AND e.kind='entry'
+))`;
+
+export const sharedCustomerSql = `EXISTS (
+  SELECT 1 FROM tab_links t WHERE t.vault_id=r.vault_id AND t.relationship_id=r.id
+    AND ${sharedPeriodSql}
+)`;
+
 /** Server-confirmed untouched invitation; missing metadata is not evidence. */
 export function isUnjoinedInvitation(link: TabLink): boolean {
   return link.role === "a" && link.other_joined_at == null && link.unjoined_invitation === 1;

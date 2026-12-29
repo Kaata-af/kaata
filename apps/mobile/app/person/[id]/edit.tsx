@@ -383,7 +383,7 @@ export default function EditPersonScreen() {
   const shared = customer ? isSharedCustomer(customer) : !!known?.shared;
   const hidden = useSyncExternalStore(
     subscribeHiddenSharedCustomers,
-    () => !!vaultId && !!relationshipId && readHiddenSharedCustomers(vaultId).has(relationshipId),
+    () => shared && !!vaultId && !!relationshipId && readHiddenSharedCustomers(vaultId).has(relationshipId),
   );
   const fieldsChanged =
     !!stored &&

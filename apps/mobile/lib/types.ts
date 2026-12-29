@@ -175,6 +175,8 @@ export type PersonWithBalance = Person & {
   // tab_other_joined = 1 after the counterparty explicitly joins; previewing
   // an invitation or reviewing a tally does not establish this state.
   tab_id: string | null;
+  /** Whether taking this customer off the list means Hide, across all periods. */
+  shared_for_list?: number;
   tab_closed_at: number | null;
   tab_account_name?: string | null;
   tab_pending: number;

@@ -19,9 +19,9 @@ import { personCurrencyRows } from "./multi-currency-view";
 import { hasCustomerLedgerActivity } from "./settled-customers";
 import type { PersonWithBalance } from "./types";
 
-/** Ever linked with the other side, now or before. The same rule as on their page. */
+/** Keep the tab for history even when the only invitation was withdrawn unused. */
 export function isSharedCustomer(person: PersonWithBalance): boolean {
-  return personCurrencyRows(person).some((row) => !!row.tab_id);
+  return personCurrencyRows(person).some((row) => !!(row.shared_for_list ?? row.tab_id));
 }
 
 /** Only somebody with tallies who is not shared needs a question. */
@@ -105,7 +105,11 @@ export async function removeReviewed(
   const left = [...ids];
   const failure = (reason: string) => ({ gone: [], left, problem: reasonText(reason) });
   if (!options.current() || !belongsToOpenKaata(scope)) return failure("scope_changed");
+  // A withdrawal between opening Hide and retrying it must never archive.
+  const wouldRemoveInstead = (review: RemovalReview) =>
+    options.expectPrivate === false && review.people.some((person) => !person.shared);
   let review = options.prompt?.review;
+  if (review && wouldRemoveInstead(review)) return failure("changed");
   if (review && !belongsToOpenKaata(review.scope)) return failure("scope_changed");
   const retry = !!review && !currentAmounts(review.scope);
   if (!review || retry) {
@@ -115,6 +119,7 @@ export async function removeReviewed(
       return failure("scope_changed");
     review = next.review;
     if (review.missing.length) return failure("missing");
+    if (wouldRemoveInstead(review)) return failure("changed");
     const sharedNow = !!options.expectPrivate && review.people.some((person) => person.shared);
     // Retry only refreshes the question, even when every balance was just settled.
     if (retry || review.needsConfirmation || options.alwaysAsk || sharedNow)
@@ -124,7 +129,7 @@ export async function removeReviewed(
     return failure("missing");
   const result = await confirmRemoval(review, options.current);
   if (!result.ok)
-    return result.reason === "changed"
+    return result.reason === "changed" && !wouldRemoveInstead(result.review)
       ? { gone: [], left, prompt: { review: result.review, changed: true } }
       : failure(result.reason);
   const announce = () => announceRemoval(result.token, options.onChanged);

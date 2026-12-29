@@ -499,6 +499,44 @@ async function main() {
   assert.equal(edit.readCustomerForEdit(vaultId, priorCustomer)?.note, "Keep this note");
   assert.equal(edit.readCustomerForEdit(vaultId, successor)?.phone, "+93700000085");
 
+  // Closing an unused invitation changes Hide to Remove everywhere at once.
+  const withdrawn = await add("Withdrawn");
+  link(withdrawn, null);
+  const sharedFlags = async () => [
+    removal.isSharedCustomer((await people(withdrawn))[0]),
+    edit.readCustomerForEdit(vaultId, withdrawn)!.shared,
+    (await prepare(withdrawn)).people[0].shared,
+  ];
+  assert.deepEqual(await sharedFlags(), [true, true, true]);
+  const [beforeWithdrawal] = await people(withdrawn);
+  await take([beforeWithdrawal]);
+  assert.ok((await choices.readListChoices(vaultId)).hidden.has(withdrawn));
+  await assert.rejects(db.archivePerson(withdrawn, scope));
+  database.prepare("UPDATE tab_links SET closed_at=5 WHERE relationship_id=?").run(relationship(withdrawn));
+  assert.deepEqual(await sharedFlags(), [false, false, false]);
+  assert.ok(!(await choices.readListChoices(vaultId)).hidden.has(withdrawn));
+  const staleHide = await removal.removeReviewed([beforeWithdrawal], scopes.customerScope()!, {
+    current: () => true, expectPrivate: false,
+  });
+  assert.deepEqual(staleHide.gone, []);
+  assert.equal(staleHide.prompt, undefined, "A stale Hide must never offer to remove");
+  const staleRetry = await removal.removeReviewed([beforeWithdrawal], scopes.customerScope()!, {
+    current: () => true, expectPrivate: false, prompt: { review: await prepare(withdrawn), changed: true },
+  });
+  assert.deepEqual(staleRetry.gone, [], "Retry after an invitation change must not turn Hide into Remove");
+  const prior = record(withdrawn);
+  assert.deepEqual((await take(await people(withdrawn), true)).gone, [withdrawn]);
+  assert.equal(edit.readCustomerForEdit(vaultId, withdrawn), null);
+  assert.equal(await said.at(-1)!.undo.run(), true);
+  assert.deepEqual(record(withdrawn), prior);
+  await db.archivePerson(withdrawn, scope);
+  assert.ok((await removed.restoreRemovedPerson((await removed.readRemovedList())!, withdrawn)).ok);
+  assert.deepEqual(record(withdrawn), prior);
+  link(withdrawn, 1);
+  database.prepare("UPDATE tab_links SET closed_at=6 WHERE relationship_id=?").run(relationship(withdrawn));
+  assert.deepEqual(await sharedFlags(), [true, true, true], "An earlier joined period still counts");
+  await assert.rejects(db.archivePerson(withdrawn, scope));
+
   await crowded(db, vaultId, list, edit, removed);
 }
 

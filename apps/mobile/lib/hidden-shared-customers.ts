@@ -16,6 +16,7 @@ import {
 } from "./db-tx";
 import { canReadReminderVault } from "./customer-reminders";
 import { sharedCustomerRequest } from "./vault-api";
+import { sharedPeriodSql } from "./tabs/history";
 import {
   hiddenIds,
   readPreferences,
@@ -80,9 +81,7 @@ function store(session: SessionSnapshot, vault: string, checkShared?: string): U
           checkShared &&
           (!(await canReadReminderVault(db, vault)) ||
             !(await db.getFirstAsync(
-              `SELECT 1 FROM tab_links WHERE vault_id=? AND relationship_id=?
-             AND (closed_at IS NULL OR unjoined_invitation IS NOT 1 OR EXISTS(
-              SELECT 1 FROM tab_entries WHERE tab_id=tab_links.tab_id AND kind='entry')) LIMIT 1`,
+              `SELECT 1 FROM tab_links t WHERE t.vault_id=? AND t.relationship_id=? AND ${sharedPeriodSql} LIMIT 1`,
               vault,
               checkShared,
             )))

@@ -66,7 +66,7 @@ import type { EntryType } from "./types";
 import { parseAmountInput } from "./money";
 import { signedEntryMinorSumSql } from "./money-sql";
 import { TabApiError, TabLinkedEntryError } from "./tabs/errors";
-import { unjoinedInvitationSql } from "./tabs/history";
+import { sharedCustomerSql, unjoinedInvitationSql } from "./tabs/history";
 import { entryRecordedAtSql, isValidEntryDate } from "./entry-date";
 import { CustomerNoteChangedError, normalizeCustomerNote } from "./customer-note";
 import { numberForAdd } from "./customer-numbers";
@@ -1258,9 +1258,8 @@ export async function appendPersonArchived(args: {
     preflightAbort: async (tx) => {
       assertExpectedMutationScope(args.vaultId, expectedAccountId);
       const r = await tx.getFirstAsync<{ archived_at: number | null; shared:number }>(
-        `SELECT archived_at,EXISTS(SELECT 1 FROM tab_links t
-           WHERE t.relationship_id=relationships.id) AS shared
-           FROM relationships WHERE id = ? AND vault_id = ?`,
+        `SELECT archived_at,${sharedCustomerSql} AS shared
+           FROM relationships r WHERE r.id = ? AND r.vault_id = ?`,
         args.relationshipId,
         args.vaultId,
       );
