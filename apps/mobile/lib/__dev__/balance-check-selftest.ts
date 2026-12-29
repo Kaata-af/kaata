@@ -170,6 +170,7 @@ async function screenTest(locale: string) {
   let hooks = modal;
   let invalidate = () => {};
   let identity = () => {};
+  let ledger = (_vault: string) => {};
   let locked = false;
   let read: typeof import("../balance-check-data").readBalanceCheck = async () =>
     ({ name: "Sample", rows: [{ currency: "AUM", minor: 1250n }] });
@@ -222,7 +223,12 @@ async function screenTest(locale: string) {
       ltrIsolate: (s: string) => s,
     },
     "../lib/i18n": { getLocale: () => locale },
-    "../lib/ledger-events": { onLedgerApplied: () => () => {} },
+    "../lib/ledger-events": {
+      onLedgerApplied: (fn: typeof ledger) => {
+        ledger = fn;
+        return () => {};
+      },
+    },
     "../lib/tabs/events": { onTabApplied: () => () => {} },
     "../lib/tokens": { radius: {}, typography: {} },
     "./FormField": { FormField: "Field", LTR_INPUT: {} },
@@ -266,6 +272,29 @@ async function screenTest(locale: string) {
   assert.equal(find("result-AUM"), undefined);
   find("input-AUM")!.props.onChangeText("0");
   assert.equal(find("result-AUM")?.props.children, c.difference + " · 12.50 mg gold");
+  // Another customer's tally arrives while the shopkeeper is still comparing.
+  find("input-AUM")!.props.onChangeText("12.5");
+  hooks = modal;
+  const cards = () => nodes(modal.render()).filter((n) => typeof n.type === "function");
+  let reads = 0;
+  read = async () => {
+    reads++;
+    return { name: "Sample", rows: [{ currency: "AUM", minor: -1300n }] };
+  };
+  ledger("another book");
+  ledger("v");
+  ledger("v");
+  assert.equal(cards().length, 1, "what was typed stays while the balance is read again");
+  await new Promise((done) => setTimeout(done, 200));
+  await settleUI();
+  assert.equal(reads, 1, "several events are one read");
+  const updated = cards()[0]!;
+  assert.equal(updated.key ?? updated.props.row?.currency, row.key ?? row.props.row?.currency);
+  hooks = card;
+  const now = nodes(card.render(() => updated.type(updated.props)));
+  const part = (id: string) => now.find((n) => n.props.testID === "balance-check-" + id);
+  assert.equal(part("input-AUM")!.props.value, "12.5");
+  assert.equal(part("result-AUM")?.props.children, c.difference + " · 0.50 mg gold");
   hooks = modal;
   const previous = closed;
   invalidate();

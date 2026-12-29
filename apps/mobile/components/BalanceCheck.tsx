@@ -149,32 +149,44 @@ export function BalanceCheck({
   }, [locked, dismiss]);
   useEffect(() => {
     let live = true;
-    const invalidate = () => {
-      live = false;
-      setResult(null);
+    let reading = 0;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    // The cards stay and keep what was typed. Only the newest read counts.
+    const read = () => {
+      timer = null;
+      const mine = ++reading;
+      void readBalanceCheck(vault, personId).then(
+        (book) => {
+          if (live && mine === reading) setResult(book);
+        },
+        () => {
+          if (live && mine === reading) setResult(null);
+        },
+      );
+    };
+    // The events name no customer, and a sync brings several at once.
+    const refresh = () => {
+      if (!live) return;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(read, 150);
     };
     const leave = () => {
-      invalidate();
+      live = false;
+      setResult(null);
       dismiss();
     };
     const stopIdentity = onAccountIdentityChanged(leave);
     const stopAccess = onLimitedAccessChanged(leave);
     const stopLedger = onLedgerApplied((id) => {
-      if (id === vault) invalidate();
+      if (id === vault) refresh();
     });
     const stopTabs = onTabApplied((e) => {
-      if (e.vaultId === vault) invalidate();
+      if (e.vaultId === vault) refresh();
     });
-    void readBalanceCheck(vault, personId).then(
-      (book) => {
-        if (live) setResult(book);
-      },
-      () => {
-        if (live) invalidate();
-      },
-    );
+    read();
     return () => {
       live = false;
+      if (timer) clearTimeout(timer);
       stopIdentity();
       stopAccess();
       stopLedger();
