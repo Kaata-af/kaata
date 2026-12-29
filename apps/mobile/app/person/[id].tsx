@@ -5242,7 +5242,9 @@ export default function PersonDetailScreen() {
 
       {comparing && activeVaultId && (
         <BalanceCheck
-          key={flowScope}
+          // LiveLinkSheet beside it has the plain key. Two neighbours with one key are
+          // mixed up when one of them goes: the comparison then stays on the screen.
+          key={`compare:${flowScope}`}
           vault={activeVaultId}
           personId={id}
           onClose={closeComparison}

@@ -433,7 +433,7 @@ function Shop({
       )}
       {inventory && allowed && task?.kind === "edit" && about && (
         <ProductForm
-          key={about.id}
+          key={"edit:" + about.id}
           inventory={inventory}
           original={about}
           start={task.start}
@@ -442,7 +442,7 @@ function Shop({
       )}
       {inventory && allowed && task?.kind === "sizes" && about && (
         <SizesSheet
-          key={about.id}
+          key={"sizes:" + about.id}
           inventory={inventory}
           product={about}
           pictureOf={pictureOf}
@@ -461,7 +461,7 @@ function Shop({
       )}
       {inventory && allowed && task?.kind === "correct" && about && (
         <CorrectSheet
-          key={about.id}
+          key={"correct:" + about.id}
           inventory={inventory}
           product={about}
           pictureOf={pictureOf}
