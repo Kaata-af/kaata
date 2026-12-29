@@ -2,5 +2,5 @@
 • Remove a customer after you took back an invitation nobody had joined.
 • A bill on account shows its day in the customer's tally, not a wrong time.
 • The question before deleting shows the amount and date in order.
-• "Compare balances" keeps what you typed while new entries arrive, and has a Close button.
+• "Compare balances" closes again and keeps what you typed while new entries arrive.
 • Home opens faster if many of your invitations are still waiting.
