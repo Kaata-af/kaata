@@ -13,12 +13,12 @@ async function main() {
   assert.ok(schema);
   sql.exec(schema);
   sql.exec(`CREATE TABLE entries(id TEXT,vault_id TEXT,deleted_at INTEGER,current_event_id TEXT);
-    CREATE TABLE event_log(target_id TEXT,vault_id TEXT,event_type TEXT,rejected_at INTEGER,event_id TEXT,server_acked_at INTEGER,payload_json TEXT);
+    CREATE TABLE event_log(target_id TEXT,vault_id TEXT,event_type TEXT,actor_account_id TEXT,rejected_at INTEGER,event_id TEXT,server_acked_at INTEGER,payload_json TEXT);
     CREATE TABLE app_meta(key TEXT PRIMARY KEY,value TEXT);
     CREATE TABLE vaults(id TEXT PRIMARY KEY,legacy_currency TEXT);
     CREATE TABLE tab_failed_ops(id TEXT,vault_id TEXT,op TEXT);
-    CREATE TABLE tab_entries(id TEXT,tab_id TEXT,voided_by_entry_id TEXT,local_action_pending INTEGER);
-    CREATE TABLE tab_links(tab_id TEXT,vault_id TEXT);`);
+    CREATE TABLE tab_entries(id TEXT,tab_id TEXT,voided_by_entry_id TEXT,local_action_pending INTEGER,kind TEXT,created_by TEXT,author_account_id TEXT,removal_state TEXT);
+    CREATE TABLE tab_links(tab_id TEXT,vault_id TEXT,role TEXT,closed_at INTEGER,recording_mode TEXT);`);
   const db = {
     runAsync: async (query: string, ...args: SQLInputValue[]) => sql.prepare(query).run(...args),
     getFirstAsync: async (query: string, ...args: SQLInputValue[]) =>
@@ -64,6 +64,8 @@ async function main() {
     byte_size: bytes.length,
     can_delete: true,
   });
+  let voiceUploads = 0;
+  let voiceId = "";
   let productServer = false;
   let productWritable = false;
   let productQueries = 0;
@@ -82,6 +84,66 @@ async function main() {
     limited = false,
     confirmed = false,
     uploads = 0;
+  const files = new Map<string, Uint8Array>();
+  class CacheFile {
+    name: string;
+    constructor(_: unknown, name: string) {
+      this.name = name;
+    }
+    get size() {
+      return files.get(this.name)?.length ?? 0;
+    }
+    get exists() {
+      return files.has(this.name);
+    }
+    get modificationTime() {
+      return [...files.keys()].indexOf(this.name);
+    }
+    bytes = async () => files.get(this.name);
+    writeSync(data: Uint8Array) {
+      files.set(this.name, data.slice());
+    }
+    delete() {
+      files.delete(this.name);
+    }
+  }
+  let gold = true,
+    locked = false,
+    role = "owner";
+  const tx = {
+    getDb: async () => db,
+    getInstallIdSync: () => "install",
+    isLimitedVault: () => limited,
+    getActiveVaultIdSyncMaybe: () => vault,
+    getSessionAccountIdSync: () => current.accountId,
+  };
+  const offline = () =>
+    compileUI("../tally-offline", {
+      "expo-file-system": {
+        File: CacheFile,
+        Paths: { cache: "cache" },
+        Directory: class {
+          exists = true;
+          create() {}
+          delete() {
+            files.clear();
+          }
+          list() {
+            return [...files.keys()].map((id) => new CacheFile(null, id));
+          }
+        },
+      },
+      "./db-tx": tx,
+      "./tally-note-policy": { readCurrentTallyNoteRole: async () => role },
+      "./vault-custom-role-policy": {
+        readCachedCustomRole: async () => null,
+        customRoleAllowsAction: () => true,
+      },
+      "./vault-roles": { canPerformAction: () => role === "owner" },
+      "./limited-access": { restrictedVisibility: () => false },
+      "./tally-media-format": require("../tally-media-format"),
+    });
+  let cache = offline();
   const api = compileUI(
     "../tally-media",
     {
@@ -110,11 +172,13 @@ async function main() {
         applyForCurrentSession: guard,
         applyForUnchangedLocalSession: guard,
       },
-      "./db-tx": {
-        getDb: async () => db,
-        getInstallIdSync: () => "install",
-        isLimitedVault: () => limited,
+      "./db-tx": tx,
+      get "./tally-offline"() {
+        return cache;
       },
+      "./pro": { hasGold: () => gold },
+      "./app-lock-privacy": { getAppLockPrivacy: () => locked },
+      "./projection": { applyEventMutex: new (require("../util/mutex").Mutex)() },
       "./util/mutex": require("../util/mutex"),
       "./transaction-store": { transactionAccess: async () => billsAllowed },
       "./tally-media-format": require("../tally-media-format"),
@@ -240,6 +304,17 @@ async function main() {
           pdfUploads++;
           return Response.json(pdfItem);
         }
+        if (url === root + "private/" + entry + "/" + voiceId) {
+          assert.equal(init.method, "PUT");
+          assert.equal(init.headers["Content-Type"], "audio/mp4");
+          voiceUploads++;
+          return Response.json({
+            ...target,
+            id: voiceId,
+            byte_size: bytes.length,
+            content_type: "audio/mp4",
+          });
+        }
         assert.equal(url, root + "private/" + entry + "/" + photo.id);
         if (!init.method)
           return storedPhoto
@@ -268,6 +343,12 @@ async function main() {
     await prepare(db, vault, entry, null);
     sql.exec("ROLLBACK");
     assert.equal(count(), 0, "a failed tally cannot leave upload bytes");
+    sql.prepare("INSERT INTO entries VALUES(?,?,NULL,NULL)").run(entry, vault);
+    sql
+      .prepare(
+        "INSERT INTO event_log(target_id,vault_id,event_type,actor_account_id) VALUES(?,?,'entry_created',?)",
+      )
+      .run(entry, vault, session.accountId);
     await prepare(db, vault, entry, null);
     assert.equal((await api.queuedTallyMedia(session, vault, [target])).length, 1);
     current = { ...session, accountId: randomUUID() };
@@ -293,7 +374,87 @@ async function main() {
     await api.retryTallyMedia(session, vault, target);
     assert.equal(uploads, 1, "a lost reply cannot duplicate the upload");
     assert.equal(count(), 0);
+    const saved = { ...target, ...photo, byte_size: bytes.length, can_delete: true };
+    const localRead = () => api.offlineTallyMedia(session, vault, target);
+    cache = offline();
+    assert.deepEqual(
+      (await localRead()).items.map((i: any) => i.id),
+      [photo.id],
+    );
+    storedPhoto = undefined;
+    preview = undefined;
+    await api.previewTallyMedia(session, vault, saved);
+    assert.deepEqual(preview, bytes, "acknowledged picture reopens offline");
+    cache.clearTallyCache();
+    storedPhoto = bytes;
+    await api.previewTallyMedia(session, vault, saved);
+    storedPhoto = undefined;
+    await api.previewTallyMedia(session, vault, saved);
+    assert.equal(files.size, 1, "an opened picture survives network loss");
+    current = { ...session, accountId: randomUUID() };
+    assert.deepEqual((await api.offlineTallyMedia(current, vault, target)).items, []);
+    await assert.rejects(localRead());
+    current = session;
+    const voice = { ...photo, id: randomUUID(), kind: "voice", content_type: "audio/mp4" };
+    const add = () => api.addTallyMedia(session, vault, target, voice);
+    gold = false;
+    await assert.rejects(add());
+    gold = true;
+    locked = true;
+    await assert.rejects(add());
+    locked = false;
+    role = "viewer";
+    await assert.rejects(add());
+    role = "owner";
+    limited = true;
+    assert.equal(await localRead(), null);
+    limited = false;
+    sql.exec("UPDATE entries SET deleted_at=1");
+    await assert.rejects(add());
+    assert.equal(await localRead(), null);
+    sql.exec("UPDATE entries SET deleted_at=NULL");
+    writable = false;
+    await add();
+    await api.flushTallyMedia();
+    await assert.rejects(
+      api.addTallyMedia(session, vault, target, { ...voice, id: randomUUID() }),
+      { status: 409 },
+    );
+    const [waiting] = await api.queuedTallyMedia(session, vault, [target]);
+    assert.equal(waiting.kind, "voice");
+    await api.previewTallyMedia(session, vault, waiting);
+    assert.deepEqual(preview, bytes);
+    voiceId = voice.id;
+    sql.exec("UPDATE tally_media_outbox SET next_at=0");
+    writable = true;
+    await api.flushTallyMedia();
+    await api.flushTallyMedia();
+    assert.equal(voiceUploads, 1, "one automatic upload when connectivity returns");
+    assert.equal(count(), 0);
+    cache = offline();
+    const savedVoice = (await localRead()).items.find((item: any) => item.id === voice.id);
+    assert.equal(savedVoice.kind, "voice");
+    await api.previewTallyMedia(session, vault, savedVoice);
+    await api.reconcileTallyCache(session, vault, target, [saved]);
+    assert.equal(files.size, 1, "remove a deleted voice note on refresh");
+    for (let i = 0; i < 55; i++)
+      cache.keepTallyFile(session.accountId, vault, { ...saved, id: randomUUID() }, bytes);
+    assert.ok(files.size * bytes.length <= 64 * 1024 * 1024);
+    assert.ok(![...files.keys()].some((key) => key.includes(saved.id)), "evict oldest first");
+    cache.clearTallyCache();
+    assert.equal(files.size, 0);
     const shared = { ...target, scope: "shared" };
+    const tab = randomUUID();
+    sql.prepare("INSERT INTO tab_links VALUES(?,?,'a',NULL,'review')").run(tab, vault);
+    sql
+      .prepare("INSERT INTO tab_entries VALUES(?,?,NULL,0,'entry','b',?,NULL)")
+      .run(entry, tab, session.accountId);
+    assert.equal((await api.offlineTallyMedia(session, vault, shared)).writable, false);
+    sql.exec("UPDATE tab_entries SET created_by='a'");
+    assert.equal((await api.offlineTallyMedia(session, vault, shared)).writable, true);
+    sql.exec("UPDATE tab_links SET closed_at=1");
+    assert.equal((await api.offlineTallyMedia(session, vault, shared)).writable, false);
+    sql.exec("UPDATE tab_links SET closed_at=NULL");
     const link = { tab_id: randomUUID() };
     const queue = await api.prepareTallyMedia([photo], session, vault, api.sharedAudience(link));
     await assert.rejects(queue(db, vault, entry, null));
@@ -412,7 +573,11 @@ async function main() {
     await api.retryTallyMedia(session, vault, product);
     assert.deepEqual(productUploads, [draft.id], "verify remote bytes before retrying a PUT");
     assert.equal(count(), 0);
-    assert.deepEqual(productCache.get(draft.id), bytes, "Confirmed uploads are ready for offline reads");
+    assert.deepEqual(
+      productCache.get(draft.id),
+      bytes,
+      "Confirmed uploads are ready for offline reads",
+    );
     await replacePhoto(db, vault, entry, randomUUID());
     assert.deepEqual((await productCatalog()).attachments, [productImage(draft.id)]);
     sql.prepare("UPDATE tally_media_outbox SET bill_mutation=NULL WHERE id=?").run(replacement.id);

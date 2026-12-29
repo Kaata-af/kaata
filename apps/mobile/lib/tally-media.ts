@@ -311,12 +311,54 @@ function principal(session: SessionSnapshot): [string, string] {
   return [getInstallIdSync(), session.accountId ?? ""];
 }
 
+const offline = () => require("./tally-offline") as typeof import("./tally-offline");
+const tally = (target: MediaTarget) => target.scope === "private" || target.scope === "shared";
+
+export async function offlineTallyMedia(
+  session: SessionSnapshot,
+  vault: string,
+  target: MediaTarget,
+) {
+  const account = session.accountId;
+  if (!tally(target) || !session.jwt || !account || isLimitedVault(vault)) return null;
+  return applyForCurrentSession(session, async () => {
+    const access = await offline().localTallyAccess(await getDb(), account, vault, target);
+    if (!access) return null;
+    return {
+      ...access,
+      items: offline()
+        .cachedTallyFiles(account, vault, target)
+        .map((f) => f.item),
+    };
+  });
+}
+
+// Only a completed, authorized query can retire previously downloaded files.
+export async function reconcileTallyCache(
+  session: SessionSnapshot,
+  vault: string,
+  target: MediaTarget,
+  items: MediaItem[],
+) {
+  if (!session.accountId || !session.jwt || !tally(target)) return;
+  await applyForCurrentSession(session, async () => {
+    for (const cached of offline().cachedTallyFiles(session.accountId!, vault, target)) {
+      if (
+        !items.some(
+          (item) => item.id === cached.item.id && item.byte_size === cached.item.byte_size,
+        )
+      )
+        cached.file.delete();
+    }
+  }).catch(() => {});
+}
+
 export async function queuedTallyMedia(
   session: SessionSnapshot,
   vault: string,
   targets: MediaTarget[],
 ): Promise<MediaItem[]> {
-  if (!targets.length || isLimitedVault(vault)) return [];
+  if (!targets.length || isLimitedVault(vault) || (session.accountId && !session.jwt)) return [];
   if (targets.some((t) => t.scope === "bill")) {
     const { transactionAccess } =
       require("./transaction-store") as typeof import("./transaction-store");
@@ -444,6 +486,10 @@ async function drain() {
       AND bill_mutation IS NULL AND (scope<>'private' OR NOT EXISTS
         (SELECT 1 FROM event_log ev WHERE ev.vault_id=m.vault_id AND ev.target_id=m.entry_id
           AND ev.event_type='entry_created' AND ev.rejected_at IS NOT NULL))
+      AND (scope<>'private' OR NOT EXISTS (SELECT 1 FROM entries e
+        WHERE e.id=m.entry_id AND e.vault_id=m.vault_id AND e.deleted_at IS NOT NULL))
+      AND (scope<>'shared' OR NOT EXISTS (SELECT 1 FROM tab_entries e
+        WHERE e.id=m.entry_id AND (e.local_action_pending=1 OR e.voided_by_entry_id IS NOT NULL)))
       ORDER BY next_at,rowid LIMIT 10`,
       ...principal(session),
       Date.now(),
@@ -472,7 +518,7 @@ async function drain() {
     for (const item of rows) {
       try {
         if (!catalog || isLimitedVault(vault)) throw new MediaError(404);
-        let productBytes: Uint8Array | undefined;
+        let confirmedBytes: Uint8Array | undefined;
         const existing = catalog.attachments.find(
           (file) => file.id === item.id && mediaTargetKey(file) === mediaTargetKey(item),
         );
@@ -493,7 +539,7 @@ async function drain() {
           for (let i = 0; i < local.length; i++) {
             if (stored[i] !== local[i]) throw new MediaError(502);
           }
-          if (item.scope === "product") productBytes = local;
+          confirmedBytes = local;
         } else {
           if (!canAddMedia(catalog, item)) throw new MediaError(404);
           // Leave a PDF queued when talking to a pre-PDF server. Never send
@@ -504,19 +550,34 @@ async function drain() {
           // also binds a pre-sign-in save to the first authorized account.
           const ready = await applyForCurrentSession(session, () =>
             db.runAsync(
-              `UPDATE tally_media_outbox SET sent=1,account_id=? WHERE id=? AND vault_id=? AND ${owned}`,
+              `UPDATE tally_media_outbox AS m SET sent=1,account_id=? WHERE id=? AND vault_id=? AND ${owned}
+                AND entry_id=? AND scope=?
+                AND (scope<>'private' OR NOT EXISTS (SELECT 1 FROM entries e WHERE e.id=m.entry_id
+                  AND e.vault_id=m.vault_id AND e.deleted_at IS NOT NULL))
+                AND (scope<>'shared' OR NOT EXISTS (SELECT 1 FROM tab_entries e WHERE e.id=m.entry_id
+                  AND (e.local_action_pending=1 OR e.voided_by_entry_id IS NOT NULL)))`,
               session.accountId!,
               item.id,
               vault,
               ...principal(session),
+              item.entry_id,
+              item.scope,
             ),
           );
-          if (!ready.changes || isLimitedVault(vault)) throw new MediaError(403);
+          if (!ready.changes) continue;
+          if (isLimitedVault(vault)) throw new MediaError(403);
           await upload(session, vault, item, bytes);
-          if (item.scope === "product") productBytes = bytes;
+          confirmedBytes = bytes;
         }
-        if (productBytes) {
-          const bytes = productBytes;
+        if (tally(item) && item.kind !== "pdf") {
+          const bytes = confirmedBytes;
+          await applyForCurrentSession(session, async () => {
+            if (!isLimitedVault(vault))
+              offline().keepTallyFile(session.accountId!, vault, item, bytes);
+          });
+        }
+        if (item.scope === "product" && confirmedBytes) {
+          const bytes = confirmedBytes;
           // Seed offline reads before dropping the acknowledged outbox bytes.
           await applyForCurrentSession(session, async () => {
             if (isLimitedVault(vault)) return;
@@ -537,12 +598,13 @@ async function drain() {
         const retry = Date.now() + Math.min(300000, 5000 * 2 ** Math.min(item.attempts, 6));
         await applyForCurrentSession(session, () =>
           db.runAsync(
-            `UPDATE tally_media_outbox SET attempts=attempts+1,next_at=?,blocked=? WHERE id=? AND vault_id=? AND ${owned}`,
+            `UPDATE tally_media_outbox SET attempts=attempts+1,next_at=?,blocked=? WHERE id=? AND vault_id=? AND ${owned} AND entry_id=?`,
             retry,
             blocked ? 1 : 0,
             item.id,
             vault,
             ...principal(session),
+            item.entry_id,
           ),
         );
         if (blocked) refresh = true;
@@ -578,7 +640,47 @@ export async function addTallyMedia(
   target: MediaTarget,
   draft: MediaDraft,
 ) {
-  await upload(session, vault, { ...target, ...draft }, await readDraft(draft));
+  const { hasGold } = require("./pro") as typeof import("./pro");
+  const { getAppLockPrivacy } =
+    require("./app-lock-privacy") as typeof import("./app-lock-privacy");
+  const { getActiveVaultIdSyncMaybe } = require("./db-tx") as typeof import("./db-tx");
+  const account = session.accountId;
+  if (!account || !session.jwt || !tally(target) || !hasGold() || getAppLockPrivacy())
+    throw new MediaError(403);
+  if (isLimitedVault(vault)) {
+    // Restricted helpers only see the live server projection.
+    await upload(session, vault, { ...target, ...draft }, await readDraft(draft));
+  } else {
+    const save = await prepareMedia([draft], session, vault);
+    const { applyEventMutex } = require("./projection") as typeof import("./projection");
+    await applyForCurrentSession(session, () =>
+      applyEventMutex.runExclusive(async () => {
+        const db = await getDb();
+        const access = await offline().localTallyAccess(db, account, vault, target);
+        if (
+          !access?.writable ||
+          getActiveVaultIdSyncMaybe() !== vault ||
+          !hasGold() ||
+          getAppLockPrivacy()
+        )
+          throw new MediaError(403);
+        const waiting = await db.getAllAsync<{ id: string }>(
+          `SELECT id FROM tally_media_outbox WHERE vault_id=? AND entry_id=? AND scope=? AND kind=? AND ${owned}`,
+          vault,
+          target.entry_id,
+          target.scope,
+          draft.kind,
+          ...principal(session),
+        );
+        const ids = new Set(waiting.map((row) => row.id));
+        for (const { item } of offline().cachedTallyFiles(account, vault, target))
+          if (item.kind === draft.kind) ids.add(item.id);
+        if (ids.size >= (draft.kind === "image" ? 4 : 1)) throw new MediaError(409);
+        await save(db, vault, target.entry_id, target.scope, null);
+      }),
+    );
+    void flushTallyMedia().catch(() => {});
+  }
   notifyTallyMedia(vault);
 }
 
@@ -614,6 +716,10 @@ export async function removeTallyMedia(session: SessionSnapshot, vault: string, 
       );
     } else throw new MediaError(401);
     await forget(session, vault, item);
+    if (tally(item) && session.accountId) {
+      for (const cached of offline().cachedTallyFiles(session.accountId, vault, item))
+        if (cached.item.id === item.id) cached.file.delete();
+    }
     if (
       item.scope === "product" &&
       session.accountId &&
@@ -629,15 +735,40 @@ export async function previewTallyMedia(
   vault: string,
   item: MediaItem,
 ): Promise<MediaDraft> {
-  const bytes = item.local
-    ? await localBytes(session, vault, item)
-    : await request(
-        session,
-        vault,
-        path(item, item.id),
-        {},
-        async (r) => new Uint8Array(await r.arrayBuffer()),
-      );
+  const reusable =
+    tally(item) &&
+    item.kind !== "pdf" &&
+    !item.local &&
+    session.accountId &&
+    session.jwt &&
+    !isLimitedVault(vault);
+  const cached = reusable
+    ? await applyForCurrentSession(session, async () => {
+        if (!(await offline().localTallyAccess(await getDb(), session.accountId!, vault, item)))
+          return;
+        return offline()
+          .cachedTallyFiles(session.accountId!, vault, item)
+          .find(
+            (f) =>
+              f.item.id === item.id &&
+              f.item.content_type === item.content_type &&
+              f.item.byte_size === item.byte_size,
+          )
+          ?.file.bytes()
+          .catch(() => undefined);
+      })
+    : undefined;
+  const bytes =
+    cached ??
+    (item.local
+      ? await localBytes(session, vault, item)
+      : await request(
+          session,
+          vault,
+          path(item, item.id),
+          {},
+          async (r) => new Uint8Array(await r.arrayBuffer()),
+        ));
   if (bytes.length !== item.byte_size || bytes.length > MAX_BYTES) throw new MediaError(502);
   if (!validKind(item) || (item.kind === "pdf" && !isTallyPdf(bytes))) throw new MediaError(415);
   const ext =
@@ -651,7 +782,10 @@ export async function previewTallyMedia(
   const file = new File(Paths.cache, "tally-preview-" + randomUUID() + "." + ext);
   try {
     await file.write(bytes);
-    await applyForUnchangedLocalSession(session, async () => {});
+    await applyForUnchangedLocalSession(session, async () => {
+      if (reusable && !cached && !isLimitedVault(vault))
+        offline().keepTallyFile(session.accountId!, vault, item, bytes);
+    });
     return { id: item.id, kind: item.kind, content_type: item.content_type, uri: file.uri };
   } catch (error) {
     if (file.exists) file.delete();

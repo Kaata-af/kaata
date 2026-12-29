@@ -295,7 +295,106 @@ async function billEditor() {
   ]);
 }
 
+async function savedTallyPage() {
+  const hooks = uiHooks();
+  const react = {
+    ...hooks.react,
+    useSyncExternalStore: (_: unknown, read: () => unknown) => read(),
+  };
+  const request = deferred<any>();
+  const session = { accountId: "me", jwt: "test" };
+  const target = { entry_id: "entry", scope: "private" };
+  const db = {
+    getAccountIdSync: () => "me",
+    getSessionAccountIdSync: () => "me",
+    getActiveVaultIdSyncMaybe: () => "book",
+    getLimitedState: () => ({ books: [] }),
+  };
+  const router = {
+    useIsFocused: () => true,
+    useRouter: () => ({}),
+    useLocalSearchParams: () => ({ id: "entry", vaultId: "book", scope: "private" }),
+  };
+  const native = {
+    Text: "Text",
+    View: "View",
+    ScrollView: "ScrollView",
+    StyleSheet: { create: (s: any) => s },
+    AppState: { addEventListener: () => ({ remove() {} }) },
+  };
+  const media = {
+    MediaError: class extends Error {},
+    mediaTargetKey: () => "private:entry",
+    onMediaChanged: () => () => {},
+    queuedTallyMedia: async () => [{ ...target, id: "waiting", kind: "voice", local: "waiting" }],
+    offlineTallyMedia: async () => ({
+      writable: true,
+      items: [{ ...target, id: "saved", kind: "image" }],
+    }),
+    queryTallyMedia: () => request.promise,
+  };
+  const catalog = compileUI("../use-tally-attachments", {
+    react,
+    "expo-router": router,
+    "react-native": native,
+    "./db-tx": db,
+    "./auth": { captureCurrentSession: async () => session },
+    "./i18n": { getLocale: () => "en" },
+    "./tally-media": media,
+    "./tally-photos": {},
+  });
+  let locked = false;
+  const { default: Page } = compileUI("../../app/entry/[id]/attachments", {
+    react,
+    "expo-router": router,
+    "react-native": native,
+    "react/jsx-runtime": { jsx, jsxs: jsx },
+    "@expo/vector-icons": { Ionicons: "Icon" },
+    "react-native-safe-area-context": { SafeAreaView: "Safe" },
+    "../../../lib/app-lock-privacy": { useAppLockPrivacy: () => locked },
+    "../../../lib/use-tally-attachments": catalog,
+    "../../../lib/tally-media": media,
+    "../../../lib/tally-media-capture": {},
+    "../../../lib/db-tx": db,
+    "../../../lib/direction": { rowDir: () => ({}), textDir: () => ({}), useIsRTL: () => false },
+    "../../../lib/colors": { colors: {} },
+    "../../../lib/tokens": { typography: {} },
+    "../../../lib/edit-text": { editText: (key: string) => key },
+    "../../../lib/i18n": { t: (key: string) => key },
+    "../../../lib/pro": { usePro: () => ({ active: true, ready: true }) },
+    "../../../lib/pro-copy": {},
+    "../../../lib/gold-checkout-intent": {},
+    "../../../components/Button": { Button: "Button" },
+    "../../../components/ConfirmDialog": { ConfirmDialog: "Confirm" },
+    "../../../components/TallyMediaPicker": { TallyMediaPicker: "Picker" },
+    "../../../components/TallyAttachment": { TallyAttachment: "File" },
+    "../../../components/SettingsScreen": { ScreenHeader: "Header" },
+  });
+  const editor = nodes(Page()).find((n) => typeof n.type === "function")!;
+  const tree = () => nodes(hooks.render(() => editor.type(editor.props)));
+  tree();
+  await settleUI();
+  assert.equal(
+    tree().filter((n) => n.type === "File").length,
+    2,
+    "both copies before the network replies",
+  );
+  assert.ok(
+    tree().some((n) => n.type === "Picker"),
+    "do not wait for a timeout",
+  );
+  request.reject(new Error("offline"));
+  await settleUI();
+  assert.ok(tree().some((n) => n.type === "Picker"));
+  assert.doesNotMatch(JSON.stringify(tree()), /sign in/i);
+  locked = true;
+  assert.ok(!tree().some((n) => n.type === "File"));
+  assert.ok(tree().find((n) => n.type === "Picker")!.props.disabled);
+  hooks.unmount();
+}
+
 async function main() {
+  await savedTallyPage();
   await billEditor();
   await picker();
   let supported = false;

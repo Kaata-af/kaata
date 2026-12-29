@@ -4619,6 +4619,7 @@ async function dropLocalTables(db: SQLite.SQLiteDatabase, keepLocalBackups?: boo
   const { clearProductPhotoCache } =
     require("./product-photo-cache") as typeof import("./product-photo-cache");
   clearProductPhotoCache();
+  (require("./tally-offline") as typeof import("./tally-offline")).clearTallyCache();
   const { clearSavedActivity } =
     require("./profile-activity-cache") as typeof import("./profile-activity-cache");
   clearSavedActivity();

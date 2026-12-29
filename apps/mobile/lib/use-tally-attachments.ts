@@ -7,6 +7,9 @@ import { getLocale } from "./i18n";
 import {
   canAddMedia,
   mediaTargetKey,
+  MediaError,
+  offlineTallyMedia,
+  reconcileTallyCache,
   onMediaChanged,
   queryTallyMedia,
   queuedTallyMedia,
@@ -33,6 +36,7 @@ type Access = {
   supportsPdf: boolean;
   session: SessionSnapshot;
   offline: boolean;
+  denied?: boolean;
 };
 
 export function targetFor(row: Row): MediaTarget {
@@ -48,7 +52,7 @@ type Catalog = ReadonlyMap<string, Access>;
 // `catalog` answers for exactly these rows. `local` is what this phone holds, there
 // before the network has answered. `latest` is the last answer for this kaata and
 // account, kept while a new one is read, so nothing on a list goes and comes back.
-export function useMediaCatalog(vault: string | null, rows: readonly Row[]) {
+export function useMediaCatalog(vault: string | null, rows: readonly Row[], editor = false) {
   const focused = useIsFocused();
   const account = useSyncExternalStore(
     onAccountIdentityChanged,
@@ -106,25 +110,48 @@ export function useMediaCatalog(vault: string | null, rows: readonly Row[]) {
       if (!active) return;
       const queued = await queuedTallyMedia(session, vault, targets);
       if (!active) return;
+      const saved =
+        editor && targets.length === 1
+          ? await offlineTallyMedia(session, vault, targets[0]).catch(() => null)
+          : null;
+      if (!active) return;
       const mine = (k: string) => queued.filter((item) => mediaTargetKey(item) === k);
       const unanswered = (target: MediaTarget): [string, Access] => {
         const k = mediaTargetKey(target);
-        return [k, { session, items: mine(k), writable: false, supportsPdf: false, offline: true }];
+        const items = mine(k);
+        for (const cached of saved?.items ?? [])
+          if (!items.some((item) => item.id === cached.id)) items.push(cached);
+        return [
+          k,
+          { session, items, writable: !!saved?.writable, supportsPdf: false, offline: true },
+        ];
       };
       setQueue({ key, data: new Map(targets.map(unanswered)) });
+      if (editor) setResult(undefined);
       const data = new Map<string, Access>();
       const answered = new Map<string, number>();
       for (let i = 0; active && i < targets.length; i += 100) {
         const batch = targets.slice(i, i + 100);
+        let denied = false;
         const catalog =
           session.jwt && session.accountId
-            ? await queryTallyMedia(session, vault, batch).catch(() => null)
+            ? await queryTallyMedia(session, vault, batch).catch((err) => {
+                denied = err instanceof MediaError && [401, 403, 404].includes(err.status);
+                return null;
+              })
             : null;
         if (!active) return;
         for (const target of batch) {
           const k = mediaTargetKey(target);
+          if (!catalog && !denied) {
+            data.set(...unanswered(target));
+            continue;
+          }
           const remote = catalog?.attachments.filter((item) => mediaTargetKey(item) === k) ?? [];
-          const local = mine(k).filter((item) => !remote.some((r) => r.id === item.id));
+          if (editor) void reconcileTallyCache(session, vault, target, remote);
+          const local = denied
+            ? []
+            : mine(k).filter((item) => !remote.some((r) => r.id === item.id));
           if (catalog && (target.scope === "private" || target.scope === "shared"))
             answered.set(target.entry_id, remote.length);
           data.set(k, {
@@ -133,6 +160,7 @@ export function useMediaCatalog(vault: string | null, rows: readonly Row[]) {
             writable: !!catalog && canAddMedia(catalog, target),
             supportsPdf: catalog?.supports_pdf === true,
             offline: !catalog,
+            denied,
           });
         }
         if (!catalog && session.jwt) {
@@ -152,7 +180,7 @@ export function useMediaCatalog(vault: string | null, rows: readonly Row[]) {
     return () => {
       active = false;
     };
-  }, [key, scope, vault, focused, serialized, revision]);
+  }, [key, scope, vault, focused, serialized, revision, editor]);
   return {
     catalog: result?.key === key ? result.data : undefined,
     local: queue?.key === key ? queue.data : undefined,

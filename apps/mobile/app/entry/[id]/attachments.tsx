@@ -9,6 +9,7 @@ import { ConfirmDialog } from "../../../components/ConfirmDialog";
 import { ScreenHeader } from "../../../components/SettingsScreen";
 import { TallyMediaPicker } from "../../../components/TallyMediaPicker";
 import { TallyAttachment } from "../../../components/TallyAttachment";
+import { useAppLockPrivacy } from "../../../lib/app-lock-privacy";
 import { colors } from "../../../lib/colors";
 import {
   getAccountIdSync,
@@ -62,11 +63,7 @@ export default function AttachmentsScreen() {
   const key = JSON.stringify([account, getAccountIdSync(), vaultId, id, scope, restricted?.policy]);
   return (
     <SafeAreaView style={styles.fill}>
-      <ScreenHeader
-        title={editText("photos")}
-        isRTL={rtl}
-        onBack={() => router.back()}
-      />
+      <ScreenHeader title={editText("photos")} isRTL={rtl} onBack={() => router.back()} />
       {valid && focused ? (
         <Editor
           key={key}
@@ -80,12 +77,12 @@ export default function AttachmentsScreen() {
 
 function Editor({ vault, target }: { vault: string; target: MediaTarget }) {
   const pro = usePro();
+  // Keep the draft owner mounted while a camera or permission prompt locks the app.
+  const locked = useAppLockPrivacy();
   const router = useRouter();
   const rtl = useIsRTL();
-  const { catalog, local: here, reload } = useMediaCatalog(vault, [target]);
-  const access = catalog?.get(mediaTargetKey(target));
-  // What this phone holds is there at once, and the network adds the rest.
-  const shown = access ?? here?.get(mediaTargetKey(target));
+  const { catalog, local: here, reload } = useMediaCatalog(vault, [target], true);
+  const access = (catalog ?? here)?.get(mediaTargetKey(target));
   const [drafts, setDrafts] = useState<MediaDraft[]>([]);
   const [working, setWorking] = useState(false);
   const [recording, setRecording] = useState(false);
@@ -102,8 +99,8 @@ function Editor({ vault, target }: { vault: string; target: MediaTarget }) {
       for (const file of remaining.current) discardDraft(file.uri);
     };
   }, []);
-  const busy = working || recording;
-  const files = shown?.items ?? [];
+  const busy = working || recording || locked;
+  const files = access?.items ?? [];
   const existing = files.filter((item) => !drafts.some((d) => d.id === item.id));
   const local = existing.some((item) => item.local);
   const blocked = existing.some((item) => item.local === "blocked");
@@ -166,13 +163,14 @@ function Editor({ vault, target }: { vault: string; target: MediaTarget }) {
           {t("share.media.audience")}
         </Text>
       </View>
-      {shown &&
+      {!locked &&
+        access &&
         existing.map((item) => (
           <TallyAttachment
             key={item.id + ":" + String(item.local)}
             item={item}
             vault={vault}
-            session={shown.session}
+            session={access.session}
             disabled={busy || !access}
             onRemove={() => setRemoving(item)}
           />
@@ -182,20 +180,33 @@ function Editor({ vault, target }: { vault: string; target: MediaTarget }) {
           {error}
         </Text>
       )}
-      {!catalog ? (
+      {!catalog && !here ? (
         <LoadingIndicator style={styles.loader} />
-      ) : !access || access.offline ? (
+      ) : catalog && (!access || access.offline) ? (
         <View style={styles.section}>
           <Text style={[styles.hint, dir]}>
-            {copy(
-              "Connect and sign in to check for files on other devices.",
-              "برای دیدن فایل‌های دستگاه‌های دیگر، به اینترنت وصل شوید و وارد حساب شوید.",
-              "د نورو وسیلو فایلونو لپاره انټرنېټ سره وصل شئ او خپل حساب ته ننوځئ.",
-            )}
+            {!access || access.denied
+              ? copy(
+                  "You can’t open these files.",
+                  "به این فایل‌ها دسترسی ندارید.",
+                  "دې فایلونو ته لاسرسی نه لرئ.",
+                )
+              : access?.session.jwt
+                ? copy(
+                    "Connect to check for other files.",
+                    "برای دیدن فایل‌های دیگر به اینترنت وصل شوید.",
+                    "د نورو فایلونو لیدلو لپاره له انټرنېټ سره وصل شئ.",
+                  )
+                : copy(
+                    "Sign in to check for other files.",
+                    "برای دیدن فایل‌های دیگر وارد حساب شوید.",
+                    "د نورو فایلونو لیدلو لپاره خپل حساب ته ننوځئ.",
+                  )}
           </Text>
           <Button label={t("common.retry")} variant="secondary" onPress={reload} disabled={busy} />
         </View>
-      ) : local ? (
+      ) : null}
+      {local && access ? (
         <View style={styles.section}>
           <Text style={[styles.hint, dir]}>
             {blocked
@@ -233,7 +244,7 @@ function Editor({ vault, target }: { vault: string; target: MediaTarget }) {
           <TallyMediaPicker
             drafts={drafts}
             onChange={setDrafts}
-            disabled={working}
+            disabled={working || locked}
             onBusyChange={setRecording}
             imageCount={existing.filter((item) => item.kind === "image").length}
             voiceCount={existing.filter((item) => item.kind === "voice").length}

@@ -3558,6 +3558,12 @@ async function markSessionEnded(ended: boolean): Promise<void> {
     } catch {
       /* A saved calendar never holds up a sign-out. */
     }
+    try {
+      const media = await import("./tally-offline");
+      media.clearTallyCache();
+    } catch {
+      /* Cache cleanup cannot prevent sign-out. */
+    }
   }
   try {
     const db = await getDb();
