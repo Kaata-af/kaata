@@ -1,0 +1,5 @@
+• Your first purchase of a product fills in its purchase cost, if you left it empty. Correct the purchase, and the cost follows.
+• The customer page stays where you scroll after saving an entry.
+• After signing out, Inventory shows your own products.
+• Type a rate on a bill for a product in another currency. It counts only for that bill.
+• If Kaata can't open its data, you can send us the reason with one tap.
