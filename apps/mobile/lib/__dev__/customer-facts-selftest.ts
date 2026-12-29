@@ -100,6 +100,12 @@ async function customerFactsTests(folder: string) {
         VALUES(?,?,?,?,?,'private','image','image/jpeg',?)`,
     )
     .run(randomUUID(), vaultId, account, installId, photo, Buffer.from("receipt"));
+  database
+    .prepare(`INSERT INTO tally_media_outbox(id,vault_id,account_id,install_id,entry_id,scope,kind,content_type,data)
+      VALUES(?,?,?,?,?,'private','voice','audio/mp4',?)`)
+    .run(randomUUID(), vaultId, other, installId, plain, Buffer.from("other account"));
+  assert.equal((await open(karim)).facts(plain).photos, 0, "do not mark another account's voice note");
+  database.prepare("DELETE FROM tally_media_outbox WHERE account_id=?").run(other);
   const { entry_id: cash } = await db.createEntryDetailed(karim, "debt", 3, "cash", { cash: true });
 
   // A product, sold on a tally.

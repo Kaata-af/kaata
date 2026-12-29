@@ -5,7 +5,7 @@
 // It only reads. Whether something may be changed is decided by
 // lib/record-view.ts, and checked once more by the function that writes.
 import { captureCurrentSession, type SessionSnapshot } from "./auth";
-import { getDb, isLimitedVault, type SQLiteTx } from "./db-tx";
+import { getDb, getInstallIdSync, isLimitedVault, type SQLiteTx } from "./db-tx";
 import { isRecurringTallyId, isTransferUndoEntry, transferUndoId } from "./entry-correction-ids";
 import {
   readCustomerEntryMoves,
@@ -109,8 +109,11 @@ async function readLocal(db: SQLiteTx, request: FactsRequest): Promise<Local> {
   );
   const queued = await db.getAllAsync<{ scope: string; id: string; photos: number }>(
     `SELECT scope,entry_id AS id,count(*) AS photos FROM tally_media_outbox
-      WHERE vault_id=? AND entry_id IN (SELECT value FROM json_each(?)) GROUP BY scope,entry_id`,
+      WHERE vault_id=? AND install_id=? AND (account_id=? OR account_id='')
+        AND entry_id IN (SELECT value FROM json_each(?)) GROUP BY scope,entry_id`,
     vaultId,
+    getInstallIdSync(),
+    accountId ?? "",
     ids,
   );
   const unsent = await db.getAllAsync<{ id: string }>(

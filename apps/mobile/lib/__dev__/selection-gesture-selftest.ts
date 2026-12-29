@@ -62,7 +62,7 @@ function loadPressability(os: "android" | "ios") {
   };
 }
 
-function rowFixture(kind: "contact" | "tally") {
+function rowFixture(kind: "contact" | "tally", photos: number | null = null) {
   const hooks = uiHooks();
   const react = { ...hooks.react, memo: (component: unknown) => component };
   const mocks = {
@@ -155,6 +155,7 @@ function rowFixture(kind: "contact" | "tally") {
       Row({
         person: row,
         entry: row,
+        facts: { ...require("../record-view").NO_FACTS, photos },
         selecting,
         selected,
         disabled,
@@ -192,6 +193,13 @@ function rowFixture(kind: "contact" | "tally") {
       disabled = true;
     },
   };
+}
+
+for (const photos of [null, 0, 1, 3]) {
+  const row = rowFixture("tally", photos).render();
+  const clips = nodes(row.children).filter((n) => n.props.name === "attach-outline");
+  assert.equal(clips.length, photos ? 1 : 0, "one quiet mark for any number of files");
+  assert.equal(row.accessibilityValue?.text?.includes("Attachments") ?? false, !!photos);
 }
 
 for (const os of ["android", "ios"] as const) {

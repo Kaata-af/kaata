@@ -314,6 +314,10 @@ export const EntryRow = memo(function EntryRow(props: {
     ? null
     : (view?.pill ?? (notSent ? "notSent" : closedPill(entry, undone)));
   const statusLabel = props.deleted ? editText("deletedHere") : pill ? pillText(pill) : null;
+  const attached = !!facts.photos && !voided && !notSent && !props.deleted && (!tab || tab.kind === "entry");
+  const spokenStatus = attached
+    ? [statusLabel, editText("attachments")].filter(Boolean).join(" · ")
+    : statusLabel;
   // The other party's new tally offers Accept and Reject even while collapsed.
   // Everything else is answered in the opened row, where it can be read first.
   const showReview =
@@ -403,7 +407,7 @@ export const EntryRow = memo(function EntryRow(props: {
               }
             : { expanded: open }
         }
-        accessibilityValue={statusLabel ? { text: statusLabel } : undefined}
+        accessibilityValue={spokenStatus ? { text: spokenStatus } : undefined}
         accessibilityHint={props.selecting ? t("selection.hint") : toggleLabel}
         accessibilityActions={[
           { name: "activate", label: props.selecting ? t("selection.start") : toggleLabel },
@@ -502,6 +506,15 @@ export const EntryRow = memo(function EntryRow(props: {
                   opened, the pill above says it in words, so the dot steps
                   aside. Screen readers get the state from the row's
                   accessibilityValue, so the dot itself stays silent. */}
+                {attached && !rowOpen ? (
+                  <Ionicons
+                    name="attach-outline"
+                    size={15}
+                    color={colors.textSubtle}
+                    accessibilityElementsHidden
+                    importantForAccessibility="no"
+                  />
+                ) : null}
                 {!rowOpen && waits ? (
                   <View
                     testID="status-dot"
