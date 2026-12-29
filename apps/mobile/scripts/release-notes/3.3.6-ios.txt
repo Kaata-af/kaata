@@ -1,0 +1,18 @@
+• Open photos and voice notes without internet, once this phone has loaded them.
+• Add photos, a PDF or a voice note to a saved entry without internet. Kaata sends them when you are connected again.
+• A paperclip shows which entries have photos, files or voice notes.
+• If a photo can't be added, Kaata says why.
+• Home puts a customer in the right place after a bill on account.
+
+• "Compare balances" closes again and keeps what you typed while new entries arrive.
+• Fixes Kaata not opening after an update from a very old version, for some books with hawalas.
+• Your first purchase of a product fills in its purchase cost, if you left it empty. Correct the purchase, and the cost follows.
+• Type a rate on a bill for a product in another currency. It counts only for that bill.
+• Hide a shared customer from your list, or bring them back, right on their page. The other side keeps everything.
+• Remove a customer after you took back an invitation nobody had joined.
+• A bill on account shows its day in the customer's tally, not a wrong time.
+• The question before deleting shows the amount and date in order.
+• The customer page stays where you scroll after saving an entry.
+• After signing out, Inventory shows your own products.
+• Home opens faster if many of your invitations are still waiting.
+• If Kaata can't open its data, you can send us the reason with one tap.
