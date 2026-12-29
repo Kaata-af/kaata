@@ -64,7 +64,8 @@ export class TransactionAccessError extends Error {}
 const stateColumns = "id,account_id,confirmed,pending,sending,problem";
 const cursorKey = (vault: string) => "book_transactions_cursor:" + vault;
 const replacementsCursorKey = (vault: string) => "book_replacements_cursor:" + vault;
-const costsCursorKey = (vault: string, owner: string) => "book_costs_cursor:" + vault + ":" + owner;
+// Replay the existing projection once on upgrade to recover stock recording times.
+const costsCursorKey = (vault: string, owner: string) => "book_costs_cursor:" + vault + ":" + owner + ":v2";
 const costVisibilityKey = (vault: string, owner: string) =>
   "book_transaction_costs:" + vault + ":" + owner;
 const stockFactorKey = (vault: string, account: string) =>

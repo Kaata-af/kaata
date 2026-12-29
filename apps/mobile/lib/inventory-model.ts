@@ -54,6 +54,7 @@ export type InventoryRecord = (
   | Exclude<InventoryInput, { kind: "adjustment" }>
   | (Extract<InventoryInput, { kind: "adjustment" }> & { undoes_adjustment_id?: string })
 ) & {
+  recorded_at_us?: number;
   id: string;
   revision: number;
   mutation_id: string;
@@ -67,6 +68,7 @@ export type Product = CatalogProduct & Pick<InventoryRow, "status" | "server"> &
   on_hand_milli: number;
 };
 export type Movement = SizeFields & {
+  recorded_at_us?: number;
   /** Latest accepted revision within this source's own feed. New offline rows have zero. */
   revision?: number;
   source_milli?: number;
@@ -187,7 +189,11 @@ export function inventoryRecord(value: unknown, allowLocal = false): InventoryRe
     r.revision < (allowLocal ? 0 : 1)
   )
     throw new Error("Invalid inventory record");
-  const key = { id: r.id, revision: r.revision, mutation_id: r.mutation_id };
+  const key = {
+    id: r.id, revision: r.revision, mutation_id: r.mutation_id,
+    ...(!allowLocal && r.kind !== "product" && Number.isSafeInteger(r.recorded_at_us) &&
+      { recorded_at_us: r.recorded_at_us }),
+  };
   if (r.kind === "product") {
     const {
       name,
@@ -413,6 +419,7 @@ export function inventoryView(
         product_id: r.product_id,
         date: r.date,
         revision: r.revision,
+        ...(r.recorded_at_us !== undefined && { recorded_at_us: r.recorded_at_us }),
         delta_milli: r.delta_milli,
         ...readSizeFields(r, r.delta_milli),
         note: r.note,
@@ -428,6 +435,7 @@ export function inventoryView(
           product_id: line.product_id,
           date: r.date,
           revision: r.revision,
+          ...(r.recorded_at_us !== undefined && { recorded_at_us: r.recorded_at_us }),
           ...readSizeFields(line, line.qty_milli),
           delta_milli: r.direction === "out" ? -line.qty_milli : line.qty_milli,
           note: "",
@@ -447,6 +455,7 @@ export function inventoryView(
         product_id: line.product_id,
         date: t.date,
         revision: t.revision,
+        ...(t.recorded_at_us !== undefined && { recorded_at_us: t.recorded_at_us }),
         ...readSizeFields(line, line.qty_milli),
         delta_milli: t.kind === "sale" ? -line.qty_milli : line.qty_milli,
         note: t.note,
@@ -473,5 +482,20 @@ export function inventoryView(
     if (!a.revision || !b.revision) return a.revision ? 1 : b.revision ? -1 : 0;
     return b.revision - a.revision;
   });
+  // Only move dated, server-timed rows within their own day. Comparing pairs
+  // by revision whenever either time is absent would be non-transitive.
+  for (let start = 0; start < movements.length;) {
+    let end = start;
+    const timed: Movement[] = [];
+    while (end < movements.length && movements[end].date === movements[start].date) {
+      const m = movements[end++];
+      if (m.recorded_at_us !== undefined) timed.push(m);
+    }
+    timed.sort((a, b) => b.recorded_at_us! - a.recorded_at_us!);
+    let next = 0;
+    for (let i = start; i < end; i++)
+      if (movements[i].recorded_at_us !== undefined) movements[i] = timed[next++];
+    start = end;
+  }
   return { products: [...catalog.values()], movements };
 }

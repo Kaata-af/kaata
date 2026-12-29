@@ -437,8 +437,14 @@ func TestInventoryCatalogAndTransactionCompatibility(t *testing.T) {
 		inventoryAdjustment: &inventoryAdjustment{ProductID: id, Note: "Physical count", DeltaMilli: 500}, Date: "2026-02-12"}}
 	adjustPath := "/adjustment/" + uuid.NewString()
 	request(403, clerk, adjustPath, &adjust)
-	request(200, owner, adjustPath, &adjust)
-	request(200, owner, adjustPath, &adjust)
+	var adjustment, retry struct {
+		Recorded int64 `json:"recorded_at_us"`
+	}
+	if json.Unmarshal(request(200, owner, adjustPath, &adjust), &adjustment) != nil ||
+		json.Unmarshal(request(200, owner, adjustPath, &adjust), &retry) != nil ||
+		adjustment.Recorded <= 0 || adjustment != retry {
+		t.Fatal("adjustment did not retain its recorded time on retry")
+	}
 	adjust.DeltaMilli = 100
 	request(409, owner, adjustPath, &adjust)
 	adjust.MutationID = uuid.NewString()
@@ -451,11 +457,12 @@ func TestInventoryCatalogAndTransactionCompatibility(t *testing.T) {
 			Kind     string `json:"kind"`
 			Revision int64  `json:"revision"`
 			Delta    int64  `json:"delta_milli"`
+			Recorded int64  `json:"recorded_at_us"`
 		} `json:"records"`
 		Permissions []string `json:"permissions"`
 	}
 	if json.Unmarshal(raw, &page) != nil || len(page.Records) != 1 || page.Records[0].Kind != "adjustment" ||
-		page.Records[0].Revision != 2 || page.Records[0].Delta != 500 ||
+		page.Records[0].Revision != 2 || page.Records[0].Delta != 500 || page.Records[0].Recorded != adjustment.Recorded ||
 		!slices.Equal(page.Permissions, []string{"inventory.read"}) {
 		t.Fatalf("bad page %s", raw)
 	}
@@ -484,9 +491,11 @@ func TestInventoryCatalogAndTransactionCompatibility(t *testing.T) {
 	setGold(t, f, owner, false)
 	write(sale, gold.ErrRequired)
 	setGold(t, f, owner, true)
-	write(sale, nil)
+	posted := write(sale, nil)
 	setGold(t, f, owner, false)
-	write(sale, nil)
+	if retried := write(sale, nil); posted.RecordedAtUS <= 0 || posted.RecordedAtUS != retried.RecordedAtUS {
+		t.Fatal("sale did not retain its recorded time on retry")
+	}
 	var hidden struct {
 		Stock map[string]int64 `json:"transaction_stock_milli"`
 	}

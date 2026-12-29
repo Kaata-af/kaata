@@ -489,7 +489,8 @@ export function inventoryCursor(session: SessionSnapshot, vault: string) {
   );
 }
 
-const adjustmentUndoRefreshKey = (vault: string) => "inventory_undo_refresh:" + vault;
+// The supported replay also fills in times omitted by older inventory clients.
+const adjustmentUndoRefreshKey = (vault: string) => "inventory_undo_refresh_v2:" + vault;
 
 /** null means a complete supported read, zero means start from the beginning. */
 export function inventoryUndoRefreshCursor(session: SessionSnapshot, vault: string): Promise<number | null> {

@@ -210,6 +210,7 @@ type inventoryInput struct {
 }
 
 type inventoryRecord struct {
+	RecordedAtUS       int64    `json:"recorded_at_us,omitempty"`
 	ID                 string   `json:"id"`
 	Kind               string   `json:"kind"`
 	Revision           int64    `json:"revision"`

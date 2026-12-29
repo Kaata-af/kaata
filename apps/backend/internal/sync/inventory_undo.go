@@ -151,11 +151,11 @@ func (s *Service) undoInventoryAdjustment(ctx context.Context, vault, account, d
 	saved.Kind, saved.UndoesAdjustmentID = "adjustment", original
 	var priorActor string
 	var undoRaw []byte
-	err = tx.QueryRow(ctx, `SELECT i.id::text,i.revision,i.mutation_id::text,COALESCE(i.account_id::text,''),i.data
+	err = tx.QueryRow(ctx, `SELECT i.id::text,i.revision,i.mutation_id::text,COALESCE(i.account_id::text,''),i.data,(extract(epoch FROM i.recorded_at)*1000000)::bigint
 	 FROM inventory_adjustment_undos u JOIN inventory_records i
 	   ON i.vault_id=u.vault_id AND i.kind='adjustment' AND i.id=u.reversal_id AND i.is_current
 	 WHERE u.vault_id=$1::uuid AND u.original_id=$2::uuid`,
-		vault, original).Scan(&saved.ID, &saved.Revision, &saved.MutationID, &priorActor, &undoRaw)
+		vault, original).Scan(&saved.ID, &saved.Revision, &saved.MutationID, &priorActor, &undoRaw, &saved.RecordedAtUS)
 	if err == nil {
 		if priorActor != account || saved.MutationID != in.MutationID {
 			return inventoryRecord{}, &adjustmentAlreadyUndone{id: saved.ID}
@@ -206,7 +206,7 @@ func (s *Service) undoInventoryAdjustment(ctx context.Context, vault, account, d
 	}
 	err = tx.QueryRow(ctx, `INSERT INTO inventory_records(vault_id,revision,base_revision,mutation_id,account_id,kind,id,data)
 	 VALUES($1::uuid,next_inventory_revision($1::uuid),0,$2::uuid,$3::uuid,'adjustment',$4::uuid,$5::jsonb)
-	 RETURNING revision`, vault, saved.MutationID, account, saved.ID, data).Scan(&saved.Revision)
+	 RETURNING revision,(extract(epoch FROM recorded_at)*1000000)::bigint`, vault, saved.MutationID, account, saved.ID, data).Scan(&saved.Revision, &saved.RecordedAtUS)
 	var conflict *pgconn.PgError
 	if errors.As(err, &conflict) && conflict.Code == "23505" {
 		return inventoryRecord{}, errInventoryConflict

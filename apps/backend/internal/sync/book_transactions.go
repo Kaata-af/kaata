@@ -65,6 +65,7 @@ type transactionInput struct {
 }
 
 type bookTransaction struct {
+	RecordedAtUS int64                `json:"recorded_at_us,omitempty"`
 	ID           string               `json:"id"`
 	Revision     int64                `json:"revision"`
 	ReplacesBill *billReplacementLink `json:"replaces_bill,omitempty"`
@@ -433,11 +434,11 @@ const transactionColumns = `id::text, revision, mutation_id::text, kind, amount_
  CASE WHEN bill IS NOT NULL THEN (
    SELECT jsonb_build_object('id', r.source_id, 'revision', r.source_revision, 'mutation_id', r.source_mutation_id)
    FROM bill_replacements r WHERE r.vault_id=book_transactions.vault_id AND r.replacement_id=book_transactions.id
- ) END`
+ ) END, (extract(epoch FROM recorded_at)*1000000)::bigint`
 
 func (v *bookTransaction) columns() []any {
 	return []any{&v.ID, &v.Revision, &v.MutationID, &v.Kind, &v.AmountMinor, &v.Currency,
-		&v.Date, &v.Category, &v.Note, &v.Deleted, &v.Stock, &v.PaymentMethod, &v.Bill, &v.ReplacesBill}
+		&v.Date, &v.Category, &v.Note, &v.Deleted, &v.Stock, &v.PaymentMethod, &v.Bill, &v.ReplacesBill, &v.RecordedAtUS}
 }
 
 func readTransactions(ctx context.Context, tx pgx.Tx, vault string, after int64, permissions []string, canReadInventory bool) (transactionPage, error) {
@@ -597,9 +598,9 @@ func saveTransaction(ctx context.Context, tx pgx.Tx, vault, account, id string, 
  vault_id,revision,id,base_revision,mutation_id,account_id,kind,amount_minor,currency,occurred_on,category,note,deleted,stock,payment_method,bill)
  VALUES ($1::uuid,(SELECT COALESCE(MAX(revision),0)+1 FROM book_transactions WHERE vault_id=$1::uuid),
  $2::uuid,$3,$4::uuid,$5::uuid,$6,$7,$8,$9::text::date,$10,$11,$12,$13::jsonb,NULLIF($14,''),$15::jsonb)
- ON CONFLICT (vault_id,mutation_id) DO NOTHING RETURNING revision`, vault, id, input.BaseRevision,
+ ON CONFLICT (vault_id,mutation_id) DO NOTHING RETURNING revision,(extract(epoch FROM recorded_at)*1000000)::bigint`, vault, id, input.BaseRevision,
 		input.MutationID, account, input.Kind, input.AmountMinor, input.Currency, input.Date,
-		input.Category, input.Note, input.Deleted, input.Stock, input.PaymentMethod, input.Bill).Scan(&saved.Revision)
+		input.Category, input.Note, input.Deleted, input.Stock, input.PaymentMethod, input.Bill).Scan(&saved.Revision, &saved.RecordedAtUS)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return bookTransaction{}, false, errTransactionConflict
 	}

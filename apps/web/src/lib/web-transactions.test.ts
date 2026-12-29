@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { after, beforeEach, test } from "node:test";
 import { clearWebSession, getWebSession, WebApiError } from "./web-auth";
 import { mergeFeed } from "./web-feeds";
-import { inventoryChange, readInventory } from "./web-inventory";
+import { inventoryChange, readInventory, saveInventory } from "./web-inventory";
 import { cashDayId, inventoryView } from "./mobile-domain";
 import { readAdjustmentUndoState, undoInventoryAdjustment } from "./web-inventory-undo";
 import { editWebBill, prepareWebBillEdit } from "./web-bill-edit";
@@ -286,6 +286,25 @@ test("bill corrections preserve the number and sign only the change to its balan
   assert.ok(saved.ok && saved.state === "saved");
   conflict = true;
   assert.deepEqual(await editWebBill(place, fullyPaid, fullyPaidEdit), { ok: false, reason: "changed" });
+});
+
+test("stock times survive both feeds and acknowledgments without entering writes", async () => {
+  const adjustment = { kind: "adjustment" as const, product_id: stock[0].product_id,
+    date: initial.date, note: "count", delta_milli: 2000 };
+  const id = crypto.randomUUID();
+  const change = inventoryChange(adjustment, id, 0);
+  const row = { ...adjustment, id, mutation_id: change.mutation_id, revision: 2, recorded_at_us: 1100 };
+  globalThis.fetch = async () => Response.json(row);
+  const saved = await saveInventory(context(), change);
+  assert.equal(saved.recorded_at_us, 1100);
+  assert.ok(!("recorded_at_us" in inventoryChange(saved, id, 2)));
+  globalThis.fetch = async () => Response.json({ records: [row], has_more: false, permissions: [] });
+  assert.equal((await readInventory(context(), 0)).rows[0].recorded_at_us, 1100);
+  globalThis.fetch = async () => Response.json({ can_access_transactions: true, permissions: [],
+    transactions: [{ ...initial, stock, recorded_at_us: 1101 }], has_more: false });
+  const sale = (await readTransactions(context(), 0)).rows[0];
+  assert.equal(sale.recorded_at_us, 1101);
+  assert.ok(!("recorded_at_us" in transactionChange(sale, sale)));
 });
 
 test("stock undo confirms an opposite adjustment and reuses its identity after a lost reply", async () => {

@@ -46,6 +46,7 @@ export type BillPosting = {
 };
 
 export type TransactionRecord = TransactionInput & {
+  recorded_at_us?: number;
   id: string;
   revision: number;
   mutation_id: string;
@@ -292,6 +293,8 @@ export function transactionRecord(value: unknown, allowLocal = false): Transacti
     id: row.id,
     mutation_id: row.mutation_id,
     revision: row.revision,
+    ...(!allowLocal && row.stock?.length && Number.isSafeInteger(row.recorded_at_us) &&
+      { recorded_at_us: row.recorded_at_us }),
     deleted: row.deleted,
     ...(link && { replaces_bill: { id: link.id, revision: link.revision, mutation_id: link.mutation_id } }),
   };
@@ -367,7 +370,8 @@ export function mergeTransaction(
       remote.revision === confirmed.revision &&
       remote.mutation_id === confirmed.mutation_id &&
       remote.deleted === confirmed.deleted &&
-      (!sameFields(confirmed, remote) || (!confirmed.replaces_bill && !!remote.replaces_bill)) &&
+      (!sameFields(confirmed, remote) || (!confirmed.replaces_bill && !!remote.replaces_bill) ||
+        (confirmed.recorded_at_us === undefined && remote.recorded_at_us !== undefined)) &&
       sameFields(confirmed, remote, false)
     ) return { ...state, confirmed: remote };
     return state;
