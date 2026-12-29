@@ -30,6 +30,11 @@ export const LANDING_CHANGES: readonly LandingChange[] = [
     pages: ["/hawala"],
     what: "The main button takes iPhones to the App Store, no longer to Kaata web",
   },
+  {
+    at: "2026-12-29 14:25",
+    pages: [],
+    what: "Visitors can compare Free and Gold and find all official Kaata links",
+  },
 ];
 
 export const changeTime = (change: LandingChange) =>
