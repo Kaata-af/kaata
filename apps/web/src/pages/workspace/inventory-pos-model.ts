@@ -19,6 +19,7 @@ import {
   type Product,
   type TransactionInput,
 } from "../../lib/mobile-domain";
+import { parsePrice } from "../../lib/mobile-stock";
 import { catalogPriceText } from "../../../../mobile/lib/exchange-rate";
 import { isTransferAccount } from "../../lib/web-transfer";
 import type { WebLedger, WebPerson } from "../../lib/web-ledger";
@@ -79,7 +80,8 @@ export function readPOSCart(
       saved.items.length > 0 &&
       saved.items.length <= BILL_ITEM_LIMIT &&
       saved.items.every((line) =>
-        [line.productId, line.name, line.quantity, line.price].every(text),
+        (text(line.productId) || (line.productId === undefined && !line.catalog && !line.size_id)) &&
+        [line.name, line.quantity, line.price].every(text),
       ) &&
       text(saved.discount) &&
       (saved.paid === null || text(saved.paid))
@@ -89,6 +91,47 @@ export function readPOSCart(
     /* Start with an empty cart. */
   }
   return empty;
+}
+
+export type UnlistedLine = {
+  name: string;
+  quantity: string;
+  price: string;
+  currency: string;
+  size?: string;
+  cost?: string;
+  costCurrency?: string;
+};
+
+// A handwritten size is part of the printed description. Only inventory
+// products have size IDs and conversion factors. Both counters use this form.
+export function addUnlistedLine<T extends BillDraft & { splitPayment?: boolean }>(
+  draft: T,
+  input: UnlistedLine,
+  currencies: readonly string[],
+): { draft: T; key: number } | {
+  error: "limit" | "splitUnavailable" | "invalidCurrency" | "invalidItem" | "invalidQuantity" | "invalidPrice" | "invalidCost";
+} {
+  if (draft.splitPayment) return { error: "splitUnavailable" };
+  if (draft.items.length >= BILL_ITEM_LIMIT) return { error: "limit" };
+  const { currency, quantity, price } = input;
+  if (!currencies.includes(currency) || isMetal(currency) ||
+      (draft.items.length && currency !== draft.currency)) return { error: "invalidCurrency" };
+  const size = input.size?.trim();
+  const name = input.name.trim() + (size ? " (" + size + ")" : "");
+  if (!input.name.trim() || Array.from(name).length > 100 || /[\u0000\uD800-\uDFFF]/u.test(name))
+    return { error: "invalidItem" };
+  if (!parseQuantity(quantity)) return { error: "invalidQuantity" };
+  // Without a price the bill asks for it, like for a product that has none.
+  if (price.trim() && !parsePrice(price)) return { error: "invalidPrice" };
+  const cost = input.cost?.trim();
+  const costCurrency = input.costCurrency ?? currency;
+  if (cost && (parsePrice(cost) === null || !currencies.includes(costCurrency) || isMetal(costCurrency)))
+    return { error: "invalidCost" };
+  const key = 1 + Math.max(0, ...draft.items.map((line) => line.key));
+  const started = changePOSCurrency(draft, currency);
+  const line = { key, name, quantity, price, ...(cost && { cost, costCurrency }) };
+  return { draft: { ...draft, ...started, items: [...started.items, line] }, key };
 }
 
 export function sellable(product: Product) {
@@ -143,8 +186,9 @@ export function preparePOS(
 ): { input: TransactionInput } | { error: BillProblem | "productChanged"; line?: number } {
   if (!currencies.includes(draft.currency)) return { error: "invalidCurrency" } as const;
   if (
-    draft.items.some(({ productId, size_id, size_factor }) => {
-      const product = productId ? products.get(productId) : undefined;
+    draft.items.some(({ productId, size_id, size_factor, catalog, catalogCost }) => {
+      if (productId === undefined) return !!(size_id || size_factor || catalog || catalogCost);
+      const product = products.get(productId);
       return (
         !product ||
         !sellable(product) ||
@@ -155,7 +199,7 @@ export function preparePOS(
   )
     return { error: "productChanged" } as const;
   const broken = draft.items.findIndex(
-    (line) => !wholePieces(products.get(line.productId!), line.quantity, line.size_id),
+    (line) => line.productId && !wholePieces(products.get(line.productId), line.quantity, line.size_id),
   );
   if (broken >= 0) return { error: "invalidItem", line: broken + 1 };
   const customer = people.find(

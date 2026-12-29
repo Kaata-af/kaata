@@ -72,6 +72,7 @@ export {
   readBillLine,
   setBillRate,
   startBill,
+  typeCost,
   type BillDraft,
   type BillProblem,
   type BillRow,
@@ -81,7 +82,7 @@ export { toAsciiDigits } from "../../../mobile/lib/digits";
 export { catalogPriceMinor, parseExchangeRate } from "../../../mobile/lib/exchange-rate";
 export { sameProductCode, soughtProduct } from "../../../mobile/lib/product-barcode";
 export * from "../../../mobile/lib/inventory-units";
-export { productSearch, projectedStock, stockProblem } from "../../../mobile/lib/inventory-view";
+export { productNameKey, productSearch, projectedStock, stockProblem } from "../../../mobile/lib/inventory-view";
 export {
   cashCurrency,
   cashDayId,

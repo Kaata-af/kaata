@@ -31,6 +31,7 @@ import {
   type WebOperation,
 } from "./web-operations";
 import { applyLedgerChanges, type LedgerChange } from "./web-projection";
+import type { Transaction } from "./web-transactions";
 import { nextWebCustomerNumber, webCustomerNumbersAvailable } from "./web-customer-numbers";
 import {
   canonicalGroupIds,
@@ -1251,7 +1252,7 @@ async function sendRecords(
     await keepSaved(session, { ...item, records });
   } catch (error) {
     failures.set(item.id, error);
-    const verdict = judgeRecords(error, tried, forms.has(item.id));
+    const verdict = judgeRecords(error, tried, forms.has(item.id), item.op as RecordsOperation);
     if (resigned && verdict.do === "refuse" && error instanceof WebLedgerError) {
       // The customer no longer takes this sale. It may have arrived before that.
       const latest = await getWebLedger(item.vault).catch(() => undefined);
@@ -1543,14 +1544,28 @@ const RECORD_REFUSAL =
 /** Conflicts are about the record as it was. The same work does not fit it. */
 export const recordConflict = (reason: string | undefined) => /_conflict$/.test(reason ?? "");
 
+/** Whether a sale was refused for a field that this server doesn't know. During a deployment
+ *  an older one can still answer. A newer one says what it knows. */
+const beyondServer = ({ feed, changes }: RecordsOperation, knows: Record<string, unknown> = {}) =>
+  feed === "sales" &&
+  changes.some(({ record }) =>
+    (record as Transaction).bill?.items.some(
+      (item) =>
+        (item.unit_cost_minor !== undefined && !knows.supports_bill_costs) ||
+        (item.price_quote && !knows.supports_bill_quotes),
+    ),
+  );
+
 // The same table for sales, stock and the cash book. Here a second request is
 // always safe, and the server says when an earlier one was saved.
-function judgeRecords(error: unknown, tried: boolean, form: boolean): Verdict {
+function judgeRecords(error: unknown, tried: boolean, form: boolean, op: RecordsOperation): Verdict {
   const verdict = judge(error, tried);
   if (error instanceof WebApiError) {
     const { code, status, details } = error;
     const saved = Number(details?.saved_revision);
     if (status === 409 && saved > 0) return { do: "saved", revision: saved };
+    if (code === "invalid_transaction" && beyondServer(op, details))
+      return { do: "hold", reason: "server_older" };
     if (RECORD_REFUSAL.test(code)) {
       // Written on an older page that dropped the size of a product.
       const lost = error.reason === "size_conflict";

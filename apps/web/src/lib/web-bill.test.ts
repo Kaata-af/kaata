@@ -61,7 +61,7 @@ function ledger(entries: WebEntry[] = []): WebLedger {
 test("private bills preserve independent currencies, both dates, and customer-facing entry notes", () => {
   const bill = buildWebBill(
     ledger([
-      entry("afn"),
+      Object.assign(entry("afn"), { bill: { items: [{ unit_cost_minor: 987654321 }] } }),
       entry("usd", { currency: "USD", type: "payment", amount_afn: "0.21", settled_at: null }),
       entry("deleted", { is_deleted: true, note: "Deleted note" }),
       entry("disputed", { disputed_at: 30, note: "Disputed note" }),
@@ -96,7 +96,7 @@ test("private bills preserve independent currencies, both dates, and customer-fa
   const body = JSON.stringify(bill);
   assert.doesNotMatch(
     body,
-    /private-|Private staff note|Deleted note|Disputed note|Other customer|93700123456/,
+    /unit_cost_minor|987654321|private-|Private staff note|Deleted note|Disputed note|Other customer|93700123456/,
   );
   assert.deepEqual(parseSharedLedger(JSON.parse(body)), bill);
 });

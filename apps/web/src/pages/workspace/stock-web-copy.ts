@@ -16,6 +16,8 @@ const words = {
     "For “Sell without a product”, the whole bill has to be in one currency.",
     "د «بې توکي پلور» لپاره باید ټول بل په یوه اسعار وي.",
   ],
+  // What was typed in the search and isn't among the products.
+  sellTyped: ["فروش «{name}»", "Sell “{name}”", "د «{name}» پلور"],
   chooseSize: ["واحد {name} را انتخاب کنید.", "Choose the size of {name}.", "د {name} واحد وټاکئ."],
   metalElsewhere: [
     "اگر آن را به افغانی یا به حساب مشتری می‌فروشید، در روزنامچه یا در حساب مشتری بنویسید.",
@@ -57,6 +59,9 @@ export const stockWebCopy: Record<Lang, Copy> = {
   ps: language(2),
 };
 
+const named = (key: "chooseSize" | "sellTyped") => (lang: Lang, name: string) =>
+  stockWebCopy[lang][key].replace("{name}", () => nameInLine(name, lang !== "en"));
 /** Which size of a scanned product goes on the bill. */
-export const chooseSizeText = (lang: Lang, name: string) =>
-  stockWebCopy[lang].chooseSize.replace("{name}", () => nameInLine(name, lang !== "en"));
+export const chooseSizeText = named("chooseSize");
+/** What was searched for goes on the bill, although it isn't among the products. */
+export const sellTypedText = named("sellTyped");

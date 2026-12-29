@@ -309,7 +309,7 @@ function Workspace({ id }: { id: string }) {
               {copy(
                 "The currency changed. Check with the owner before entering this tally again.",
                 "واحد پول تغییر کرد. پیش از ثبت دوباره، با صاحب کاتا بررسی کنید.",
-                "د پیسو واحد بدل شو. تر بیا ثبت مخکې د کاتا له خاوند سره یې وګورئ.",
+                "د پیسو واحد بدل شو. تر بیا ثبت مخکې د کاټه له خاوند سره یې وګورئ.",
               )}
             </Text>
             <Button

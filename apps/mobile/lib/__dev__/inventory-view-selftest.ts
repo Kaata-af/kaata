@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { inventoryBase, mergeInventory } from "../inventory-state";
 import { sameTradeProduct } from "../inventory-trade";
 import { inventoryView, stockSource, type Product } from "../inventory-model";
 import { stockMovementSource } from "../ledger-source";
@@ -166,6 +167,24 @@ for (const reverse of [false, true]) {
     "last", "first", "waiting", "buy", "bill", "yesterday", tea.id,
   ]);
 }
+// Revisions come from separate clocks. Unknown times retain their legacy slots.
+const legacyLink = { ...firstLink, stock: [line] };
+const timedLink = { ...legacyLink, recorded_at_us: 1001 };
+assert.deepEqual(mergeInventory(inventoryBase(legacyLink), timedLink).confirmed, timedLink);
+assert.equal(mergeInventory({ ...inventoryBase(null), pending: { ...legacyLink, revision: 0 } },
+  timedLink).pending, null, "read-only time cannot make an acknowledgment conflict");
+const timed = inventoryView([
+  tea,
+  { ...firstLink, stock: [line], recorded_at_us: 1001 },
+  { ...lastLink, stock: [line] },
+], [
+  { ...sale, recorded_at_us: 1002 }, { ...laterBuy, recorded_at_us: 1000 },
+  { ...sale, id: "earlier", date: "2026-12-16", recorded_at_us: 5000 },
+]);
+assert.deepEqual(timed.movements.map(m => m.id), ["last", "bill", "first", "buy", "earlier", tea.id]);
+assert.equal(timed.products[0].on_hand_milli,
+  inventoryView([tea, { ...firstLink, stock: [line] }, { ...lastLink, stock: [line] }],
+    [sale, laterBuy, { ...sale, id: "earlier" }]).products[0].on_hand_milli);
 const historical = inventoryView(
   [{ ...tea, price_minor: 800 }],
   [{ ...sale, currency: "USD" }],

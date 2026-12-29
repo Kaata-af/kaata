@@ -168,7 +168,7 @@ export const cashCopy: Record<LocaleCode, typeof en> = {
     exchangeSwap: "اسعار سره بدل کړئ",
     exchangeHelp: "تبادله شوې اندازې ولیکئ. د دواړو اسعارو نغدي حسابونه د تبادلې په نېټه بدلېږي.",
     exchangeInvalid: "یوه مثبته اندازه تر دوو اعشاري رقمونو پورې ولیکئ.",
-    exchangeCurrencies: "د تبادلې ثبتولو لپاره د کاټا په امستنو کې لږ تر لږه دوه اسعار فعال کړئ.",
+    exchangeCurrencies: "د تبادلې ثبتولو لپاره د کاټه په امستنو کې لږ تر لږه دوه اسعار فعال کړئ.",
     exchangeVoid: "د تبادلې ړنګول",
     exchangeVoidConfirm: "د دې تبادلې دواړه برخې په نغدي کتاب کې بېرته وګرځول شي؟",
     records: "ثبتونه",

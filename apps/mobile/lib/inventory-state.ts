@@ -61,6 +61,10 @@ export function visibleInventory(state: InventoryState, owner: string): Inventor
 export function mergeInventory(state: InventoryState, remote: InventoryRecord): InventoryState {
   const { confirmed, pending, sending } = state;
   if (confirmed && confirmed.revision >= remote.revision) {
+    const addTime = confirmed.revision === remote.revision && confirmed.id === remote.id &&
+      confirmed.mutation_id === remote.mutation_id && confirmed.recorded_at_us === undefined &&
+      remote.recorded_at_us !== undefined;
+    const timing = addTime ? { recorded_at_us: remote.recorded_at_us } : {};
     // Older clients kept the immutable adjustment but discarded this link.
     if (confirmed.kind === "adjustment" && remote.kind === "adjustment" &&
         confirmed.revision === remote.revision && confirmed.id === remote.id &&
@@ -68,14 +72,14 @@ export function mergeInventory(state: InventoryState, remote: InventoryRecord): 
         remote.undoes_adjustment_id && confirmed.product_id === remote.product_id &&
         confirmed.delta_milli === remote.delta_milli && confirmed.date === remote.date &&
         confirmed.note === remote.note) {
-      return { ...state, confirmed: { ...confirmed, undoes_adjustment_id: remote.undoes_adjustment_id } };
+      return { ...state, confirmed: { ...confirmed, ...timing, undoes_adjustment_id: remote.undoes_adjustment_id } };
     }
-    return state;
+    return addTime ? { ...state, confirmed: { ...confirmed, ...timing } } : state;
   }
   if (!pending || ("voided" in remote && remote.voided)) return inventoryBase(remote);
   const matches = (record: InventoryRecord) =>
     record.mutation_id === remote.mutation_id &&
-    JSON.stringify({ ...record, revision: remote.revision }) === JSON.stringify(remote);
+    JSON.stringify({ ...record, revision: remote.revision }) === JSON.stringify({ ...remote, recorded_at_us: undefined });
   if (matches(pending)) return inventoryBase(remote);
   if (sending && matches(sending)) {
     return {

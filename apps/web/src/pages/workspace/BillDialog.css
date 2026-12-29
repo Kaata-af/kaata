@@ -6,6 +6,8 @@
 }
 .bill-line-name {
   flex: 1;
+  /* Not its own 20 letters, which push a long price off a small phone. */
+  width: 100%;
   min-width: 0;
   min-height: 36px;
   padding: 6px 10px;

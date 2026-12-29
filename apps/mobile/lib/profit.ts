@@ -1,5 +1,5 @@
 import type { StockLine } from "./inventory-model";
-import { CostRemainder, saleCost, type CostCatalog } from "./sale-cost";
+import { CostRemainder, handwrittenCosts, saleCost, type CostBill, type CostCatalog } from "./sale-cost";
 
 /** One record of the books. A hawala's commission is income with its ID. */
 export type ProfitRow = {
@@ -7,6 +7,7 @@ export type ProfitRow = {
   currency: string;
   amount_minor: number;
   stock?: readonly StockLine[];
+  bill?: CostBill;
   hawalaId?: string;
 };
 
@@ -45,9 +46,13 @@ export function profitOf(
     else if (row.kind === "purchase") total[row.stock?.length ? "stocked" : "purchases"] += amount;
     else {
       total.sales += amount;
-      if (!row.stock?.length) continue;
-      // Leave the bill out: its typed lines have no cost of their own, like a
-      // sale without products, but its products still do.
+      // Blank handwritten costs keep their previous treatment. An unknown
+      // inventory cost still excludes the entire sale, including typed goods.
+      const typed = handwrittenCosts(row.bill);
+      if (!row.stock?.length) {
+        total.cost += typed;
+        continue;
+      }
       const { cost, estimated } = saleCost(
         { currency: row.currency, stock: row.stock },
         catalog,
@@ -63,7 +68,7 @@ export function profitOf(
           else if (product.currency !== row.currency) total.needsRate = true;
         }
       } else {
-        total.cost += cost;
+        total.cost += cost + typed;
         total.estimated ||= estimated;
       }
     }

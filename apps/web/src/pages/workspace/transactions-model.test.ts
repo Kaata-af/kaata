@@ -166,6 +166,11 @@ test("a bill with typed lines still takes off the cost of its products", () => {
   };
   const mixed = row({ amount_minor: 800_00, bill, stock: [line(cable, 1_000, 350_00)] });
   assert.equal(profitOf([mixed]).profit, 450_00n);
+  const costed = { ...mixed, bill: { ...bill, items: [
+    { ...bill.items[0], unit_cost_minor: 235_67 }, bill.items[1],
+  ] } };
+  assert.equal(profitOf([costed]).profit, 214_33n);
+  assert.doesNotMatch(transactionCSV([costed], "en"), /unit_cost_minor|23567|235\.67/);
 });
 
 test("without stock the profit is what came in minus what went out", () => {

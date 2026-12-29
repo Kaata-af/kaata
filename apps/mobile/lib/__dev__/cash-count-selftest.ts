@@ -444,6 +444,21 @@ async function checkPage(locale: keyof typeof cashCopy) {
   const search = (query: string) => {
     const field = header().find((n) => n.type === "TextInput")!.props;
     assert.equal(field.accessibilityLabel, c.search);
+    assert.equal(field.rejectResponderTermination, false, "the list may take a swipe from Search");
+    assert.notEqual(field.showSoftInputOnFocus, false, "a tap still asks for the keyboard");
+    assert.notEqual(field.inputMode, "none");
+    assert.notEqual(field.editable, false);
+    const shield = () => header().find((n) => n.props.testID === "cash-search-tap");
+    const tap = shield()!.props;
+    assert.equal(tap.onPressIn, undefined, "a touch that turns into a drag must not focus");
+    let focused = false;
+    field.ref.current = { focus: () => { focused = true; } };
+    tap.onPress();
+    assert.ok(focused, "one completed tap focuses the real input immediately");
+    field.onFocus();
+    view(book);
+    assert.equal(shield(), undefined, "leave cursor positioning to the focused input");
+    field.onBlur();
     field.onChangeText(query);
     view(book);
     return ids();

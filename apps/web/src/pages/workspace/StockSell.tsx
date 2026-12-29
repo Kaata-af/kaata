@@ -39,8 +39,16 @@ import { ListFooter, SearchField } from "./ListToolbar";
 import { money, numberText } from "./model";
 import { ReportLoading } from "./ReportControls";
 import { sameCode } from "./stock-draft";
-import { addToSale, sellAmount, typeQuantity, type WebSale } from "./stock-sale";
-import { chooseSizeText, stockWebCopy } from "./stock-web-copy";
+import {
+  addToSale,
+  hasProduct,
+  searchGoods,
+  sellAmount,
+  sellTyped,
+  typeQuantity,
+  type WebSale,
+} from "./stock-sale";
+import { chooseSizeText, sellTypedText, stockWebCopy } from "./stock-web-copy";
 import { StockBill, StockBillSheet, type LineShown } from "./StockBill";
 import { StockEditor, type StockTask } from "./StockEditor";
 import type { StockPageProps } from "./StockPage";
@@ -226,6 +234,8 @@ function Selling({
   });
   const { sale: bill, currencies } = sale;
   const [query, setQuery] = useState("");
+  // Something the shop doesn't keep can still be sold. A code is no name for a customer.
+  const { name: typed } = soughtProduct(query);
   const [quantity, setQuantity] = useState("1");
   const [issue, setIssue] = useState("");
   const [category, setCategory] = useState("");
@@ -247,14 +257,7 @@ function Selling({
     [goods, lang],
   );
   const inside = categories.includes(category) ? category : "";
-  const matches = useMemo(
-    () =>
-      productSearch(
-        inside ? goods.filter((product) => product.category.trim() === inside) : goods,
-        query,
-      ),
-    [goods, inside, query],
-  );
+  const matches = useMemo(() => searchGoods(goods, inside, query), [goods, inside, query]);
   // What the shop does have but can't put on a bill. Without it, somebody would read that
   // it is missing and add it a second time.
   const elsewhere = useMemo(() => {
@@ -273,6 +276,7 @@ function Selling({
   // A scanner types into the search field, so have it ready at a real keyboard.
   const search = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLUListElement>(null);
+  const typedButton = useRef<HTMLButtonElement>(null);
   const searchField = () => search.current?.querySelector("input");
   useEffect(() => {
     if (window.matchMedia("(hover: hover)").matches) searchField()?.focus({ preventScroll: true });
@@ -345,13 +349,24 @@ function Selling({
     if (narrow) setSheet(true);
   }, [handed]);
 
-  function addAmountLine() {
-    if (resting || !canBill) return;
-    const next = sellAmount(bill, currencies, lang);
-    if ("problem" in next) return setIssue(next.problem);
+  /** A line without a product. The bill asks for what is missing in it. */
+  function addLine(next: ReturnType<typeof sellAmount>): boolean {
+    if (resting || !canBill) return false;
+    if ("problem" in next) {
+      setIssue(next.problem);
+      return false;
+    }
     sale.update(next.sale);
+    setIssue("");
     setLine({ key: next.key, ask: true });
     if (narrow) setSheet(true);
+    return true;
+  }
+  const addAmountLine = () => void addLine(sellAmount(bill, currencies, lang));
+  function addTyped(name: string) {
+    if (!addLine(sellTyped(bill, name, narrow ? "1" : quantity, currencies, lang))) return;
+    setQuery("");
+    setQuantity("1");
   }
   function focusSize(id: string) {
     window.setTimeout(() =>
@@ -426,7 +441,7 @@ function Selling({
   const newProduct = adding && (
     <button
       type="button"
-      className="workspace-button primary"
+      className={typed ? "workspace-button" : "workspace-button primary"}
       disabled={!canManage && !locked.manage}
       onClick={() =>
         locked.manage ? gold() : setTask({ kind: "add", ...soughtProduct(query.trim()) })
@@ -434,6 +449,17 @@ function Selling({
     >
       <Icon name="plus" />
       {c.addProduct}
+    </button>
+  );
+  const typedOnly = typed && !hasProduct(products, typed) && (
+    <button
+      ref={typedButton}
+      type="button"
+      className={`workspace-button pos-typed${elsewhere.length || shown.length ? "" : " primary"}`}
+      disabled={!canBill || resting || full}
+      onClick={() => addTyped(typed)}
+    >
+      {sellTypedText(lang, typed)}
     </button>
   );
   const amountOnly = (
@@ -594,7 +620,9 @@ function Selling({
                   onKeyDown={(event) => {
                     if (event.nativeEvent.isComposing || event.ctrlKey || event.metaKey) return;
                     if (event.key === "ArrowDown" && !narrow) {
-                      const first = list.current?.querySelector<HTMLElement>(".stock-sizes button");
+                      const first =
+                        list.current?.querySelector<HTMLElement>(".stock-sizes button") ??
+                        typedButton.current;
                       if (first) event.preventDefault();
                       first?.focus();
                     }
@@ -706,8 +734,9 @@ function Selling({
                     }
                     body=""
                   >
+                    {typedOnly}
                     {newProduct}
-                    {narrow && amountOnly}
+                    {narrow && !typed && amountOnly}
                   </Empty>
                 )}
                 {matches.length > shown.length && (
@@ -718,6 +747,7 @@ function Selling({
                   />
                 )}
               </div>
+              {(shown.length > 0 || elsewhere.length > 0) && typedOnly}
               {narrow
                 ? shown.length > 0 && amountOnly
                 : shown.length > 0 && (

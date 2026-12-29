@@ -3,7 +3,7 @@ import { applyForCurrentSession, captureCurrentSession, type SessionSnapshot } f
 import { getDb, isLimitedVault } from "./db-tx";
 import { hasGold } from "./pro";
 import { beginTransactionCheck, setTransactionAccess } from "./transaction-access";
-import { transactionRecord, transactionUUID, type TransactionRecord } from "./transaction-model";
+import { withoutBillQuotes, transactionRecord, transactionUUID, type TransactionRecord } from "./transaction-model";
 import { inventoryRecord, type InventoryRecord } from "./inventory-model";
 import {
   inventoryCursor,
@@ -43,6 +43,8 @@ export class ResponseError extends Error {
     readonly reversalId?: string,
     readonly replacementId?: string,
     readonly sourceId?: string,
+    /** The server knows the buying price of a typed line, so the refusal isn't about that. */
+    readonly knowsBillCosts?: boolean,
   ) {
     super("Transaction request failed");
   }
@@ -90,7 +92,8 @@ async function request(
       const reason = await response.json().catch(() => null);
       // Version conflicts are never a verdict on the queued mutation.
       if (reason?.error_code === "book_changed") throw new Error("book_changed");
-      throw new ResponseError(response.status, reason?.error_code, reason?.reversal_id, reason?.replacement_id, reason?.source_id);
+      throw new ResponseError(response.status, reason?.error_code, reason?.reversal_id, reason?.replacement_id, reason?.source_id,
+        reason?.supports_bill_costs === true);
     }
     return await response.json();
   } finally {
@@ -214,6 +217,8 @@ async function pull(session: SessionSnapshot, vault: string) {
         supportsHawalas: page.supports_hawalas === true,
         supportsLinks: page.supports_bill_links === true,
         supportsReplacements: replacements,
+        supportsBillCosts: page.supports_bill_costs === true,
+        supportsQuotes: page.supports_bill_quotes === true,
         supportsDetails: page.supports_bill_details === true,
         supportsCosts: page.supports_stock_costs === true,
       };
@@ -383,6 +388,7 @@ async function exchange(vault: string, includeCash: boolean, includeInventory: b
       access.supportsDetails,
       access.supportsCosts,
       access.supportsReplacements,
+      access.supportsBillCosts,
     );
     if (!next) break;
     if (next === "blocked") continue;
@@ -396,6 +402,7 @@ async function exchange(vault: string, includeCash: boolean, includeInventory: b
       continue;
     }
     try {
+      if (fields.bill && !access.supportsQuotes) fields.bill = withoutBillQuotes(fields.bill);
       const transaction = { ...fields, base_revision: revision, ...(replacement && { replacement }) };
       const event = posting
         ? await (require("./bill-posting") as typeof import("./bill-posting")).signedBillEvent(
@@ -404,11 +411,18 @@ async function exchange(vault: string, includeCash: boolean, includeInventory: b
             next,
           )
         : undefined;
-      const saved = transactionRecord(
-        event
-          ? await request(session, vault, "/" + id + "/bill", { transaction, event })
-          : await request(session, vault, "/" + id, transaction),
-      );
+      const send = () => event
+        ? request(session, vault, "/" + id + "/bill", { transaction, event })
+        : request(session, vault, "/" + id, transaction);
+      const saved = transactionRecord(await send().catch((err) => {
+        // During a rolling deployment a different server can answer the PUT.
+        // Only a definitive schema rejection permits a metadata-only retry.
+        if (!(err instanceof ResponseError) || err.status !== 400 ||
+            err.code !== "invalid_transaction" || !transaction.bill?.items.some((i) => i.price_quote))
+          throw err;
+        transaction.bill = withoutBillQuotes(transaction.bill);
+        return send();
+      }));
       if (saved.id !== id || saved.mutation_id !== next.mutation_id || saved.revision <= revision)
         throw new Error("Invalid transaction acknowledgment");
       await receiveTransactions(session, vault, [saved], null);
@@ -420,6 +434,13 @@ async function exchange(vault: string, includeCash: boolean, includeInventory: b
         ((err.status === 404 && err.code === "customer_missing") ||
           (err.status === 503 && err.code === "bill_pending"))
       ) {
+        delayed.push(id);
+        continue;
+      }
+      // The same during a deployment for a buying price. It is never left out of a sale, so
+      // the sale waits for a server that knows it.
+      if (err instanceof ResponseError && err.status === 400 && err.code === "invalid_transaction" &&
+          !err.knowsBillCosts && fields.bill?.items.some((item) => item.unit_cost_minor !== undefined)) {
         delayed.push(id);
         continue;
       }

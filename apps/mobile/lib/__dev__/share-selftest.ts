@@ -107,7 +107,8 @@ const meta = {
   other_label: "Other party",
 } as const;
 const entries = [
-  tally("accepted", "Whole statement, even while a note filter is visible"),
+  { ...tally("accepted", "Whole statement, even while a note filter is visible"),
+    bill: { items: [{ unit_cost_minor: 987654321 }] } },
   tally("pending", "Awaiting review", { ...meta, status: "pending" }),
   tally("unsynced-accept", "Acceptance awaiting sync", { ...meta, local_pending: true }),
   tally("voided", "Cancelled", { ...meta, voided: true }),
@@ -140,6 +141,7 @@ async function main() {
   await Promise.resolve();
   assert.deepEqual(stages, ["preparing"]);
   assert.equal(opens.length, 0, "WhatsApp waits while the statement is preparing");
+  assert.doesNotMatch(JSON.stringify(snapshot), /unit_cost_minor|987654321|9,?876,?543\.21/);
   assert.equal(snapshot!.locale, "fa");
   assert.equal(snapshot!.calendar, "jalali");
   assert.equal(

@@ -1,3 +1,4 @@
+import { receiptRates } from "../../../../mobile/lib/bill-rates";
 import { formatBillDate } from "../../lib/customer-dates";
 import { useI18n } from "../../lib/i18n";
 import { billBookCopy, billNumber, formatQuantity, stockTotal } from "../../lib/mobile-domain";
@@ -107,6 +108,9 @@ function SaleLines({ sale, copy: b }: { sale: Transaction; copy: (typeof billBoo
           </li>
         ))}
       </ul>
+      {receiptRates({ bill, currency }).map((rate) => (
+        <div key={rate}><bdi dir="ltr">{rate}</bdi></div>
+      ))}
       <dl>
         {bill.discount_minor > 0 && (
           <div>

@@ -8,6 +8,8 @@ import type { PersonWithBalance } from "./types";
 
 export * from "./bill-draft";
 
+export { receiptRates } from "./bill-rates";
+
 export const billPaperSizes = ["58mm", "80mm", "A4", "A5", "A6"] as const;
 export type BillPaperSize = (typeof billPaperSizes)[number];
 

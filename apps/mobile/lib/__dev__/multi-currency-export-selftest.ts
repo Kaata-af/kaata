@@ -9,6 +9,7 @@ const ledger = [
   { id: "usd-received", currency: "USD", type: "payment", amount_afn: 20, created_at: 2000 },
 ].map((row) => ({
   ...row,
+  bill: { items: [{ unit_cost_minor: 987654321 }] },
   relationship_id: "r",
   person_id: "p",
   person_name: "Customer",
@@ -383,6 +384,7 @@ async function main() {
     ],
     "the customer statement includes every populated currency and omits empty denominations",
   );
+  assert.doesNotMatch(csv.buildPersonCurrenciesCsv(statements), /unit_cost_minor|987654321|9,?876,?543\.21/);
   const personRows = table(csv.buildPersonCurrenciesCsv(statements));
   const personCurrency = personRows[0].indexOf(language.tIn("en", "export.record.currency"));
   const personBalance = personRows[0].indexOf(language.tIn("en", "export.col.balance"));

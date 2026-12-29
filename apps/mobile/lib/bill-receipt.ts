@@ -1,6 +1,6 @@
 import { printAsync } from "expo-print";
 import { captureCurrentSession } from "./auth";
-import { billNumber, canShareBill, type BillPaperSize, type BillRow } from "./bill-book";
+import { billNumber, canShareBill, receiptRates, type BillPaperSize, type BillRow } from "./bill-book";
 import { billBookCopy } from "./bill-book-copy";
 import { listActiveVaults } from "./db";
 import {
@@ -34,6 +34,7 @@ export function billDocument(row: BillRow, shop: string) {
     currency: row.currency,
     customerLabel: c.customer,
     customer: bill.customer || c.walkIn,
+    rates: receiptRates(row),
     columns: [c.item, c.quantity, c.price, c.lineTotal],
     items: bill.items.map((item) => ({
       name: item.size ? item.name + " (" + item.size + ")" : item.name,

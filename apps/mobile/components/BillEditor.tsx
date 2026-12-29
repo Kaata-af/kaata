@@ -43,6 +43,8 @@ import {
   prepareBill,
   setBillRate,
   startBill,
+  typeCost,
+  withoutCosts,
   wrongDiscount,
   type BillCustomer,
   type BillDraft,
@@ -50,7 +52,7 @@ import {
   type DraftLine,
 } from "../lib/bill-book";
 import { billBookCopy } from "../lib/bill-book-copy";
-import { billRateCurrencies, pricedBillDraft } from "../lib/bill-rates";
+import { billRateCurrencies, pricedBillDraft, ratePrices, wrongRate } from "../lib/bill-rates";
 import { nameInLine } from "../lib/bidi";
 import { useCalendar } from "../lib/calendar";
 import { colors } from "../lib/colors";
@@ -63,7 +65,6 @@ import { customerReference } from "../lib/customer-reference";
 import { listAllPeopleForSearch } from "../lib/db";
 import { bidiIsolate, ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
 import { editText } from "../lib/edit-text";
-import { badRate } from "../lib/exchange-quote";
 import { parseExchangeRate } from "../lib/exchange-rate";
 import type { ExchangeRates } from "../lib/exchange-rates";
 import { useRates } from "../lib/exchange-rates-store";
@@ -73,7 +74,7 @@ import { useInventory } from "../lib/inventory";
 import { inventoryCopy, inventoryPreviewCopy } from "../lib/inventory-copy";
 import { stockSource, type Product } from "../lib/inventory-model";
 import { originalSize, stockKey } from "../lib/inventory-units";
-import { projectedStock, sameStock, stockProblem } from "../lib/inventory-view";
+import { parsePrice, projectedStock, sameStock, stockProblem } from "../lib/inventory-view";
 import { changeSize } from "../lib/sale-bill";
 import { balanceText, commaText } from "../lib/stock-text";
 import { useLedgerRefresh } from "../lib/ledger-events";
@@ -242,7 +243,11 @@ export function BillEditor({
   // exchange rates on. The draft keeps only what somebody entered.
   const { rates } = useRates();
   const board = useRef<ExchangeRates | null>(null);
-  const pricing = (from: BillDraft) => {
+  // Only for somebody who may see what goods cost. For everybody else a buying price that
+  // the form was filled in with is neither shown nor saved.
+  const showsCosts = !!book.costs;
+  const pricing = (typed: BillDraft) => {
+    const from = showsCosts ? typed : withoutCosts(typed);
     const today = !editing && from.date === transactionDay(Date.now());
     board.current = saleBoard(board.current, today ? rates : null, billRateCurrencies(from));
     return pricedBillDraft(from, board.current);
@@ -493,7 +498,7 @@ export function BillEditor({
     if (now && now.mutation_id !== base) return setComparing(true);
 
     const priced = pricing(latest.current);
-    if (billRateCurrencies(priced).some((code) => badRate(priced.rates?.[code]))) {
+    if (wrongRate(priced)) {
       fields.mark("rate", ratesCopy[getLocale()].badRate);
       return;
     }
@@ -510,8 +515,15 @@ export function BillEditor({
     const prepared = prepareBill(priced, editing, people);
     if ("error" in prepared) {
       const message = (prepared.line ? c.item + " " + prepared.line + " · " : "") + c[prepared.error];
-      if (prepared.line) {
-        const item = calculateBill(priced).items[prepared.line - 1];
+      const { items, invalidCost } = calculateBill(priced);
+      if (invalidCost !== undefined) {
+        const cost = priced.items[invalidCost].cost ?? "";
+        fields.mark(
+          "cost" + invalidCost,
+          parsePrice(cost) ? c.costRange : commaText(getLocale(), cost) ?? stock.invalidPrice,
+        );
+      } else if (prepared.line) {
+        const item = items[prepared.line - 1];
         const part = !item.name || Array.from(item.name).length > 100 ? "name"
           : !item.qty_milli ? "quantity" : "price";
         const grouped = part === "quantity" &&
@@ -650,7 +662,7 @@ export function BillEditor({
   const payment =
     draft?.payment ??
     (!editing ? "cash" : !editing.bill.paid_minor ? "unpaid" : editing.payment_method);
-  const foreignCurrencies = draft ? billRateCurrencies(draft) : [];
+  const foreignCurrencies = priced ? billRateCurrencies(priced) : [];
   const currencySelector =
     showCurrency && draft ? (
       <CurrencySelector
@@ -915,7 +927,11 @@ export function BillEditor({
               )}
               {foreignCurrencies.length > 0 && (
                 <View ref={fields.anchor("rate")} style={s.card}>
-                  <Text style={[s.hint, dir]}>{stock.exchangeRateHint}</Text>
+                  <Text style={[s.hint, dir]}>
+                    {foreignCurrencies.some((source) => ratePrices(priced, source))
+                      ? stock.exchangeRateHint
+                      : stock.rateCost}
+                  </Text>
                   {foreignCurrencies.map((source) => (
                     <RateField
                       key={source}
@@ -1098,6 +1114,27 @@ export function BillEditor({
                         />
                       </View>
                     </View>
+                    {showsCosts && !item.productId && (
+                      <FormField
+                        label={amountLabelWithCurrency(
+                          stock.costPrice,
+                          item.costCurrency ?? draft.currency,
+                        )}
+                        hint={
+                          item.costCurrency && item.costCurrency !== draft.currency && line.unit_cost_minor
+                            ? ltrIsolate("≈ " + money(line.unit_cost_minor) + " " + draft.currency) + " · " + c.costHint
+                            : c.costHint
+                        }
+                        style={LTR_INPUT}
+                        keyboardType="decimal-pad"
+                        editable={!busy}
+                        {...fields.field("cost" + index)}
+                        value={item.cost ?? ""}
+                        maxLength={24}
+                        placeholder="0"
+                        onChangeText={(cost) => lineChange(item.key, typeCost(item, cost))}
+                      />
+                    )}
                   </View>
                 );
               })}

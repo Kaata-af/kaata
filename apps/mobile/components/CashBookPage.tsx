@@ -5,10 +5,12 @@ import {
   AccessibilityInfo,
   AppState,
   FlatList,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
   TextInput,
+  type TextInputInstance,
   View,
 } from "react-native";
 import { billNumber } from "../lib/bill-book";
@@ -404,6 +406,8 @@ function CashDayView({
   const moneyLabel = (label: string) =>
     showCurrency ? label : amountLabelWithCurrency(label, currency);
   const dayKey = JSON.stringify([currency, day.date]);
+  const searchField = useRef<TextInputInstance>(null);
+  const [searchFocused, setSearchFocused] = useState(false);
   const [kept, setKept] = useState(() => freshDay(dayKey));
   // Another day starts without a search and with its records.
   const view = kept.key === dayKey ? kept : freshDay(dayKey);
@@ -880,16 +884,32 @@ function CashDayView({
       {(rows.length > 0 || !!query) && (
         <View style={[s.search, row]}>
           <Ionicons name="search-outline" color={colors.textMuted} size={18} />
-          <TextInput
-            accessibilityLabel={c.search}
-            placeholder={c.search}
-            placeholderTextColor={colors.textMuted}
-            style={[s.grow, s.searchText, dir]}
-            value={query}
-            onChangeText={(value) => change({ query: value })}
-            returnKeyType="search"
-            maxLength={140}
-          />
+          <View style={s.grow}>
+            <TextInput
+              ref={searchField}
+              accessibilityLabel={c.search}
+              placeholder={c.search}
+              placeholderTextColor={colors.textMuted}
+              style={[s.searchText, dir]}
+              value={query}
+              rejectResponderTermination={false}
+              onFocus={() => setSearchFocused(true)}
+              onBlur={() => setSearchFocused(false)}
+              onChangeText={(value) => change({ query: value })}
+              returnKeyType="search"
+              maxLength={140}
+            />
+            {/* Android's EditText can capture a drag before the list sees it.
+                Let the list cancel the tap, then leave native text selection alone. */}
+            {Platform.OS === "android" && !searchFocused && (
+              <Pressable
+                testID="cash-search-tap"
+                accessible={false}
+                style={StyleSheet.absoluteFill}
+                onPress={() => searchField.current?.focus()}
+              />
+            )}
+          </View>
           {!!query && (
             <Pressable
               accessibilityRole="button"

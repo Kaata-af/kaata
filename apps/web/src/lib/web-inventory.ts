@@ -121,7 +121,7 @@ export async function saveInventory(ctx: Context, change: InventoryChange) {
   const saved = inventoryRecord(raw);
   if (
     saved.revision <= base_revision ||
-    JSON.stringify({ ...saved, revision: base_revision }) !== JSON.stringify(request)
+    JSON.stringify({ ...saved, revision: base_revision, recorded_at_us: undefined }) !== JSON.stringify(request)
   )
     throw new Error("Unexpected inventory response");
   return saved;

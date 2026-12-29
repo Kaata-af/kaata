@@ -13,16 +13,17 @@ import {
   lineMilli,
   metalUnitLabel,
   parseQuantity,
-  productSearch,
   sameProductCode,
   setBillRate,
+  soughtProduct,
   stockKey,
   stockTotal,
   unreadableQuantity,
   type BillDraft,
   type Product,
 } from "../../lib/mobile-domain";
-import { commaText } from "../../lib/mobile-stock";
+import { ratePrices, wrongRate } from "../../lib/mobile-sale";
+import { commaText, say } from "../../lib/mobile-stock";
 import { WebApiError, type WebSession } from "../../lib/web-auth";
 import type { WebLedger, WebPerson } from "../../lib/web-ledger";
 import { WebLedgerError } from "../../lib/web-ledger-protocol";
@@ -32,7 +33,6 @@ import type { Transaction, TransactionChange } from "../../lib/web-transactions"
 import type { ExchangeRates } from "../../lib/web-rates";
 import { canCreateInWebBook } from "../../lib/web-visibility";
 import { workspaceCopy } from "./copy";
-import { badRate } from "./exchange-quote";
 import { HawalaAccountDialog, type HawalaAccountSeed } from "./HawalaAccountDialog";
 import { inventoryCopy } from "./inventory-copy";
 import { posCopy } from "./inventory-pos-copy";
@@ -57,15 +57,18 @@ import {
   sellable,
   splitPOSDrafts,
 } from "./inventory-pos-model";
+import { LineCost } from "./LineCost";
 import { SearchField } from "./ListToolbar";
 import { usePanel } from "./MenuSheet";
-import { fieldDigits, localDateValue, money } from "./model";
+import { endField, fieldDigits, localDateValue, money } from "./model";
 import { RateField } from "./RateField";
 import { ratesCopy } from "./rates-copy";
 import { saleBoard } from "./rates-model";
 import { saleRefusal } from "./sale-refusal";
 import { SaleSummary } from "./SaleSummary";
 import { wholePieces } from "./stock-draft";
+import { hasProduct, searchGoods, sellTyped, wrongCost } from "./stock-sale";
+import { sellTypedText } from "./stock-web-copy";
 import { StockCount } from "./StockCount";
 import { transactionsCopy } from "./transactions-copy";
 import { unsentCopy } from "./unsent-copy";
@@ -75,15 +78,18 @@ import { GoldLink, refreshWebProDisplays } from "./WebPro";
 import { WorkspaceHeader } from "./WorkspaceHeader";
 import { Empty, Icon, Notice } from "./WorkspaceUI";
 import * as Popover from "@radix-ui/react-popover";
+import "./BillDialog.css";
 import "./InventoryPOS.css";
 
 const pageSize = 60;
 // Below this the cart no longer fits beside the products and opens as a sheet.
 const NARROW = "(max-width: 759px)";
 
-// One line per product and size.
+// One line per product and size. A typed one is only itself.
 const lineKey = (line: BillDraft["items"][number]) =>
-  stockKey({ product_id: line.productId ?? "", size_id: line.size_id });
+  line.productId
+    ? stockKey({ product_id: line.productId, size_id: line.size_id })
+    : `typed:${line.key}`;
 
 type Props = {
   ledger: WebLedger;
@@ -173,8 +179,9 @@ export function InventoryPOS({
   const [query, setQuery] = useState("");
   const [quantityToAdd, setQuantityToAdd] = useState("1");
   const [addIssue, setAddIssue] = useState<
-    "invalidQuantity" | "wholeOnly" | "cartQuantity" | "limit" | null
+    "invalidQuantity" | "wholeOnly" | "cartQuantity" | "limit" | { text: string } | null
   >(null);
+  const typed = soughtProduct(query).name ?? "";
   const quantityMessage = useId();
   const [category, setCategory] = useState("");
   const [limit, setLimit] = useState(pageSize);
@@ -182,6 +189,16 @@ export function InventoryPOS({
   const [reviewCurrency, setReviewCurrency] = useState(false);
   const [discounting, setDiscounting] = useState(!!initial.draft.discount);
   const [cartOpen, setCartOpen] = useState(false);
+  // A typed line that was just added. It still lacks its price, so the cursor goes there.
+  const [asked, setAsked] = useState<number>();
+  useEffect(() => {
+    if (asked === undefined) return;
+    setAsked(undefined);
+    const line = document.querySelector(`.pos-lines > [data-line="${asked}"]`);
+    line?.scrollIntoView({ block: "nearest" });
+    const fields = [...(line?.querySelectorAll<HTMLInputElement>("input:required") ?? [])];
+    fields.find((field) => !field.value)?.focus({ preventScroll: true });
+  }, [asked]);
   const [adding, setAdding] = useState<HawalaAccountSeed | null>(null);
   const sending = useRef<AbortController | null>(null);
   // A sale that somebody confirmed is still sent when only the page changes. It stays in this
@@ -220,14 +237,7 @@ export function InventoryPOS({
       ),
     [catalog, lang],
   );
-  const matches = useMemo(
-    () =>
-      productSearch(
-        category ? catalog.filter((product) => product.category.trim() === category) : catalog,
-        query,
-      ),
-    [catalog, category, query],
-  );
+  const matches = useMemo(() => searchGoods(catalog, category, query), [catalog, category, query]);
   const shown = matches.slice(0, limit);
   const shownKey = shown.map((product) => product.id).join(",");
   useEffect(() => onShown(shownKey ? shownKey.split(",") : []), [shownKey, onShown]);
@@ -336,6 +346,33 @@ export function InventoryPOS({
     return true;
   }
 
+  /** What isn't among the products can be sold too, as a line of its own. Without a name
+   *  the line asks for that first. */
+  function addTyped(name: string) {
+    if (blocked || sending.current) return;
+    if (!validQuantityToAdd) return setAddIssue("invalidQuantity");
+    const next = sellTyped(
+      split ? { ...draft, splitPayment: true } : draft,
+      name || b.item,
+      quantityToAdd,
+      currencies,
+      lang,
+    );
+    if ("problem" in next) return setAddIssue({ text: next.problem });
+    const { sale, key } = next;
+    setReceipt(null);
+    setDraft({
+      ...sale,
+      items: sale.items.map((line) => (line.key === key ? { ...line, name } : line)),
+    });
+    setQuantityToAdd("1");
+    setAddIssue(null);
+    setError("");
+    setQuery("");
+    setAsked(key);
+    if (narrow) setCartOpen(true);
+  }
+
   function addSearchMatch() {
     if (!query.trim()) return;
     // A barcode scanner types the code and presses Enter.
@@ -372,8 +409,18 @@ export function InventoryPOS({
         }
         changes = prepared.changes;
       } else {
-        if (foreign.some((code) => badRate(priced.rates?.[code])))
+        const { currentTarget: form } = event;
+        const focus = (place: string) => form.querySelector<HTMLInputElement>(place)?.focus();
+        const rate = wrongRate(priced);
+        if (rate) {
+          focus(`[data-rate="${rate}"] input`);
           return setError(ratesCopy[lang].badRate);
+        }
+        const cost = wrongCost(priced, lang);
+        if (cost) {
+          focus(`[data-line="${cost.line}"] .pos-line-cost input`);
+          return setError(cost.text);
+        }
         const prepared = preparePOS({ ...priced, date }, byID, currencies, people);
         if ("error" in prepared)
           return setError(
@@ -432,6 +479,17 @@ export function InventoryPOS({
     }
   }
 
+  const manual = (
+    <button
+      type="button"
+      className="workspace-button"
+      disabled={blocked || draft.items.length >= BILL_ITEM_LIMIT}
+      onClick={() => addTyped("")}
+    >
+      <Icon name="plus" />
+      {b.manual}
+    </button>
+  );
   const header = (action?: ReactNode) => (
     <WorkspaceHeader id="inventory-heading" title={p.pos} action={action} />
   );
@@ -446,6 +504,7 @@ export function InventoryPOS({
             {canSell ? (
               <Empty icon="inventory" title={t.empty} body={start ? t.emptyHint : ""}>
                 {start}
+                {manual}
               </Empty>
             ) : (
               <Empty icon="inventory" title={p.pos} body={upgrade ? p.gold : p.denied}>
@@ -470,55 +529,91 @@ export function InventoryPOS({
     currency: string,
   ) => {
     const id = lineKey(item);
-    const product = byID.get(item.productId!);
+    const own = !item.productId;
+    const name = item.name || b.item;
+    const product = own ? undefined : byID.get(item.productId!);
     const quantity = parseQuantity(item.quantity);
     const value =
       pricedItem.unit_minor && quantity
-        ? stockTotal([{ ...pricedItem, product_id: item.productId! }])
+        ? stockTotal([{ ...pricedItem, product_id: item.productId ?? "" }])
         : null;
     const listed = item.catalog;
+    // A typed line has a button of its own to remove it.
+    const last = !own && !!quantity && quantity <= 1000;
     return (
-      <li key={id}>
+      <li key={id} data-line={item.key}>
         <div className="pos-line-name">
-          <strong>
-            <bdi>{item.name}</bdi>
-            {(item.size ?? product?.unit) && (
-              <small>
-                {" · "}
-                <bdi>{item.size ?? product?.unit}</bdi>
-              </small>
-            )}
-          </strong>
+          {own ? (
+            <input
+              required
+              className="bill-line-name"
+              dir="auto"
+              autoComplete="off"
+              maxLength={100}
+              aria-label={b.item}
+              placeholder={b.item}
+              value={item.name}
+              onChange={(event) => revise(id, { name: event.currentTarget.value })}
+            />
+          ) : (
+            <strong>
+              <bdi>{item.name}</bdi>
+              {(item.size ?? product?.unit) && (
+                <small>
+                  {" · "}
+                  <bdi>{item.size ?? product?.unit}</bdi>
+                </small>
+              )}
+            </strong>
+          )}
           <span>{value === null || !Number.isFinite(value) ? "—" : amount(value, currency)}</span>
-        </div>
-        <div className="pos-line-fields">
-          <div className="pos-stepper" role="group" aria-label={b.quantity + " · " + item.name}>
+          {own && (
             <button
               type="button"
-              aria-label={quantity && quantity <= 1000 ? b.remove : p.less}
+              className="workspace-icon-button bill-line-remove"
+              aria-label={`${b.remove} · ${name}`}
+              title={b.remove}
+              onClick={() => remove(id)}
+            >
+              <Icon name="trash" />
+            </button>
+          )}
+        </div>
+        <div className="pos-line-fields">
+          <div className="pos-stepper" role="group" aria-label={b.quantity + " · " + name}>
+            <button
+              type="button"
+              aria-label={last ? b.remove : p.less}
+              disabled={own && (quantity ?? 0) <= 1000}
               onClick={() => step(id, item.quantity, -1)}
             >
-              {quantity && quantity <= 1000 ? <Icon name="trash" /> : <Minus />}
+              {last ? <Icon name="trash" /> : <Minus />}
             </button>
             <input
               required
               dir="ltr"
               inputMode="decimal"
               maxLength={18}
-              aria-label={b.quantity + " · " + item.name}
+              aria-label={b.quantity + " · " + name}
               style={fieldDigits(item.quantity)}
               value={item.quantity}
               aria-invalid={!quantity || !wholePieces(product, item.quantity, item.size_id)}
+              onFocus={(event) => event.currentTarget.select()}
               onChange={(event) => revise(id, { quantity: event.currentTarget.value })}
             />
             <button
               type="button"
-              aria-label={p.add + " · " + item.name}
+              aria-label={(own ? p.more : p.add) + " · " + name}
               onClick={() => step(id, item.quantity, 1)}
             >
               <Plus />
             </button>
           </div>
+          {own && (
+            <span className="pos-line-word" aria-hidden="true">
+              {b.price}
+            </span>
+          )}
           <span className="workspace-joined">
             <input
               required
@@ -526,7 +621,7 @@ export function InventoryPOS({
               inputMode="decimal"
               maxLength={20}
               placeholder="0.00"
-              aria-label={b.price + " · " + item.name}
+              aria-label={b.price + " · " + name}
               value={item.price}
               onChange={(event) => {
                 const value = event.currentTarget.value;
@@ -546,7 +641,13 @@ export function InventoryPOS({
             <span dir="ltr">{currency}</span>
           </span>
         </div>
-        {!product && <small role="status">{p.unavailable}</small>}
+        <LineCost
+          line={item}
+          currency={currency}
+          unitCost={pricedItem.unit_cost_minor}
+          onChange={(patch) => revise(id, patch)}
+        />
+        {!own && !product && <small role="status">{p.unavailable}</small>}
         {!!listed?.minor && listed.currency !== currency && (
           <small>
             {t.price} · {amount(listed.minor, listed.currency)}
@@ -640,7 +741,7 @@ export function InventoryPOS({
                 <bdi dir="ltr">{part.currency}</bdi>
               </h3>
             )}
-            <ul className="pos-lines">
+            <ul className="pos-lines" onKeyDown={endField}>
               {part.items.map((item, index) => line(item, items[index], part.currency))}
             </ul>
           </div>
@@ -671,7 +772,7 @@ export function InventoryPOS({
               code={code}
               rate={priced.rates?.[code]}
               defaulted={priced.rates?.[code] !== draft.rates?.[code]}
-              hint={t.rateBoth}
+              hint={ratePrices(draft, code) ? t.rateBoth : t.rateCost}
               onChange={(rate) => {
                 setDraft((current) => setBillRate(current, code, rate));
                 setError("");
@@ -949,10 +1050,15 @@ export function InventoryPOS({
             {addIssue && (
               <div id={quantityMessage}>
                 <Notice error>
-                  {addIssue === "wholeOnly"
-                    ? t.wholeOnly
-                    : (commaText(lang, quantityToAdd, ...draft.items.map((line) => line.quantity)) ??
-                      p[addIssue])}
+                  {typeof addIssue === "object"
+                    ? addIssue.text
+                    : addIssue === "wholeOnly"
+                      ? t.wholeOnly
+                      : (commaText(
+                          lang,
+                          quantityToAdd,
+                          ...draft.items.map((line) => line.quantity),
+                        ) ?? p[addIssue])}
                 </Notice>
               </div>
             )}
@@ -1031,8 +1137,37 @@ export function InventoryPOS({
               </ul>
             ) : (
               <div className="workspace-list">
-                <Empty title={t.noResults} body="" icon="search" />
+                <Empty
+                  title={
+                    query.trim() ? say(lang, "notFound", { text: query.trim() }) : t.noResults
+                  }
+                  body=""
+                  icon="search"
+                >
+                  {typed && !hasProduct(products, typed) ? (
+                    <button
+                      type="button"
+                      className="workspace-button primary pos-typed"
+                      disabled={blocked || count >= BILL_ITEM_LIMIT}
+                      onClick={() => addTyped(typed)}
+                    >
+                      {sellTypedText(lang, typed)}
+                    </button>
+                  ) : (
+                    manual
+                  )}
+                </Empty>
               </div>
+            )}
+            {typed && shown.length > 0 && !hasProduct(products, typed) && (
+              <button
+                type="button"
+                className="workspace-button pos-typed"
+                disabled={blocked || count >= BILL_ITEM_LIMIT}
+                onClick={() => addTyped(typed)}
+              >
+                {sellTypedText(lang, typed)}
+              </button>
             )}
             {matches.length > limit && (
               <button

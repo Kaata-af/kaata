@@ -93,3 +93,21 @@ test("a single-currency credit bill keeps its paid amount and balance due", () =
   assert.match(html, /Rice.*?Total.*?200 AFN.*?Paid.*?125 AFN.*?Amount due.*?75 AFN/);
   assert.doesNotMatch(html, /sale-summary-currency|Oil|USD|unavailable/);
 });
+
+test("receipt quotes only the saved rates once each, including in RTL", () => {
+  const line = afn.bill.items[0];
+  const items = ["USD:1/64.50", "USD:1/64.50", "PKR:1/0.236"].map((price_quote) =>
+    ({ ...line, price_quote }));
+  const sale = { ...afn, bill: { ...afn.bill, items } };
+  const html = render({ sale, currencyOnly: true }, "fa");
+  assert.equal(html.split('<bdi dir="ltr">1 USD = 64.50 AFN</bdi>').length, 2);
+  assert.match(html, /1,000 PKR = 236\.00 AFN/);
+  assert.doesNotMatch(render({ sale: afn, currencyOnly: true }), / = /);
+});
+
+test("handwritten buying price is absent from the printable web receipt", () => {
+  const items = [{ ...afn.bill.items[0], unit_cost_minor: 987654321 }];
+  const html = render({ sale: { ...afn, bill: { ...afn.bill, items } }, currencyOnly: true });
+  assert.match(html, /Rice/);
+  assert.doesNotMatch(html, /unit_cost_minor|987654321|9,?876,?543\.21/);
+});

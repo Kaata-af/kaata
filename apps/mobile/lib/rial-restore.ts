@@ -101,7 +101,7 @@ export async function beginRialSeed(db: SQLiteTx, s: Snapshot): Promise<boolean>
     "credit_alert_policies", "customer_credit_limit_notifications"])
     await db.runAsync("DELETE FROM " + table + " WHERE vault_id=?", v);
   for (const prefix of ["book_transactions_cursor", "book_replacements_cursor",
-    "book_cashbook_exchange_cursor", "inventory_cursor", "inventory_undo_refresh",
+    "book_cashbook_exchange_cursor", "inventory_cursor", "inventory_undo_refresh", "inventory_undo_refresh_v2",
     "hawala_cursor", "hawala_complete", "hawala_notes"])
     await db.runAsync("DELETE FROM app_meta WHERE key=?", prefix + ":" + v);
   await db.runAsync("DELETE FROM app_meta WHERE key GLOB ? OR key GLOB ?",

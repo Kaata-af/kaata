@@ -3,7 +3,7 @@ import { stockLines, stockSource, stockTotal, type StockLine } from "./inventory
 import { isReceiptMethod, type ReceiptMethod } from "./receipt-method";
 import type { HLC } from "./hlc";
 
-export type BillItem = SizeFields & { name: string; qty_milli: number; unit_minor: number; product_id?: string };
+export type BillItem = SizeFields & { name: string; qty_milli: number; unit_minor: number; product_id?: string; price_quote?: string; unit_cost_minor?: number };
 export type Bill = {
   number?: string;
   checkout_id?: string;
@@ -46,6 +46,7 @@ export type BillPosting = {
 };
 
 export type TransactionRecord = TransactionInput & {
+  recorded_at_us?: number;
   id: string;
   revision: number;
   mutation_id: string;
@@ -142,7 +143,7 @@ export function billDiscount(subtotal: number, bps: number): number | null {
   return Number((BigInt(subtotal) * BigInt(bps) + BigInt(5000)) / BigInt(10000));
 }
 
-function saleBill(bill: Bill, amount: number, stock?: StockLine[]): Bill {
+function saleBill(bill: Bill, amount: number, currency: string, stock?: StockLine[]): Bill {
   if (
     !bill ||
     (bill.number !== undefined &&
@@ -177,7 +178,7 @@ function saleBill(bill: Bill, amount: number, stock?: StockLine[]): Bill {
     billSubtotal(bill.items) - bill.discount_minor !== amount
   )
     throw new Error("Invalid bill");
-  const items = bill.items.map(({ name, qty_milli, unit_minor, product_id, ...fields }) => {
+  const items = bill.items.map(({ name, qty_milli, unit_minor, product_id, price_quote, unit_cost_minor, ...fields }) => {
     const size = readSizeFields(fields, qty_milli);
     if (size.size_id && !product_id) throw new Error("Missing product");
     if (!text(name, 100) || !name.trim()) throw new Error("Invalid bill item");
@@ -186,7 +187,18 @@ function saleBill(bill: Bill, amount: number, stock?: StockLine[]): Bill {
       (typeof product_id !== "string" || !transactionUUID.test(product_id))
     )
       throw new Error("Invalid product");
-    return { name, qty_milli, unit_minor,...size, ...(product_id ? { product_id } : {}) };
+    if (unit_cost_minor !== undefined && (
+      product_id || !Number.isSafeInteger(unit_cost_minor) || unit_cost_minor < 0 ||
+      unit_cost_minor > maxMoney
+    )) throw new Error("Invalid handwritten cost");
+    if (price_quote !== undefined && (
+      !product_id || typeof price_quote !== "string" ||
+      !/^[A-Z]{3}:(?:1\/)?\d{1,12}(?:\.\d{1,12})?$/.test(price_quote) ||
+      price_quote.slice(0, 3) === currency || !/[1-9]/.test(price_quote.slice(4).replace(/^1\//, ""))
+    )) throw new Error("Invalid bill quote");
+    return { name, qty_milli, unit_minor, ...size, ...(product_id ? { product_id } : {}),
+      ...(price_quote && { price_quote }),
+      ...(unit_cost_minor !== undefined && { unit_cost_minor }) };
   });
   const products = items.filter((line) => !!line.product_id);
   if (
@@ -250,20 +262,30 @@ export function transactionInput(data: TransactionInput): TransactionInput {
     category,
     note,
     ...(payment_method ? { payment_method } : {}),
-    ...(bill === undefined ? {} : { bill: saleBill(bill, amount_minor, stock) }),
+    ...(bill === undefined ? {} : { bill: saleBill(bill, amount_minor, currency, stock) }),
     ...(stock ? { stock } : {}),
   };
+}
+
+export function withoutBillCosts(bill: Bill): Bill {
+  return { ...bill, items: bill.items.map(({ unit_cost_minor: _, ...line }) => line) };
+}
+
+export function withoutBillQuotes(bill: Bill): Bill {
+  return { ...bill, items: bill.items.map(({ price_quote: _, ...line }) => line) };
 }
 
 function sameFields(a: TransactionInput, b: TransactionInput, compareCosts = true) {
   // An edit leaves out which split sale the bill is a part of. The server keeps it.
   const split = a.bill?.checkout_id && b.bill?.checkout_id;
+  // The same mutation may have been saved on a pre-quote server.
   const fields = (row: TransactionInput) => transactionInput({
     ...row,
     bill:
-      split || !row.bill
-        ? row.bill
-        : { ...row.bill, checkout_id: undefined, checkout_size: undefined },
+      row.bill && {
+        ...(compareCosts ? row.bill : withoutBillCosts(withoutBillQuotes(row.bill))),
+        ...(!split && { checkout_id: undefined, checkout_size: undefined }),
+      },
     stock: compareCosts ? row.stock ?? [] : stockLines(row.stock ?? []),
   });
   return JSON.stringify(fields(a)) === JSON.stringify(fields(b));
@@ -292,6 +314,8 @@ export function transactionRecord(value: unknown, allowLocal = false): Transacti
     id: row.id,
     mutation_id: row.mutation_id,
     revision: row.revision,
+    ...(!allowLocal && row.stock?.length && Number.isSafeInteger(row.recorded_at_us) &&
+      { recorded_at_us: row.recorded_at_us }),
     deleted: row.deleted,
     ...(link && { replaces_bill: { id: link.id, revision: link.revision, mutation_id: link.mutation_id } }),
   };
@@ -367,7 +391,8 @@ export function mergeTransaction(
       remote.revision === confirmed.revision &&
       remote.mutation_id === confirmed.mutation_id &&
       remote.deleted === confirmed.deleted &&
-      (!sameFields(confirmed, remote) || (!confirmed.replaces_bill && !!remote.replaces_bill)) &&
+      (!sameFields(confirmed, remote) || (!confirmed.replaces_bill && !!remote.replaces_bill) ||
+        (confirmed.recorded_at_us === undefined && remote.recorded_at_us !== undefined)) &&
       sameFields(confirmed, remote, false)
     ) return { ...state, confirmed: remote };
     return state;

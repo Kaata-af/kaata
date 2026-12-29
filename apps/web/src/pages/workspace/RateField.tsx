@@ -39,7 +39,7 @@ export function RateField({
   const invalid = badRate(rate);
   const description = defaulted ? `${r.middle} · ${hint}` : hint;
   return (
-    <div className="rate-field">
+    <div className="rate-field" data-rate={code}>
       <label>
         <span>
           {r.question.split(/(\{\w+\})/).map((part, index) =>

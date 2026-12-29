@@ -16,12 +16,15 @@ import {
   prepareBill,
   setBillRate,
   startBill,
+  typeCost,
+  withoutCosts,
   type BillDraft,
   type BillPaperSize,
   type BillRow,
   type DraftLine,
 } from "../bill-book";
 import { billBookCopy } from "../bill-book-copy";
+import { ratePrices } from "../bill-rates";
 import { ltrIsolate } from "../bidi";
 import { parseExchangeRate } from "../exchange-rate";
 import { inventoryCopy, inventoryPreviewCopy } from "../inventory-copy";
@@ -305,6 +308,34 @@ assert.ok("input" in plusStock);
 assert.equal(plusStock.input.bill?.items[0].name, "Bill amount");
 assert.equal(plusStock.input.amount_minor, 1000);
 assert.equal(plusStock.input.stock?.length, 1);
+// A buying price is work too, and one amount has no field for it.
+quick.items = [{ ...startBill("USD", undefined, "Bill amount").items[0], cost: "2" }];
+assert.equal(addBillProduct(quick, product, 1).length, 2);
+const costed = (unit_cost_minor?: number) =>
+  startBill(
+    "AFN",
+    {
+      ...row,
+      currency: "AFN",
+      bill: { ...row.bill, items: [{ name: "Repair", qty_milli: 1000, unit_minor: 1100, unit_cost_minor }] },
+    },
+    "Repair",
+  ).items[0];
+assert.equal(costed().amountOnly, true);
+assert.equal(costed(1000).amountOnly, undefined);
+assert.equal(costed(1000).cost, "10");
+// An empty cost is no cost, and the next one counts in the currency of the bill again.
+const dollarCost = { ...costed(1000), costCurrency: "USD" };
+assert.deepEqual(typeCost(dollarCost, "9"), { cost: "9", costCurrency: "USD" });
+assert.deepEqual(typeCost(dollarCost, ""), { cost: undefined, costCurrency: undefined });
+const costBill = { ...startBill("AFN"), items: [dollarCost] };
+const [bare] = withoutCosts(costBill).items;
+assert.deepEqual([bare.cost, bare.costCurrency, bare.hadCost, bare.name], [
+  undefined, undefined, undefined, "Repair",
+]);
+assert.equal(dollarCost.cost, "10");
+// A rate only for a buying price prices nothing the customer sees.
+assert.equal(ratePrices(costBill, "USD"), false);
 const mixed = startBill("USD");
 mixed.items = addBillProduct(mixed, product, 1);
 assert.equal(mixed.items.length, 1);
@@ -1134,6 +1165,124 @@ async function editorTest(
 }
 
 /** A saved bill keeps the sizes it was sold in, and a line can go to another size. */
+/** The private buying price of a typed line, by who may see what goods cost. */
+async function costEditorTest() {
+  const c = billBookCopy[locale];
+  const stock = inventoryCopy[locale];
+  const typedRow = (unit_cost_minor?: number): BillRow => ({
+    ...row,
+    currency: "AFN",
+    amount_minor: 330_000,
+    stock: undefined,
+    bill: {
+      customer: "",
+      items: [{ name: "Tomato paste", qty_milli: 300_000, unit_minor: 1_100, unit_cost_minor }],
+      discount_minor: 0,
+      paid_minor: 330_000,
+    },
+  });
+  const open = async (original: BillRow, costs: object | null) => {
+    const hooks = uiHooks();
+    const { BillEditor } = compileUI(
+      "../../components/BillEditor",
+      editorMocks({
+        react: hooks.react,
+        media: { busy: false, drafts: [], savedCount: 0 },
+        currencies: () => ["AFN", "USD"],
+        products: () => [],
+      }),
+    );
+    const saved: TransactionInput[] = [];
+    const book = {
+      rows: [original],
+      canAccessTransactions: true,
+      ready: true,
+      vaultId: vault,
+      canCreate: true,
+      canEdit: true,
+      billNotes: [],
+      costs,
+      save: async (input: TransactionInput) => {
+        saved.push(input);
+        return original.id;
+      },
+    };
+    const render = () =>
+      hooks.render(() =>
+        BillEditor({ original, initialCurrency: "AFN", book, vault, close: () => {} }),
+      );
+    render();
+    await settleUI();
+    render();
+    const cost = () =>
+      nodes(hooks.tree).filter((node) =>
+        plain(node.props.label ?? "").startsWith(stock.costPrice),
+      );
+    return {
+      cost,
+      type(value: string) {
+        cost()[0].props.onChangeText(value);
+        render();
+      },
+      write(label: string, value: string) {
+        nodes(hooks.tree)
+          .find((node) => plain(node.props.label ?? "").startsWith(label))!
+          .props.onChangeText(value);
+        render();
+      },
+      async save() {
+        saved.length = 0;
+        await nodes(hooks.tree)
+          .find((node) => node.props.label === "entry.saveChanges")!
+          .props.onPress();
+        render();
+        return saved[0]?.bill?.items;
+      },
+      close: () => hooks.unmount(),
+    };
+  };
+
+  const form = await open(typedRow(1_000), {});
+  assert.equal(form.cost().length, 1);
+  const { props } = form.cost()[0];
+  assert.equal(props.value, "10");
+  assert.equal(plain(props.label), `${stock.costPrice} (AFN)`);
+  assert.equal(props.hint, c.costHint);
+  assert.equal(props.error, undefined);
+  form.type("10.555");
+  assert.equal(await form.save(), undefined, "A cost that can't be read is never saved");
+  assert.equal(form.cost()[0].props.error, stock.invalidPrice);
+  assert.equal(form.cost()[0].props.value, "10.555", "What was typed stays");
+  form.type("9.5");
+  assert.equal(form.cost()[0].props.error, undefined);
+  assert.equal((await form.save())?.[0].unit_cost_minor, 950);
+  form.close();
+  const cleared = await open(typedRow(1_000), {});
+  cleared.type("");
+  assert.equal((await cleared.save())?.[0].unit_cost_minor, 0, "Cleared, not left as it was");
+  cleared.close();
+
+  // An old line without one gets it here too, and stays without when nothing is typed.
+  for (const cost of ["", "10"]) {
+    const old = await open(typedRow(), {});
+    assert.equal(old.cost()[0].props.value, "");
+    old.write(c.quantity, "200");
+    old.type(cost);
+    const [line] = (await old.save())!;
+    assert.equal(line.unit_cost_minor, cost ? 1_000 : undefined);
+    old.close();
+  }
+
+  // Somebody who may not see costs neither sees nor sends one.
+  const hidden = await open(typedRow(1_000), null);
+  assert.equal(hidden.cost().length, 0);
+  hidden.write(c.quantity, "200");
+  const [line] = (await hidden.save())!;
+  assert.ok(!("unit_cost_minor" in line));
+  assert.equal(line.qty_milli, 200_000);
+  hidden.close();
+}
+
 async function sizedEditorTest() {
   const [piece, tray, carton] = [1, 30, 180].map((factor, at) => ({
     id: randomUUID(),
@@ -2771,6 +2920,13 @@ function navigationTest() {
     }),
   );
   assert.ok(note(c.posted));
+  detail.book.rows = [{ ...row, bill: { ...row.bill, items: row.bill.items.map((item) =>
+    ({ ...item, unit_cost_minor: 987654321 })) } }];
+  detail.render();
+  const printedText = nodes(detail.hooks.tree).map((n) => n.props.children)
+    .filter((v) => typeof v === "string").join(" ");
+  assert.ok(printedText.includes(row.bill.customer));
+  assert.doesNotMatch(printedText, /987654321|9,?876,?543\.21/);
   detail.get(c.account)!.onPress();
   assert.deepEqual(detail.routes, [
     { pathname: "/person/[id]", params: { id: person.id, currency: "AFN" } },
@@ -2911,6 +3067,9 @@ async function receiptTest() {
       },
     },
   });
+  const quoted = { ...row, bill: { ...row.bill, items: row.bill.items.map((item) => ({
+    ...item, price_quote: "USD:1/64.50", unit_cost_minor: 987654321,
+  })) } };
   const { outputBill, billDocument } = compileUI("../bill-receipt", {
     "expo-print": {
       printAsync: async ({ uri }: { uri: string }) => {
@@ -2938,11 +3097,12 @@ async function receiptTest() {
     "./transaction-model": require("../transaction-model"),
     "./transaction-view": require("../transaction-view"),
     "./transaction-store": {
-      readTransactions: async () => ({ canAccessTransactions: true, rows: [row] }),
+      readTransactions: async () => ({ canAccessTransactions: true, rows: [quoted] }),
     },
   });
   for (const payment_method of ["cash", "bank", "other"]) {
     const doc = billDocument({ ...row, payment_method }, "Shop");
+    assert.deepEqual(doc.rates, []);
     assert.equal(doc.totals[3].label, billBookCopy[locale].paid);
     assert.equal(doc.totals[3].value, "0.10");
   }
@@ -2954,6 +3114,9 @@ async function receiptTest() {
       for (const action of ["print", "share"] as const) {
         await outputBill(action, vault, row, current, size === "A4" ? undefined : size);
         const page = pages.at(-1)!;
+        assert.doesNotMatch(page.html, /unit_cost_minor|987654321|9,?876,?543\.21/);
+        assert.equal(page.html.split("1 USD = 64.50 AFN").length, 2);
+        assert.match(page.html, /dir="ltr"[^>]*>1 USD = 64\.50 AFN/);
         assert.ok(matchesMm(page.width, width), size);
         if (height) {
           assert.ok(matchesMm(page.height, height), size);
@@ -3033,6 +3196,7 @@ async function main() {
     await editorTest(legacy);
     await editorTest(stockRow);
     await sizedEditorTest();
+    await costEditorTest();
     embeddedBillsTest();
     navigationTest();
     await paperSelectionTest();

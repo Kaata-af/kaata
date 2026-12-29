@@ -93,7 +93,7 @@ function failureText(reason?: MediaFailure | "storage") {
     case "storage":
       return copy(
         "Free up space on this phone and try again.",
-        "در این تلفن جا خالی کنید و دوباره تلاش کنید.",
+        "در این تلفون جا خالی کنید و دوباره تلاش کنید.",
         "په دې موبایل کې ځای خالي کړئ او بیا هڅه وکړئ.",
       );
     default:
@@ -258,7 +258,7 @@ function Editor({ vault, target }: { vault: string; target: MediaTarget }) {
             {access?.denied && local
               ? copy(
                   "Only files on this phone are available.",
-                  "فقط فایل‌های این تلفن در دسترس هستند.",
+                  "فقط فایل‌های این تلفون در دسترس هستند.",
                   "یوازې د دې موبایل فایلونه شته.",
                 )
               : !access || access.denied
@@ -289,12 +289,12 @@ function Editor({ vault, target }: { vault: string; target: MediaTarget }) {
               ? (failureText(blocked.failure) ??
                 copy(
                   "Some files couldn’t upload. They are still on this phone.",
-                  "برخی فایل‌ها بارگذاری نشدند و هنوز در این تلفن هستند.",
+                  "برخی فایل‌ها بارگذاری نشدند و هنوز در این تلفون هستند.",
                   "ځینې فایلونه پورته نه شول. لا هم په دې موبایل کې دي.",
                 ))
               : copy(
                   "Files on this phone will upload once the tally syncs.",
-                  "پس از همگام‌سازی ثبت، فایل‌های این تلفن بارگذاری می‌شوند.",
+                  "پس از همگام‌سازی ثبت، فایل‌های این تلفون بارگذاری می‌شوند.",
                   "له همغږۍ وروسته به د دې موبایل فایلونه پورته شي.",
                 )}
           </Text>
@@ -377,7 +377,7 @@ function Editor({ vault, target }: { vault: string; target: MediaTarget }) {
               )
             : copy(
                 "It is deleted for everyone who can see this tally. Bills you already sent keep it.",
-                "برای همه کسانی که این ثبت را می‌بینند حذف می‌شود. در بیل‌هایی که قبلاً فرستاده‌اید باقی می‌ماند.",
+                "برای همه کسانی که این ثبت را می‌بینند حذف می‌شود. در بل‌هایی که قبلاً فرستاده‌اید باقی می‌ماند.",
                 "د ټولو هغو لپاره ړنګېږي چې دا ثبت ویني. په هغو بلونو کې چې مخکې مو لېږلي دي پاتې کېږي.",
               )
         }

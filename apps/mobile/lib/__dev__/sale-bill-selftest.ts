@@ -1,6 +1,10 @@
+import { profitOf } from "../profit";
+import { receiptRates } from "../bill-book";
+import { billRateCurrencies, wrongRate } from "../bill-rates";
+import { saleCost } from "../sale-cost";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { prepareBill } from "../bill-draft";
+import { prepareBill, setBillRate, startBill, type BillRow } from "../bill-draft";
 import { pricedBillDraft } from "../bill-rates";
 import type { ExchangeRates } from "../exchange-rates";
 import type { Product } from "../inventory-model";
@@ -184,6 +188,21 @@ const board: ExchangeRates = {
 };
 assert.equal(lineOf(pricedBillDraft(mixed, board), radio)?.price, "1650");
 
+const converted = setBillRate(mixed, "USD", "1/64.50");
+function receipt(draft: typeof mixed) {
+  const saved = prepareBill({ ...draft, number: "7" });
+  assert.ok("input" in saved);
+  return saved.input;
+}
+assert.equal(receipt(converted).bill!.items.at(-1)!.price_quote, "USD:1/64.50");
+assert.equal(receipt(pricedBillDraft(mixed, board)).bill!.items.at(-1)!.price_quote, "USD:1/66");
+assert.equal(receipt(writePrice(converted, lineOf(mixed, radio)!.key, "1700")).bill!.items.at(-1)!.price_quote, undefined);
+assert.equal(receipt(priced).bill!.items.at(-1)!.price_quote, undefined);
+const reopened = startBill("AFN", receipt(converted) as BillRow);
+assert.equal(receipt({ ...mixed, ...reopened }).bill!.items.at(-1)!.price_quote, "USD:1/64.50");
+reopened.items.at(-1)!.price = "1710";
+assert.equal(receipt({ ...mixed, ...reopened }).bill!.items.at(-1)!.price_quote, undefined);
+
 // Only an amount: no stock, and the same empty line is not added twice.
 const amount = addAmount(emptySale(), "مبلغ بل", "AFN");
 assert.equal(addAmount(amount.sale, "مبلغ بل", "AFN").sale.items.length, 1);
@@ -278,5 +297,50 @@ assert.deepEqual(
 );
 assert.equal(saleTotals(joined.sale).totalMinor, 2 * 54000);
 assert.ok("input" in prepareBill({ ...joined.sale, number: "9", payment: "cash" }));
+
+const manual = {
+  ...emptySale("AFN"), number: "9", items: [
+    { key: 1, name: "Box", quantity: "300", price: "11", cost: "10" },
+  ],
+};
+const manualSale = receipt(manual);
+assert.equal(manualSale.stock, undefined);
+assert.equal(manualSale.bill!.items[0].unit_cost_minor, 1000);
+assert.equal(profitOf([manualSale]).profit, 30000n);
+const edited = startBill("AFN", manualSale as BillRow);
+assert.equal(edited.items[0].cost, "10");
+edited.items[0].cost = "";
+assert.equal(receipt(edited).bill!.items[0].unit_cost_minor, 0);
+assert.equal(profitOf([receipt(edited)]).profit, 330000n);
+// A cleared cost says no more than one that was never written.
+for (const unit_cost_minor of [undefined, 0])
+  assert.equal(
+    saleCost({ ...manualSale, bill: { items: [{ qty_milli: 300000, unit_cost_minor }] } }, new Map())
+      .cost,
+    null,
+  );
+assert.equal(saleCost(manualSale, new Map()).cost, 300000n);
+// The cost of a whole line may be higher than any single amount.
+const dear = receipt({ ...manual, items: [{ ...manual.items[0], quantity: "999999", cost: "9999999999" }] });
+assert.equal(saleCost(dear, new Map()).cost, 999_999n * 999_999_999_900n);
+const foreignCost = { ...manual, items: [{ ...manual.items[0], price: "700", costCurrency: "USD" }] };
+assert.deepEqual(billRateCurrencies(foreignCost), ["USD"]);
+assert.ok("error" in prepareBill(foreignCost));
+const fx = receipt(setBillRate(foreignCost, "USD", "1/64.5"));
+assert.equal(fx.bill!.items[0].unit_cost_minor, 64500);
+assert.deepEqual(receiptRates(fx as BillRow), []);
+assert.equal(profitOf([fx]).profit, 1650000n);
+// Without the rate the cost is fine, and the rate is what is asked for.
+assert.equal(wrongRate(foreignCost), "USD");
+assert.equal(wrongRate(setBillRate(foreignCost, "USD", "1/64.5")), undefined);
+assert.equal(wrongRate(setBillRate(foreignCost, "USD", "x")), "USD");
+assert.equal(wrongRate({ ...foreignCost, items: [{ ...foreignCost.items[0], cost: "ten" }] }), undefined);
+assert.equal(receipt(pricedBillDraft(foreignCost, board)).bill!.items[0].unit_cost_minor, 66000);
+// A real cost must never become the explicit zero used for clearing it.
+const smallCost = { ...manual, currency: "USD", items: [
+  { ...manual.items[0], costCurrency: "AFN", cost: "0.15" },
+] };
+assert.deepEqual(prepareBill(setBillRate(smallCost, "AFN", "70")), { error: "invalidItem", line: 1 });
+assert.equal(receipt(setBillRate(smallCost, "AFN", "30")).bill!.items[0].unit_cost_minor, 1);
 
 console.log("sale bill: ok");

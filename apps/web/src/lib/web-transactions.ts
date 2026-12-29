@@ -1,3 +1,4 @@
+import { withoutBillCosts, withoutBillQuotes } from "../../../mobile/lib/transaction-model";
 import {
   getWebSession,
   isSameWebSession,
@@ -123,13 +124,15 @@ export function transactionChange(
 
 // The server keeps the payment method, bill and products that an edit leaves
 // out. It also keeps what the products cost, and hides that from seats without
-// inventory access. None of this makes the answer another transaction.
+// inventory access. A deleted sale gets back the exchange rates that an older
+// page left out. None of this makes the answer another transaction.
 function savedFields(row: TransactionInput, kept: TransactionInput) {
+  const bill = row.bill ?? kept.bill;
   return JSON.stringify(
     transactionInput({
       ...row,
       payment_method: row.payment_method ?? kept.payment_method,
-      bill: row.bill ?? kept.bill,
+      bill: bill && withoutBillCosts(withoutBillQuotes(bill)),
       stock: stockLines(row.stock ?? kept.stock ?? []),
     }),
   );

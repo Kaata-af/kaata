@@ -31,6 +31,7 @@ import { correctWebTransaction } from "../../lib/web-book-corrections";
 import { saveSales } from "../../lib/web-record-saves";
 import { isTransferAccount } from "../../lib/web-transfer";
 import { posSaleChange } from "./inventory-pos-model";
+import { wrongCost } from "./stock-sale";
 import { WebApiError } from "../../lib/web-auth";
 import { WebLedgerError } from "../../lib/web-ledger-protocol";
 import { saleRefusal, savedBefore } from "./sale-refusal";
@@ -52,6 +53,7 @@ import { workspaceCopy } from "./copy";
 import { DateField } from "./DateField";
 import { posCopy } from "./inventory-pos-copy";
 import { inventoryCopy } from "./inventory-copy";
+import { LineCost } from "./LineCost";
 import { filterStock } from "./inventory-list";
 import { asciiDigits, fieldDigits, money } from "./model";
 import { ReceiptMethodPicker } from "./ReceiptMethodPicker";
@@ -237,7 +239,9 @@ export function BillDialog({ row, ...place }: TransactionFormProps & { row: Tran
     changed && !fixed && read.problem
       ? read.problem === "date"
         ? t.invalidDate
-        : (read.problem === "invalidItem" && grouped) || b[read.problem]
+        : read.problem === "cost"
+          ? (wrongCost(draft, lang)?.text ?? "")
+          : (read.problem === "invalidItem" && grouped) || b[read.problem]
       : "";
   const said = waiting ? b.pending : stale ? words.edit("changedSince") : error || (canWrite ? "" : c.forbidden);
   const amount = (minor: number) => <bdi dir="ltr">{words.amount(minor, currency)}</bdi>;
@@ -468,6 +472,16 @@ function BillLine({
           />
         )}
         <span>{value && Number.isSafeInteger(value) ? <bdi dir="ltr">{words.amount(value, currency)}</bdi> : "—"}</span>
+        <button
+          type="button"
+          className="workspace-icon-button bill-line-remove"
+          aria-label={`${b.remove} · ${name}`}
+          title={b.remove}
+          disabled={locked || only}
+          onClick={onRemove}
+        >
+          <Icon name="trash" />
+        </button>
       </div>
       <div className="pos-line-fields">
         <div className="pos-stepper" role="group" aria-label={`${b.quantity} · ${name}`}>
@@ -500,6 +514,11 @@ function BillLine({
             <Plus />
           </button>
         </div>
+        {!line.productId && (
+          <span className="pos-line-word" aria-hidden="true">
+            {b.price}
+          </span>
+        )}
         <span className="workspace-joined">
           <input
             dir="ltr"
@@ -514,17 +533,8 @@ function BillLine({
           />
           <span dir="ltr">{currency}</span>
         </span>
-        <button
-          type="button"
-          className="workspace-icon-button bill-line-remove"
-          aria-label={`${b.remove} · ${name}`}
-          title={b.remove}
-          disabled={locked || only}
-          onClick={onRemove}
-        >
-          <Icon name="trash" />
-        </button>
       </div>
+      <LineCost line={line} currency={currency} disabled={locked} onChange={onChange} />
     </li>
   );
 }

@@ -47,7 +47,7 @@ export const settingsCopy = {
     settings: "تنظیمات",
     general: "عمومی",
     members: "اعضا",
-    bills: "بیل‌ها",
+    bills: "بل‌ها",
     hawala: "حواله",
     currencies: "واحدهای پول",
     credit: "حد اعتبار",

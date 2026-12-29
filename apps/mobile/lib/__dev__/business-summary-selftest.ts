@@ -1367,6 +1367,13 @@ async function run() {
   assert.equal(mixedReport.stock.soldCost, 36000n);
   assert.equal(mixedReport.transactions.sale, 60600n);
   assert.equal(mixedReport.profit?.profit, 24600n, "a typed line counts in full, like a sale without products");
+  const costed = JSON.parse(JSON.stringify(mixed));
+  costed.bill.items.at(-1).unit_cost_minor = 450;
+  sql.prepare("UPDATE book_transactions SET pending=? WHERE id=?").run(JSON.stringify(costed), sample.id);
+  const costedReport = businessSummary((await readSingle()).books, "AFN", range, true);
+  assert.equal(costedReport.profit?.profit, 24150n);
+  assert.equal(costedReport.stock.soldCost, 36000n, "typed goods never become stock");
+  sql.prepare("UPDATE book_transactions SET pending=? WHERE id=?").run(JSON.stringify(mixed), sample.id);
   // The commission of a hawala is income too, also while it waits to be sent.
   const slip = (commission_minor: number, more = {}) =>
     JSON.stringify({ currency: "AFN", occurred_at_ms: now, commission_minor, ...more });

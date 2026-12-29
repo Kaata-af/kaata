@@ -49,7 +49,7 @@ export function balanceCheckCopy(locale: string) {
     unavailable: tr(
       "This balance can’t be checked yet. Sync the book and review any pending changes.",
       "این بیلانس هنوز قابل مقایسه نیست. کاتا را همگام‌سازی و تغییرات در انتظار تأیید را بررسی کنید.",
-      "دا بیلانس لا نه شي پرتله کېدای. کاټا همغږې کړئ او پاتې بدلونونه وګورئ.",
+      "دا بیلانس لا نه شي پرتله کېدای. کاټه همغږې کړئ او پاتې بدلونونه وګورئ.",
     ),
     close: tr("Close", "بستن", "تړل"),
   };
