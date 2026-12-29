@@ -6,6 +6,7 @@ import { exchangeRates } from "../../lib/web-rates";
 import { quote, quotedRate } from "./exchange-quote";
 import {
   addPOSProduct,
+  addUnlistedLine,
   changePOSCurrency,
   newPOSDraft,
   pendingPOSKey,
@@ -459,4 +460,32 @@ test("a cart comes back after leaving the page, but only one this book can still
     saved.setItem(key, broken);
     assert.deepEqual(readPOSCart(saved, key, enabled), newPOSDraft("AFN"));
   }
+});
+
+test("a handwritten line is a phone bill item, never a stock movement", () => {
+  const line = { name: " Tea ", quantity: "۲.۵", price: "11", size: "box", currency: "AFN" };
+  const result = addUnlistedLine(newPOSDraft("USD"), line, enabled);
+  assert.ok("draft" in result);
+  const { draft, key } = result;
+  assert.equal(draft.currency, "AFN");
+  assert.equal(draft.items[0].key, key);
+  const tab = storage();
+  tab.setItem("cart", JSON.stringify(draft));
+  assert.deepEqual(readPOSCart(tab, "cart", enabled).items, draft.items);
+  const prepared = preparePOS(draft, catalog, enabled, []);
+  assert.ok("input" in prepared);
+  assert.equal(prepared.input.amount_minor, 2750);
+  assert.equal(prepared.input.stock, undefined);
+  assert.deepEqual(prepared.input.bill?.items, [
+    { name: "Tea (box)", qty_milli: 2500, unit_minor: 1100 },
+  ]);
+  const mixed = addPOSProduct(draft, flour, enabled);
+  const both = preparePOS(mixed, catalog, enabled, []);
+  assert.ok("input" in both);
+  assert.deepEqual(both.input.stock?.map((l) => l.product_id), [flour.id]);
+  assert.deepEqual(splitPOSDrafts(mixed, enabled), []);
+  for (const bad of [{ name: " " }, { quantity: "0" }, { price: "0" }, { price: "-4" },
+    { size: "x".repeat(100) }, { currency: "USD" }, { currency: "EUR" }])
+    assert.ok("error" in addUnlistedLine(draft, { ...line, ...bad }, enabled));
+  assert.ok("error" in addUnlistedLine({ ...draft, items: Array(50).fill(draft.items[0]) }, line, enabled));
 });

@@ -1769,3 +1769,28 @@ test("a list is read from where its copy ended", async () => {
   const next = await feeds.readFeed("sales", reader, 1, first.about);
   assert.deepEqual([next.rows.length, next.after, next.whole], [1, 2, false]);
 });
+
+test("offline handwritten sale survives reconnect, appears once in cash, and moves no stock", async () => {
+  const pos = await import("../pages/workspace/inventory-pos-model");
+  offline();
+  const line = { name: "Tea", size: "box", quantity: "3", price: "11", currency: "AFN" };
+  const result = pos.addUnlistedLine(pos.newPOSDraft("AFN"), line, ["AFN"]);
+  assert.ok("draft" in result);
+  const prepared = pos.preparePOS(result.draft, new Map(), ["AFN"], []);
+  assert.ok("input" in prepared);
+  const pending = await sell(pos.posSaleChange(prepared.input));
+  for (const revision of [0, 1]) {
+    if (revision) await online();
+    const row = domain.transactionRecord(list("sales").get(pending.id)!, !revision);
+    assert.equal(row.revision, revision);
+    assert.equal(row.stock, undefined);
+    assert.equal(list("stock").size, 0);
+    assert.deepEqual(row.bill?.items, [{ name: "Tea (box)", qty_milli: 3000, unit_minor: 1100 }]);
+    const book = domain.deriveCashBook("AFN", row.date, ["AFN"], ["AFN"],
+      { canCreate: true, canEdit: true, owner: "owner" }, [], [],
+      [{ ...row, status: revision ? "saved" : "pending" }], false);
+    assert.equal(book.day.income, 3300n);
+    assert.equal(book.day.sales, 3300n);
+  }
+  assert.deepEqual(states(), ["sent"]);
+});

@@ -9,6 +9,7 @@ import type { Transaction } from "../../lib/web-transactions";
 import { quotedRate } from "./exchange-quote";
 import {
   addPOSProduct,
+  addUnlistedLine,
   newPOSDraft,
   pricedPOSDraft,
   readPendingPOSCheckout,
@@ -481,4 +482,19 @@ test("the old page's cart moves here once, and can't be sold a second time there
     start(before);
     assert.deepEqual(Object.fromEntries(values), before);
   }
+});
+
+test("new Inventory accepts the same handwritten lines for cash and credit", () => {
+  const line = { name: "Tea", quantity: "3", price: "11", size: "box", currency: "AFN" };
+  const result = addUnlistedLine(emptySale(), line, currencies);
+  assert.ok("draft" in result);
+  const [sale] = save(result.draft);
+  assert.equal(sale.stock, undefined);
+  assert.equal(sale.amount_minor, 3300);
+  const [credit] = save({ ...result.draft, customerId: zahra.user_id, customer: zahra.name }, "account", { paid: "5" });
+  assert.equal(credit.bill?.paid_minor, 500);
+  assert.ok(credit.bill?.entry_id);
+  assert.deepEqual(credit.bill?.items, sale.bill?.items);
+  const split = { ...bill([flour], [charger]), splitPayment: true };
+  assert.ok("error" in addUnlistedLine(split, line, currencies));
 });
