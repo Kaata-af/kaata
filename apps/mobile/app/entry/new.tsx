@@ -615,8 +615,8 @@ export default function EntryFormScreen() {
             // since then keeps the currency it was typed in.
             const inUse =
               shownKey.current === key &&
-              (currencyPicked.current || calculationRef.current.expression !== "") &&
-              choices.currencies.includes(code);
+              (calculationRef.current.expression !== "" ||
+                (currencyPicked.current && choices.currencies.includes(code)));
             if (!inUse) code = begin;
             if (p && attempt.vaultId)
               rememberNewTally(attempt.vaultId, { ...choices, person: p, currency: begin });
@@ -966,6 +966,10 @@ export default function EntryFormScreen() {
       });
     } catch (err) {
       if (!isCurrent(attempt)) return;
+      if (err instanceof Error && err.message === "book_changed") {
+        setSaveError(t("entry.currency.disabled"));
+        return;
+      }
       if (err instanceof SessionChangedError || err instanceof TabAuthUnavailableError) {
         // Nothing was written. Without a sign-in a shared account takes nothing, and
         // the button now says so. In every other case Save can be pressed again.

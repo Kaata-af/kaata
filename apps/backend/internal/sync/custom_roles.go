@@ -40,6 +40,11 @@ func bookSeat(ctx context.Context, tx pgx.Tx, vault, account, device string, wri
 			return "", vis, err
 		}
 	}
+	if !write {
+		if err := credit.CheckBookVersion(ctx, tx, vault); err != nil {
+			return "", vis, err
+		}
+	}
 	var role string
 	if err := tx.QueryRow(ctx, seatSQL, vault, account, allowArchivedOwner).Scan(&role); errors.Is(err, pgx.ErrNoRows) {
 		return "", vis, ErrNotMember

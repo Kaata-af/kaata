@@ -402,7 +402,29 @@ export async function restoreFromSnapshot(
     // Serialize the complete seed, including the populated-book check. A sweep
     // starting a nested transaction on the shared handle can roll back ours.
     const alreadyPopulated = await applyEventMutex.runExclusive(() => seedSnapshot(snapshot, opts));
-    return await restoreFromSnapshotInner(snapshot, opts, alreadyPopulated);
+    const result = await restoreFromSnapshotInner(snapshot, opts, alreadyPopulated);
+    if (!alreadyPopulated && snapshot.rial?.from) {
+      const { emitLedgerApplied } = await import("./ledger-events");
+      emitLedgerApplied(snapshot.vault.id, "remote", "rial_toman_switched");
+      const { notifyTransactions } = await import("./transaction-sync");
+      notifyTransactions(snapshot.vault.id, "refresh");
+    }
+    return result;
+  } catch (error) {
+    const change = snapshot.rial;
+    if (change?.from && error instanceof Error && error.message === "rial_local_work_pending") {
+      const v = snapshot.vault.id;
+      // The seed has rolled back. Record the reason separately so the
+      // original book stays readable and the warning survives a restart.
+      await applyEventMutex.runExclusive(async () => {
+        const db = await getDb();
+        if (Number(await getAppMetaInTx(db, "rial_version:" + v) ?? 0) < change.version)
+          await setAppMetaInTx(db, "rial_hold:" + v, change.version + ":" + change.from);
+      });
+      const { emitLedgerApplied } = await import("./ledger-events");
+      emitLedgerApplied(v, "remote", "rial_hold");
+    }
+    throw error;
   } finally {
     try {
       await applyEventMutex.runExclusive(async () => clearCreditAlertRestoreLatches(await getDb()));
@@ -770,6 +792,19 @@ async function seedSnapshot(snapshot: Snapshot, opts: RestoreOptions): Promise<b
           AND rejected_at IS NULL`,
       v.id,
     );
+
+    // The seed overwrote edits and deletions in the tail from any device.
+    // Duplicate inserts cannot replay them. Keep membership proofs applied
+    // because the seed leaves the membership and device registers intact.
+    if (!alreadyPopulated && snapshot.rial && snapshot.events.length) {
+      await db.runAsync(
+        `UPDATE event_log SET applied_at=NULL,quarantine_reason=NULL
+          WHERE vault_id=? AND rejected_at IS NULL AND tombstone_reason IS NULL
+          AND event_type NOT GLOB 'vault_member*' AND event_type NOT GLOB 'vault_device*'
+          AND event_id IN (SELECT value FROM json_each(?))`,
+        v.id, JSON.stringify(snapshot.events.map(event => event.event_id)),
+      );
+    }
 
     // 7. Seed app_meta. hlc_last is per-device
     //    global, so the MAX across restored vaults is what we want — merge

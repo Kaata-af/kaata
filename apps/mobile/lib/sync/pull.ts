@@ -13,7 +13,7 @@
 
 import { getBackendUrl } from "../api";
 import { currencyRequestHeaders } from "../currency-sync";
-import { assertRialSnapshot, switchSequence } from "../rial-restore";
+import { assertRialSnapshot, hasRialWork, hasWaitingReview, switchSequence } from "../rial-restore";
 import { needsHawalaRecovery, recoverHawalaTallies } from "../hawala-recovery";
 import { syncCustomerNumbersHistory, syncPersonNotesHistory, syncTallyNotesHistory } from "../person-note-sync";
 import { applyForCurrentSession, captureCurrentSession, type SessionSnapshot } from "../auth";
@@ -269,6 +269,24 @@ async function pullWithPriority(
           return { pulled: totalPulled };
         }
         if (ingestedAny) await apply(() => projectPending(vaultId, true, false));
+        // A lost push reply can leave the very same signed event in this
+        // page and in the outbox. Only the authenticated server, never a
+        // nearby peer or a matching amount, can supply this receipt.
+        await apply(() => applyEventMutex.runExclusive(async () => {
+          const db = await getDb();
+          await db.withTransactionAsync(async () => {
+            for (const e of batch.events) {
+              if (!e.event_sig_b64 || !e.signer_device_pubkey) continue;
+              await db.runAsync(
+                `UPDATE event_log SET server_acked_at=? WHERE vault_id=? AND event_id=?
+                  AND device_id=? AND event_sig_b64=? AND signer_device_pubkey=?
+                  AND event_type=? AND target_id=? AND server_acked_at IS NULL AND rejected_at IS NULL`,
+                Date.now(), vaultId, e.event_id, e.device_id, e.event_sig_b64,
+                e.signer_device_pubkey, e.event_type, e.target_id,
+              );
+            }
+          });
+        }));
         const result = await restoreFromSnapshot(snapshot, { session, setActiveDefault: false });
         await apply(async () => { emitLedgerApplied(vaultId, "remote"); });
         cursor = await getLastPulledServerSeq(vaultId);
@@ -349,6 +367,11 @@ async function fetchOnePage(
   requestHawalaBaselines = false,
 ): Promise<PullResponse> {
   const currencyHeaders = await currencyRequestHeaders(await getDb(), vaultId);
+  // Never let a failed readiness check interfere with ordinary pulls.
+  const waiting = await applyEventMutex.runExclusive(async () => {
+    const db = await getDb();
+    return await hasRialWork(db, vaultId) || await hasWaitingReview(db, vaultId);
+  }).catch(() => true);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), PULL_TIMEOUT_MS);
 
@@ -356,7 +379,7 @@ async function fetchOnePage(
     `${baseUrl}/v1/sync/pull` +
     `?vault_id=${encodeURIComponent(vaultId)}` +
     `&after_server_seq=${afterServerSeq}` +
-    `&limit=${limit}` +
+    `&limit=${limit}&rial_pending=${waiting ? 1 : 0}` +
     (requestCurrencyBaselines ? "&entry_currency_baselines=1" : "") +
     (requestHawalaBaselines ? "&hawala_baselines=1" : "");
 

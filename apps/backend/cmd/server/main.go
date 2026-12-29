@@ -299,6 +299,7 @@ func main() {
 	// the snapshot cron uses its own dedicated 4-conn Postgres pool so a
 	// slow snapshot replay can't starve user-facing request connections.
 	syncSvc := syncapi.NewService(pool)
+	syncSvc.EnableRialPhones(os.Getenv("KAATA_RIAL_PHONES") == "1")
 	syncSvc.SetMediaStore(mediaStore)
 	syncSvc.SetRates(ratesSvc)
 	if requireObjects {

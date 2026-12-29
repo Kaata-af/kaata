@@ -299,7 +299,16 @@ export async function ingestPulledEvents(
         if (!didInsert && !(await db.getFirstAsync(
           "SELECT 1 FROM event_log WHERE event_id=? AND vault_id=? AND event_type=? AND device_id=?",
           ev.event_id, ev.vault_id, ev.event_type, ev.device_id,
-        ))) throw new Error("pulled_event_not_stored");
+        ))) {
+          // Two installations can answer the same restored Rial review
+          // before either learns which signed copy the server accepted.
+          if (ev.event_type !== "entry_created" || !ev.event_sig_b64 || !ev.signer_device_pubkey ||
+              !(await getAppMetaInTx(db, "rial_version:" + ev.vault_id)) ||
+              !(await (await import("../rial-review")).releaseDuplicateAnswer(db, ev)))
+            throw new Error("pulled_event_not_stored");
+          didInsert = await ingestRowInTx(db, ev, ingestedAtMs, ingestedAtMs);
+          if (!didInsert) throw new Error("pulled_event_not_stored");
+        }
         const heldDeletion = !didInsert && ev.event_type === "entry_deleted" && !entryMoveId(ev) &&
           (!!await db.getFirstAsync(
             "SELECT 1 FROM credit_mutation_baselines WHERE event_id=? AND vault_id=?", ev.event_id, ev.vault_id,

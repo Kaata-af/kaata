@@ -23,17 +23,23 @@ import (
 )
 
 type rialPreview struct {
-	Change    rialChange        `json:"change"`
-	Entries   int               `json:"entries"`
-	Customers int               `json:"customers"`
-	Records   int               `json:"records"`
-	Before    map[string]string `json:"before"`
-	After     map[string]string `json:"after"`
-	Blocks    []rt.Block        `json:"blocks"`
-	Names     map[string]string `json:"names"`
-	CanUndo   bool              `json:"can_undo"`
-	Version   int64             `json:"version"`
+	PhonesEnabled bool              `json:"phones_enabled"`
+	MinimumPhone  string            `json:"minimum_phone,omitempty"`
+	Phones        []rialPhone       `json:"phones,omitempty"`
+	PhonesClosed  bool              `json:"phones_closed,omitempty"`
+	Change        rialChange        `json:"change"`
+	Entries       int               `json:"entries"`
+	Customers     int               `json:"customers"`
+	Records       int               `json:"records"`
+	Before        map[string]string `json:"before"`
+	After         map[string]string `json:"after"`
+	Blocks        []rt.Block        `json:"blocks"`
+	Names         map[string]string `json:"names"`
+	CanUndo       bool              `json:"can_undo"`
+	Version       int64             `json:"version"`
 }
+type rialUnusedConfirmed struct{}
+
 type rialBackup struct {
 	Settings rialChange
 	Rows     map[string]rialRow
@@ -60,8 +66,9 @@ func rialSetting(current, from string) string {
 var errRialConflict = errors.New("review this book again")
 var errRialDenied = errors.New("Rial switch unavailable")
 
-func prepareRial(ctx context.Context, tx pgx.Tx, vault, from string, undo bool, offset int) (*rialPlan, error) {
+func (s *Service) prepareRial(ctx context.Context, tx pgx.Tx, vault, from string, undo bool, offset int) (*rialPlan, error) {
 	var cur, def, legacy string
+	// Preserve the original web-only test until the rollout is explicitly enabled.
 	var used, web bool
 	if err := tx.QueryRow(ctx, `SELECT currency,default_entry_currency,legacy_currency,(`+rialUsedSQL+`),
  NOT EXISTS(SELECT 1 FROM vault_members m WHERE m.vault_id=$1 AND m.revoked_at IS NULL AND m.accepted_at IS NOT NULL AND
@@ -114,8 +121,28 @@ func prepareRial(ctx context.Context, tx pgx.Tx, vault, from string, undo bool, 
 	settings := rialChange{Currency: cur, Default: def, Enabled: enabled}
 	preview := &rialPreview{Blocks: []rt.Block{}, Names: map[string]string{}}
 	w := &rialPlan{rialWork: rialWork{From: from, Rows: rows, Before: before, Changed: map[string]bool{}, Preview: preview, Offset: offset}, Seq: seq, Projection: &p, Backup: rialBackup{Settings: settings, Rows: map[string]rialRow{}}}
-	if !web {
+	preview.PhonesEnabled = s.rialPhones
+	preview.MinimumPhone = minimumRialPhone
+	preview.Phones, err = rialPhones(ctx, tx, vault, seq)
+	if err != nil {
+		return nil, err
+	}
+	var reviewPhones []string
+	preview.PhonesClosed = (!web || len(preview.Phones) > 0) && !s.rialPhones
+	if preview.PhonesClosed {
 		w.block(vault, "phone")
+	}
+	for i := range preview.Phones {
+		phone := &preview.Phones[i]
+		// Undo already requires the switch to be the last financial change.
+		// A current phone still exactly one event behind is in the restored unit.
+		if undo && phone.Status == "sync" && phone.beforeSwitch {
+			phone.Status = "before_switch"
+		}
+		reviewPhones = append(reviewPhones, phone.device, phone.Status)
+		if phone.Status == "update" || phone.Status == "sync" {
+			w.block(vault, "phone")
+		}
 	}
 	for id, rel := range p.Relationships {
 		if u := p.Users[rel.UserBID]; u != nil {
@@ -197,7 +224,7 @@ func prepareRial(ctx context.Context, tx pgx.Tx, vault, from string, undo bool, 
 	if len(change.Enabled) > 64 {
 		w.block(vault, "range")
 	}
-	change.Token = rialHash(vault, seq, settings, before, from, undo, offset)
+	change.Token = rialHash(vault, seq, settings, before, from, undo, offset, reviewPhones)
 	preview.Change = change
 	customers := map[string]bool{}
 	for id, e := range p.Entries {
@@ -371,7 +398,8 @@ func (h *Handler) RialToman(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	result, err := h.svc.rialSwitch(r.Context(), v, c.AccountID, c.InstallID, q.Get("from"), q.Get("undo") == "1", offset, ev)
+	ctx := context.WithValue(r.Context(), rialUnusedConfirmed{}, q.Get("unused") == "1")
+	result, err := h.svc.rialSwitch(ctx, v, c.AccountID, c.InstallID, q.Get("from"), q.Get("undo") == "1", offset, ev)
 	switch {
 	case errors.Is(err, errRialDenied), errors.Is(err, ErrNotMember):
 		httpx.Error(w, 403, "unavailable")
@@ -426,7 +454,7 @@ func (s *Service) rialSwitch(ctx context.Context, v, account, device, from strin
 			return nil, err
 		}
 	}
-	plan, err := prepareRial(ctx, tx, v, from, undo, offset)
+	plan, err := s.prepareRial(ctx, tx, v, from, undo, offset)
 	if err != nil {
 		return nil, err
 	}
@@ -451,11 +479,17 @@ func (s *Service) rialSwitch(ctx context.Context, v, account, device, from strin
 				}
 				blocks = append(blocks, b)
 			}
+			plan.Preview.Phones = nil
 			plan.Preview.Names = names
 			plan.Preview.Records = 0
 			plan.Preview.Blocks = blocks
 		}
 		return plan.Preview, nil
+	}
+	for _, phone := range plan.Preview.Phones {
+		if (phone.Status == "unused" || phone.Status == "signed_out") && ctx.Value(rialUnusedConfirmed{}) != true {
+			return nil, errRialConflict
+		}
 	}
 	var signed rialChange
 	if json.Unmarshal(ev.Payload, &signed) != nil || !reflect.DeepEqual(signed, plan.Preview.Change) || len(plan.Preview.Blocks) > 0 || CompareHLC(HLC{PMS: ev.HLC.PhysicalMS, L: ev.HLC.Logical, DID: device}, plan.Clock) <= 0 || ev.HLC.PhysicalMS > time.Now().Add(5*time.Minute).UnixMilli() {

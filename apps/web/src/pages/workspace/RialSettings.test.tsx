@@ -34,11 +34,27 @@ test("preview isolates English money in all languages and warns before confirmat
     const ui = render(0);
     assert.match(ui, /<strong dir="ltr"><bdi dir="ltr">45,000,000\.1 /);
     assert.match(ui, /<bdi dir="ltr">4,500,000\.01 /);
-    if (lang === "fa") assert.ok(ui.includes("بعد از تبدیل، این کاتا تا نسخهٔ تازهٔ برنامه فقط در وب باز می‌شود."));
+    assert.ok(ui.includes(({en:"only on the web",fa:"فقط در وب",ps:"یوازې په وېب"})[lang]));
+    const closed = renderToStaticMarkup(<RialPreviewDetails lang={lang} vault="book" undo={false}
+      preview={{...preview, phones_closed:true, phones:[{name:"Hidden",version:"3.3.2",status:"update",last_sync:null}]}}
+      blocks={[{id:"book",reason:"phone"}]} />);
+    assert.match(closed,/role="status"/);
+    assert.doesNotMatch(closed,/Hidden|3\.3\.|role="alert"/);
+    const phones = renderToStaticMarkup(<RialPreviewDetails lang={lang} vault="book" undo={false}
+      preview={{...preview, minimum_phone:"3.3.3", phones_enabled:true, phones:[
+        {name:"Owner",model:"Android",version:"3.3.1",status:"update",last_sync:"2026-12-01T10:00:00Z"},
+        {name:"Editor",model:"iOS",version:"3.3.3",status:"sync",last_sync:null},
+        {name:"Former",model:"Android",version:"3.3.2",status:"signed_out",last_sync:null},
+        {name:"Held",model:"Android",version:"3.3.3",status:"before_switch",last_sync:null},
+      ]}} blocks={[{id:"book",reason:"phone"}]} />);
+    assert.match(phones,/Owner.*Android.*3\.3\.1.*2026.*3\.3\.3.*Editor.*iOS/);
+    assert.ok(phones.includes(({en:"Signed out",fa:"از حساب خارج شده",ps:"له حسابه وتلی"})[lang]));
+    assert.ok(phones.includes(({en:"Still using the previous currency.",fa:"گوشی هنوز واحد قبلی را دارد.",ps:"موبایل لا پخوانی واحد کاروي."})[lang]));
+    assert.doesNotMatch(phones,/کاته|کاټه|کاټې/);
     const blocked = render(27);
     assert.equal(blocked.match(/<li>/g)?.length, 20);
     assert.ok(!blocked.includes("entry-20"));
-    assert.ok(blocked.includes("<p>" + (7).toLocaleString(lang) + " "));
+    assert.ok(blocked.includes("<p>" + (7).toLocaleString("en-US") + " "));
   }
 });
 

@@ -1776,7 +1776,7 @@ async function assertPeerCurrencyCompatible(vaultId: string, peer: PeerSession):
     throw new MeshVMCRevokedError("Limited seats require server-filtered access");
   const db = await getDb();
   // Peer frontiers cannot prove a matching switch snapshot.
-  if (await db.getFirstAsync("SELECT 1 FROM app_meta WHERE key=?", "rial_version:" + vaultId))
+  if (await db.getFirstAsync("SELECT 1 FROM app_meta WHERE key IN (?,?)", "rial_version:" + vaultId, "rial_hold:" + vaultId))
     throw new MeshVMCRevokedError("Sync this converted book through the server");
   if (!peer.balanceExchanges) {
     const restored = await db.getFirstAsync(
@@ -2299,6 +2299,9 @@ async function applyIncomingBatch(
         // see the two-mutex layering comment at the require site above.
         await applyEventMutex.runExclusive(() =>
           db.withTransactionAsync(async () => {
+            // A switch can land between the batch check and this writer.
+            if (await db.getFirstAsync("SELECT 1 FROM app_meta WHERE key IN (?,?)", "rial_version:" + expectedVaultId, "rial_hold:" + expectedVaultId))
+              throw new MeshVMCRevokedError("Sync this converted book through the server");
             await ingestRowInTx(db, event, ingestedAtMs, null);
           }),
         );

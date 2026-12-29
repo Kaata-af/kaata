@@ -434,6 +434,14 @@ export async function appendEntryCreated(args: PrivateEntryInput & {
             "private",
           );
       }
+      // The switch can commit after the form read the enabled list. Compare
+      // again under the same SQLite writer lock that will sign the tally.
+      if ((currency === "IRR" || currency === "IRT") && await tx.getFirstAsync(
+        `SELECT 1 FROM app_meta WHERE key=? OR (key=? AND NOT EXISTS (
+           SELECT 1 FROM vault_settings s, json_each(s.value) c
+           WHERE s.vault_id=? AND s.key='enabled_currencies' AND c.value=?))`,
+        "rial_hold:" + vaultId, "rial_version:" + vaultId, vaultId, currency,
+      )) throw new Error("book_changed");
       await args.preflight?.(tx);
       const latestBoundary = await assertPrivateGroupWrite(args.relationshipId, vaultId, tx);
       if (!occurrence && recordedAtMs <= latestBoundary)

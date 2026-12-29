@@ -203,6 +203,7 @@ var purgedTables = []string{
 	"inventory_clocks",
 	"cashbook_records",
 	"rial_switches",
+	"rial_phone_sync",
 	"customer_credit_limits",
 	"customer_credit_limit_notifications",
 	"customer_credit_limit_notification_revisions",

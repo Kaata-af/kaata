@@ -5,6 +5,11 @@ import { outboxItems } from "./web-outbox";
 import { forgetLedgerCopy } from "./web-copies";
 
 export type RialPreview = {
+  phones?: { name: string; model?: string; version: string; last_sync: string | null;
+    status: "update" | "sync" | "ready" | "unused" | "before_switch" | "signed_out" }[];
+  phones_enabled?: boolean;
+  phones_closed?: boolean;
+  minimum_phone?: string;
   version: number;
   entries: number;
   customers: number;
@@ -45,19 +50,20 @@ export async function reviewRial(book: WebLedger, from: string, undo: boolean, s
   return webRequest<RialPreview>(route(book, from, undo), { signal });
 }
 
-export async function saveRial(book: WebLedger, preview: RialPreview | null) {
+export async function saveRial(book: WebLedger, preview: RialPreview | null, unused = false) {
   const session = getWebSession();
   if (!session || book.role !== "owner") throw new Error("owner");
   const storageKey = key(book);
   let attempt = pendingSwitch(book);
   if (!attempt) {
-    if (!preview || preview.blocks.length || hasUnsent(book)) throw new Error("review");
+    if (!preview || preview.blocks.length || hasUnsent(book) ||
+        (!unused && preview.phones?.some(phone => phone.status === "unused"))) throw new Error("review");
     const fresh = await getWebLedger(book.vault_id);
     if ((fresh.rial_version ?? 0) !== preview.version) throw new Error("review");
     const signed = await signWebOperation(session, fresh, "vault.settings", () => [{
       eventID: crypto.randomUUID(), type: "rial_toman_switched", target: book.vault_id, payload: preview.change,
     }]);
-    attempt = { event: signed.events[0], path: route(book, preview.change.from, !!preview.change.undo) };
+    attempt = { event: signed.events[0], path: route(book, preview.change.from, !!preview.change.undo) + (unused ? "&unused=1" : "") };
     writeWebBrowserValue(storageKey, JSON.stringify(attempt));
   }
   try {

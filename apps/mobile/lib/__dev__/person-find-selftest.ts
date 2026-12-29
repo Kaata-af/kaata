@@ -905,6 +905,7 @@ const list = homeListMocks({
 libMocks["home-memory"] = list.modules["../lib/home-memory"];
 libMocks["home-scope"] = list.modules["../lib/home-scope"];
 const homeModule = compile("../../app/index", {
+  "../components/RialReview": { RialReview: () => null },
   ...screenMocks("../"),
   ...list.modules,
   "../components/NotificationDropdown": mockNotificationDropdown(react.useState),

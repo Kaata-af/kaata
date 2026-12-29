@@ -15,6 +15,7 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { LoadingIndicator } from "../../components/LoadingIndicator";
 import { Button } from "../../components/Button";
+import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { CurrencySelector } from "../../components/CurrencySelector";
 import { CalculatorTextInput } from "../../components/FormField";
 import { LeaveLimited } from "../../components/members/LeaveLimited";
@@ -40,6 +41,7 @@ import {
   limitedBalances,
   LimitedWriteRejected,
   loadLimitedBook,
+  omitLimitedChange,
   saveLimitedChange,
   type LimitedBookView,
   type LimitedEntry,
@@ -91,6 +93,7 @@ function Workspace({ id }: { id: string }) {
   const dir = textDir(rtl);
   const entryActionLabels = getEntryActionLabels(useEntryActionPreset());
   const [book, setBook] = useState<LimitedBookView | null>(null);
+  const [omitting, setOmitting] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
@@ -152,7 +155,7 @@ function Workspace({ id }: { id: string }) {
     () => (ledger ? limitedBalances(entries, ledger.visibility) : null),
     [entries, ledger],
   );
-  const attachmentFor = useTallyAttachments(person ? ledger?.vault_id ?? null : null, entries);
+  const attachmentFor = useTallyAttachments(person ? (ledger?.vault_id ?? null) : null, entries);
   const rows = useMemo(
     () =>
       person
@@ -180,6 +183,32 @@ function Workspace({ id }: { id: string }) {
     else router.replace("/");
   }
 
+  async function omit() {
+    if (!book?.held || omitting !== book.held.id || working.current) return;
+    working.current = true;
+    setSaving(true);
+    setOmitting(null);
+    setMessage("");
+    try {
+      await omitLimitedChange(book);
+      if (mounted.current) select(null);
+    } catch {
+      if (mounted.current)
+        setMessage(
+          copy(
+            "Check the waiting tally again.",
+            "ثبت در انتظار را دوباره بررسی کنید.",
+            "پاتې ثبت بیا وګورئ.",
+          ),
+        );
+    } finally {
+      working.current = false;
+      if (mounted.current) {
+        setSaving(false);
+        await refresh();
+      }
+    }
+  }
   async function save(input?: LimitedInput) {
     if (!book || working.current) return;
     working.current = true;
@@ -268,22 +297,57 @@ function Workspace({ id }: { id: string }) {
             {message}
           </Text>
         )}
-        {book.pending && (
+        {book.held ? (
           <View style={s.card}>
             <Text style={[s.text, dir]}>
+              {book.held.name} ·{" "}
+              {book.held.type === "debt" ? entryActionLabels.outgoing : entryActionLabels.incoming}{" "}
+              · {money(book.held.amount, book.held.currency)}
+            </Text>
+            <Text style={[s.text, dir]}>
               {copy(
-                "A save is waiting for confirmation. Retry to check it safely.",
-                "یک ثبت در انتظار تأیید است. برای بررسی دوباره تلاش کنید.",
-                "یو ثبت تایید ته منتظر دی. د کتلو لپاره بیا هڅه وکړئ.",
+                "The currency changed. Check with the owner before entering this tally again.",
+                "واحد پول تغییر کرد. پیش از ثبت دوباره، با صاحب کاتا بررسی کنید.",
+                "د پیسو واحد بدل شو. تر بیا ثبت مخکې د کاتا له خاوند سره یې وګورئ.",
               )}
             </Text>
             <Button
-              label={t("common.retry")}
-              onPress={() => void save()}
+              label={copy("Do not record", "ثبت نکن", "مه یې ثبتوئ")}
               disabled={busy}
-              loading={saving}
+              onPress={() => setOmitting(book.held?.id ?? null)}
+            />
+            <ConfirmDialog
+              visible={omitting === book.held.id}
+              destructive
+              title={copy(
+                "Stop sending this tally?",
+                "فرستادن این ثبت متوقف شود؟",
+                "د دې ثبت لېږل ودرول شي؟",
+              )}
+              description={book.held.name + " · " + money(book.held.amount, book.held.currency)}
+              confirmLabel={copy("Do not record", "ثبت نکن", "مه یې ثبتوئ")}
+              onConfirm={() => void omit()}
+              onCancel={() => setOmitting(null)}
             />
           </View>
+        ) : (
+          book.pending && (
+            <View style={s.card}>
+              <Text style={[s.text, dir]}>
+                {copy(
+                  "A save is waiting for confirmation. Retry to check it safely.",
+                  "یک ثبت در انتظار تأیید است. برای بررسی دوباره تلاش کنید.",
+                  "یو ثبت تایید ته منتظر دی. د کتلو لپاره بیا هڅه وکړئ.",
+                )}
+              </Text>
+              <Button
+                label={t("common.retry")}
+                onPress={() => void save()}
+                disabled={busy}
+                loading={saving}
+              />
+            </View>
+          )
         )}
         {!person && !ledger.visibility.hide_members && book.members.length > 0 && (
           <>

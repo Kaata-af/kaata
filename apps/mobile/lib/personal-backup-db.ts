@@ -1339,8 +1339,22 @@ async function sanitize(db: DB, target?: Meta): Promise<void> {
   if (names.has("_old_shopkeeper")) await db.execAsync("DROP TABLE _old_shopkeeper;");
   for (const { key } of await db.getAllAsync<{
     key: string;
-  }>("SELECT key FROM app_meta"))
+  }>("SELECT key FROM app_meta")) {
+    // Review drafts live outside entries and the retry queue. Rebind
+    // only their install on verified import, preserving owner and book.
+    const [kind,vault,account,install,event,...extra] = key.split(":");
+    if (kind === "rial_version" && UUID.test(vault) && !account) continue;
+    if ((kind === "rial_review" || kind === "rial_cash_review") && !extra.length && [vault,account,install,event].every(id => UUID.test(id))) {
+      if (target) {
+        const destination = target.get("install_id");
+        if (!destination || !UUID.test(destination)) fail("invalid");
+        await db.runAsync("UPDATE app_meta SET key=? WHERE key=?",
+          [kind,vault,account,destination,event].join(":"),key);
+      }
+      continue;
+    }
     if (!KEEP_META.has(key)) await db.runAsync("DELETE FROM app_meta WHERE key=?", key);
+  }
   for (const table of CLEAR_TABLES)
     if (names.has(table)) await db.execAsync(`DELETE FROM ${quote(table)};`);
   if (names.has("tab_links"))

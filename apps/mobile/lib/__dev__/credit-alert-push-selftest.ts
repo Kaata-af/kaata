@@ -14,6 +14,7 @@ function fixture() {
     CREATE TABLE users(id TEXT PRIMARY KEY,archived_at INTEGER);
     CREATE TABLE relationships(id TEXT PRIMARY KEY,vault_id TEXT,user_b_id TEXT,archived_at INTEGER);
     INSERT INTO vaults VALUES('v1',NULL),('v2',NULL),('archived',1);
+    ALTER TABLE vaults ADD COLUMN legacy_currency TEXT;
     INSERT INTO users VALUES('p',NULL),('removed',1);
     INSERT INTO relationships VALUES('r1','v1','p',NULL),('r2','v2','p',NULL),('gone','v1','removed',NULL);`);
   const db = {
@@ -172,9 +173,12 @@ function fixture() {
 
 async function main() {
   const f = fixture();
+  f.sql.exec("INSERT INTO app_meta VALUES('rial_version:v1','12')");
   await f.module.syncCreditAlertPushSubscriptions();
   assert.equal(f.requests.length, 1, "register only owner/admin readable active vaults");
   assert.match(f.requests[0].url, /credit-alerts\/notifications\?vault_id=v1$/);
+  assert.equal(f.requests[0].headers["X-Kaata-Rial-Phone"],"2");
+  assert.equal(f.requests[0].headers["X-Kaata-Book-Version"],"12");
   assert.equal(f.requests[0].body.install_id, "install-a");
   assert.equal(f.requests[0].body.token, "synthetic-token");
   assert.equal(f.requests[0].body.preferences.credit_alerts, true);

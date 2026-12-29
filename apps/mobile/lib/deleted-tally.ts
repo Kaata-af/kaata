@@ -86,6 +86,9 @@ export async function reconcileDeletedTally(tx: SQLiteTx, event: LedgerEvent): P
          AND e.transfer_id IS NULL AND e.hawala_id IS NULL`, event.vault_id, event.target_id,
   );
   if (!row) return;
+  // A switched book's current tombstone already has the snapshot unit.
+  // Folding the original creation here would put the pre-switch value back.
+  if (await tx.getFirstAsync("SELECT 1 FROM app_meta WHERE key=?", "rial_version:" + event.vault_id)) return;
   const last = await readAdmittedDeletion(tx, event.vault_id, event.target_id, row.currency, event);
   if (!last) return;
   await tx.runAsync(

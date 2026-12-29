@@ -88,6 +88,8 @@ async function request(
     });
     if (!response.ok) {
       const reason = await response.json().catch(() => null);
+      // Version conflicts are never a verdict on the queued mutation.
+      if (reason?.error_code === "book_changed") throw new Error("book_changed");
       throw new ResponseError(response.status, reason?.error_code, reason?.reversal_id, reason?.replacement_id, reason?.source_id);
     }
     return await response.json();
@@ -341,8 +343,14 @@ async function exchangeInventory(session: SessionSnapshot, vault: string) {
 }
 
 async function exchange(vault: string, includeCash: boolean, includeInventory: boolean) {
-  const session = await captureCurrentSession();
-  if (!session.accountId || !session.jwt || isLimitedVault(vault)) return;
+  const here = await captureCurrentSession();
+  if (!here.accountId || !here.jwt || isLimitedVault(vault)) return;
+  // The feed may have left the server before the phone installed a newer
+  // snapshot. Pin the entire pass and check again inside each local writer.
+  const version = await (await getDb()).getFirstAsync<{ value: string }>(
+    "SELECT value FROM app_meta WHERE key=?", "rial_version:" + vault,
+  );
+  const session = { ...here, rialFeedVersion: version?.value ?? "0" };
   if (includeInventory)
     await import("./vault-api").then((api) => api.listVaults(session)).catch(() => {});
   // Fetch concurrent work and check current access first. No transaction data

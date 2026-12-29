@@ -591,6 +591,7 @@ func (h *Handler) Pull(w http.ResponseWriter, r *http.Request) {
 	if !allowEntryCurrencyEvents(w, r, res.Events) {
 		return
 	}
+	h.svc.noteRialPull(r, vaultID, claims.AccountID, claims.InstallID, afterServerSeq)
 	if q.Get("hawala_baselines") == "1" {
 		if !requireHawalaJournalClient(w, r) {
 			return

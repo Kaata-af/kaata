@@ -69,6 +69,7 @@ import { useNotificationDropdown } from "../components/NotificationDropdown";
 import { KeptTab } from "../components/KeptTab";
 import { LoadingIndicator } from "../components/LoadingIndicator";
 import { LoadingSkeleton } from "../components/LoadingSkeleton";
+import { RialReview } from "../components/RialReview";
 import { LostHawalas } from "../components/LostHawalas";
 import { CustomerRows, PendingCustomerRows, type CustomerRowsProps } from "../components/CustomerRows";
 import { HomeBalanceSummary } from "../components/HomeBalanceSummary";
@@ -3351,6 +3352,7 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
                         ) : null,
                     })}
 
+                    {activeVaultId && <RialReview key={"rial:"+activeVaultId} vault={activeVaultId} />}
                     {activeVaultId && <LostHawalas key={activeVaultId} vault={activeVaultId} />}
                     <UpdateBanner
                       welcomeGuidance={

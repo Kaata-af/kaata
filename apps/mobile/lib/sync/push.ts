@@ -187,8 +187,15 @@ export type PushResult = {
   rejected: number;
 };
 
+const pushing = new Map<string, number>();
+export function pushingBook(vault: string) { return pushing.has(vault); }
 export function pushEvents(vaultId: string): Promise<PushResult> {
-  return withSyncPriority(() => pushWithPriority(vaultId));
+  pushing.set(vaultId, (pushing.get(vaultId) ?? 0) + 1);
+  return withSyncPriority(() => pushWithPriority(vaultId)).finally(() => {
+    const left = (pushing.get(vaultId) ?? 1) - 1;
+    if (left) pushing.set(vaultId, left);
+    else pushing.delete(vaultId);
+  });
 }
 
 async function pushWithPriority(vaultId: string): Promise<PushResult> {
@@ -213,6 +220,9 @@ async function pushBatch(
 ): Promise<PushResult & { continueDrain?: boolean }> {
   const db = await getDb();
   const accountId = getSessionAccountIdSync();
+  // Pin the version before selecting signed work. A seed racing capability
+  // checks must never put a newer version on an already selected batch.
+  const currencyHeaders = await applyEventMutex.runExclusive(() => currencyRequestHeaders(db, vaultId));
 
   // expo-sqlite shares this connection with local transactions. Read only
   // after an atomic ownership handover commits, never its promotion half.
@@ -459,7 +469,6 @@ async function pushBatch(
     )
   )
     await ensureCurrencySyncSupported(baseUrl, jwt);
-  const currencyHeaders = await currencyRequestHeaders(db, vaultId);
   // An older backend returns 404 for conversion instead of refusing its signed pair.
   const exchange =
     pairId &&

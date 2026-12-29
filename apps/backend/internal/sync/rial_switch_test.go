@@ -80,7 +80,10 @@ func TestRialGateUnswitched(t *testing.T) {
 	}
 }
 
-func TestRialBookPostgres(t *testing.T) {
+func TestRialBookPostgres(t *testing.T) { exerciseRialBook(t, false) }
+func TestRialLongHistory(t *testing.T)  { exerciseRialBook(t, true) }
+
+func exerciseRialBook(t *testing.T, long bool) {
 	f := newWebUsageFixture(t)
 	ctx := t.Context()
 	v := f.vaultID
@@ -99,13 +102,33 @@ func TestRialBookPostgres(t *testing.T) {
 	exec(`INSERT INTO installs(install_id,account_id,platform) SELECT gen_random_uuid(),$2,'web' FROM vaults WHERE vault_id=$1`, other)
 	exec("UPDATE vaults SET currency='IRR',default_entry_currency='IRR' WHERE vault_id=$1")
 	rel := seedCreditContact(t, f.m1Fixture)
+	group := uuid.NewString()
+	for _, item := range []struct{ kind, target, payload string }{
+		{EventGroupCreated, group, `{"name":"Group"}`},
+		{EventPersonGroupSet, rel, `{"group_id":"` + group + `"}`},
+		{EventPersonDefaultCurrencySet, rel, `{"currency":"IRR"}`},
+		{EventPersonNoteSet, rel, `{"note":"fixture"}`},
+	} {
+		ev := f.event(nil)
+		ev.EventType, ev.TargetID, ev.Payload = item.kind, &item.target, json.RawMessage(item.payload)
+		if item.target == rel {
+			ev.RelationshipID = &rel
+		}
+		requireAccepted(t, f.push(t, f.signed(t, ev, f.key)), 1)
+	}
+	removed := creditEntry(f.m1Fixture, rel, "debt", "1.23")
+	removed.Payload = json.RawMessage(`{"currency":"IRR","entry_id":"` + *removed.TargetID + `","relationship_id":"` + rel + `","type":"debt","amount_afn":1.23,"occurred_at_ms":1000}`)
+	requireAccepted(t, f.push(t, removed), 1)
+	del := f.event(nil)
+	del.EventType, del.TargetID, del.RelationshipID, del.Payload = EventEntryDeleted, removed.TargetID, &rel, json.RawMessage(`{}`)
+	requireAccepted(t, f.push(t, del), 1)
 	number := f.event(nil)
 	number.EventType, number.TargetID = EventVaultSettingSet, &v
 	number.Payload = settingEvent(v, numberPrefix+rel, privateNumber, HLC{}).Payload
 	requireAccepted(t, f.push(t, f.signed(t, number, f.key)), 1)
 	entry := creditEntry(f.m1Fixture, rel, "debt", "125")
-	entry.Payload = json.RawMessage(`{"currency":"IRR","entry_id":"` + *entry.TargetID + `","relationship_id":"` + rel + `","type":"debt","amount_afn":125,"occurred_at_ms":1712345678000}`)
-	requireAccepted(t, f.push(t, entry), 1)
+	entry.Payload = json.RawMessage(`{"currency":"IRR","entry_id":"` + *entry.TargetID + `","relationship_id":"` + rel + `","type":"debt","amount_afn":125,"note":null,"occurred_at_ms":1712345678000}`)
+	requireAccepted(t, f.push(t, f.signed(t, entry, f.key)), 1)
 	settled := f.event(nil)
 	settled.EventType = EventEntrySettled
 	settled.RelationshipID = &rel
@@ -119,7 +142,7 @@ func TestRialBookPostgres(t *testing.T) {
  VALUES($1,1,gen_random_uuid(),0,gen_random_uuid(),'sale',1300,'IRR','2026-11-01','','','cash',false,'{"customer":"Test","items":[{"name":"rice","qty_milli":2000,"unit_minor":700}],"paid_minor":1300,"discount_minor":100}')`)
 	exec(`INSERT INTO inventory_records(vault_id,revision,kind,id,base_revision,mutation_id,data) VALUES($1,next_inventory_revision($1),'product',gen_random_uuid(),0,gen_random_uuid(),
  '{"name":"eggs","sku":"","category":"","currency":"IRR","unit":"tray","price_minor":600,"cost_minor":300,"opening_milli":1000,"low_milli":0,"archived":false,"sizes":[{"name":"piece","id":"a25ffba4-40dc-49cb-b03e-1ef7574c321e","factor":1,"price_minor":20},{"name":"tray","id":"a25ffba4-40dc-49cb-b03e-1ef7574c321f","factor":30}]}')`)
-	exec(`INSERT INTO book_hawalas(vault_id,revision,id,data) VALUES($1,1,'a25ffba4-40dc-49cb-b03e-1ef7574c321e','{"id":"a25ffba4-40dc-49cb-b03e-1ef7574c321e","currency":"IRR","number":"H1","direction":"sent","amount_minor":900,"commission_minor":20,"commission_payer":"sender","occurred_at_ms":1712345678000}')`)
+	exec(`INSERT INTO book_hawalas(vault_id,revision,id,data) VALUES($1,1,'a25ffba4-40dc-49cb-b03e-1ef7574c321e','{"id":"a25ffba4-40dc-49cb-b03e-1ef7574c321e","currency":"IRR","number":"H1","sender":{"name":"A","phone":""},"recipient":{"name":"B","phone":""},"origin":"","district":"","destination":"Test","direction":"sent","amount_minor":900,"commission_minor":20,"commission_payer":"sender","occurred_at_ms":1712345678000}')`)
 	preview := func(undo bool) *rialPreview {
 		t.Helper()
 		got, err := f.svc.rialSwitch(ctx, v, f.accountID, f.deviceID, "IRR", undo, 270, nil)
@@ -142,6 +165,123 @@ func TestRialBookPostgres(t *testing.T) {
 		_, err := f.svc.rialSwitch(ctx, v, f.accountID, f.deviceID, "IRR", undo, 270, &ev)
 		return err
 	}
+	if long {
+		// A web owner with an Android install, more than one ordinary pull
+		// page of signed history and balanced payments across many dates.
+		for batch := 0; batch < 6; batch++ {
+			var history []PushEvent
+			for i := 0; i < 50; i++ {
+				kind := []string{"debt", "payment"}[i%2]
+				row := creditEntry(f.m1Fixture, rel, kind, "1.20")
+				row.Payload = json.RawMessage(`{"currency":"IRR","entry_id":"` + *row.TargetID + `","relationship_id":"` + rel + `","type":"` + kind + `","amount_afn":1.20,"occurred_at_ms":` + jsonNumber(1712345678000+int64(batch*50+i)*86400000) + `}`)
+				history = append(history, f.signed(t, row, f.key))
+			}
+			requireAccepted(t, f.push(t, history...), len(history))
+		}
+		phone := uuid.NewString()
+		exec("INSERT INTO installs(install_id,account_id,app_version,platform) SELECT $2,$3,$4,'android' FROM vaults WHERE vault_id=$1", phone, f.accountID, minimumRialPhone)
+		exec("INSERT INTO auth_credentials(install_id,account_id,provider,provider_sub) SELECT $2,$3,'google','active' FROM vaults WHERE vault_id=$1", phone, f.accountID)
+		var cursor int64
+		if err := f.pool.QueryRow(ctx, "SELECT max(server_seq) FROM events WHERE vault_id=$1", v).Scan(&cursor); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.svc.observeRialPhone(ctx, v, f.accountID, phone, cursor, false); err != nil {
+			t.Fatal(err)
+		}
+		if !preview(false).PhonesClosed {
+			t.Fatal("rollout must default to closed")
+		}
+		f.svc.EnableRialPhones(true)
+		if err := generateSnapshotForVault(ctx, f.pool, snapshotCandidate{vaultID: v}); err != nil {
+			t.Fatal(err)
+		}
+		captureRialPhone(t, f, "long-initial")
+		p := preview(false)
+		if len(p.Phones) != 1 || p.Phones[0].Status != "ready" || len(p.Blocks) > 0 || p.Before["collect"] != "12500" {
+			t.Fatal("long preview", p.Blocks)
+		}
+		exec("INSERT INTO installs(install_id,account_id,app_version,platform,last_seen_at) SELECT gen_random_uuid(),$2,'3.2.1','ios',now()-interval '91 days' FROM vaults WHERE vault_id=$1", f.accountID)
+		confirmed := context.WithValue(ctx, rialUnusedConfirmed{}, true)
+		outdated := sign(p)
+		if _, err := f.svc.rialSwitch(confirmed, v, f.accountID, f.deviceID, "IRR", false, 270, &outdated); !errors.Is(err, errRialConflict) {
+			t.Fatal("old preview admitted a new inactive phone", err)
+		}
+		changed := sign(preview(false))
+		if err := submit(changed, false); !errors.Is(err, errRialConflict) {
+			t.Fatal("missing inactive phone acknowledgement", err)
+		}
+		if _, err := f.svc.rialSwitch(confirmed, v, f.accountID, f.deviceID, "IRR", false, 270, &changed); err != nil {
+			t.Fatal(err)
+		}
+		snapshot, err := f.svc.LatestSnapshot(ctx, v)
+		if err != nil || len(snapshot.Entries) != 302 {
+			t.Fatal("long snapshot", err)
+		}
+		captureRialPhone(t, f, "long-switched")
+		if err := f.svc.observeRialPhone(ctx, v, f.accountID, phone, cursor, true); err != nil {
+			t.Fatal(err)
+		}
+		u := preview(true)
+		if len(u.Blocks) > 0 || !u.CanUndo {
+			t.Fatalf("held phone blocked undo: %v", u.Blocks)
+		}
+		if err := f.svc.observeRialPhone(ctx, v, f.accountID, phone, cursor+1, true); err != nil {
+			t.Fatal(err)
+		}
+		if len(preview(true).Blocks) == 0 {
+			t.Fatal("already switched phone with work must block")
+		}
+
+		if err := f.svc.observeRialPhone(ctx, v, f.accountID, phone, cursor, true); err != nil {
+			t.Fatal(err)
+		}
+		undoEvent := sign(u)
+		if _, err := f.svc.rialSwitch(confirmed, v, f.accountID, f.deviceID, "IRR", true, 270, &undoEvent); err != nil {
+			t.Fatal("held undo confirmation", err)
+		}
+		// A phone with the old capability, even claiming a recent version,
+		// must never get a switched book through the web exception.
+		exec("UPDATE installs SET platform='android', app_version=$3 WHERE install_id=$2 AND EXISTS(SELECT 1 FROM vaults WHERE vault_id=$1)", f.deviceID, minimumRialPhone)
+		request := httptest.NewRequest("GET", "/v1/sync/pull?vault_id="+v, nil)
+		request.Header.Set("Authorization", "Bearer "+f.token)
+		request.Header.Set("X-Kaata-Rial-Toman", "1")
+		result := httptest.NewRecorder()
+		auth.RequireSession(testJWTSecret)(NewHandler(f.svc).RialGate(http.NotFoundHandler())).ServeHTTP(result, request)
+		if result.Code != 426 {
+			t.Fatal("legacy capability", result.Code)
+		}
+		for _, tc := range []struct {
+			method, suffix string
+			want           int
+		}{
+			{"POST", "/witness", 404}, {"POST", "/leave", 404}, {"POST", "/inventory", 409},
+			{"POST", "/tally-attachments/query", 404}, {"GET", "/tally-attachments/private/entry/file", 404},
+			{"PUT", "/tally-attachments/private/entry/file", 404}, {"DELETE", "/tally-attachments/private/entry/file", 404},
+			{"POST", "/tally-attachments-extra", 409},
+		} {
+			req := httptest.NewRequest(tc.method, "/v1/vaults/"+v+tc.suffix, nil)
+			req.Header.Set("Authorization", "Bearer "+f.token)
+			req.Header.Set("X-Kaata-Rial-Toman", "1")
+			gate := auth.RequireSession(testJWTSecret)(NewHandler(f.svc).RialGate(http.NotFoundHandler()))
+			rr := httptest.NewRecorder()
+			gate.ServeHTTP(rr, req)
+			if rr.Code != 426 {
+				t.Errorf("old phone %s: %d", tc.suffix, rr.Code)
+			}
+			req.Header.Set("X-Kaata-Rial-Phone", "2")
+			req.Header.Set("X-Kaata-Book-Version", "1")
+			rr = httptest.NewRecorder()
+			gate.ServeHTTP(rr, req)
+			if rr.Code != tc.want {
+				t.Errorf("version gate %s %s: %d", tc.method, tc.suffix, rr.Code)
+			}
+		}
+		return
+	}
+	if err := generateSnapshotForVault(ctx, f.pool, snapshotCandidate{vaultID: v}); err != nil {
+		t.Fatal(err)
+	}
+	captureRialPhone(t, f, "initial")
 	p := preview(false)
 	if len(p.Blocks) > 0 || p.Before["collect"] != "12500" || p.After["expected/2026-11-01"] != "13300" {
 		t.Fatalf("preview %+v", p)
@@ -182,8 +322,13 @@ func TestRialBookPostgres(t *testing.T) {
 		len(snap.CustomerNumberEvents) != 1 || snap.CustomerNumberEvents[0].EventID != number.EventID {
 		t.Fatalf("customer number lost in Toman ledger or restore: %v %+v", err, converted)
 	}
-	if snap.Rial == nil || snap.Rial.Periods[settled.EventID] != "IRT" || len(snap.Entries) != 1 || snap.Entries[0].Currency != "IRT" || snap.Entries[0].AmountAFN.String() != "12.50" {
+	if snap.Rial == nil || snap.Rial.Periods[settled.EventID] != "IRT" || len(snap.Entries) != 2 {
 		t.Fatalf("bad snapshot %+v", snap)
+	}
+	for _, e := range snap.Entries {
+		if e.ID == *entry.TargetID && (e.Currency != "IRT" || e.AmountAFN.String() != "12.50") || e.ID == *removed.TargetID && (e.Currency != "IRR" || e.AmountAFN.String() != "1.23") {
+			t.Fatal("snapshot amounts")
+		}
 	}
 	var ok bool
 	if err := f.pool.QueryRow(ctx, `SELECT
@@ -243,6 +388,7 @@ func TestRialBookPostgres(t *testing.T) {
 			in.BaseRevision = row.Revision
 		}
 	}
+	captureRialPhone(t, f, "switched")
 	checkMark("IRT", 1250)
 	u := preview(true)
 	if !u.CanUndo || len(u.Blocks) > 0 {
@@ -255,6 +401,7 @@ func TestRialBookPostgres(t *testing.T) {
 	if err != nil || restored.Entries[*entry.TargetID].Currency != "IRR" || restored.Entries[*entry.TargetID].AmountAFN.String() != "125.00" {
 		t.Fatal(err, restored)
 	}
+	captureRialPhone(t, f, "undo")
 	checkMark("IRR", 12500)
 	next := preview(false)
 	payload, _ := json.Marshal(sign(next))
@@ -272,6 +419,7 @@ func TestRialBookPostgres(t *testing.T) {
 			t.Fatal("lost response", rr.Code, rr.Body.String())
 		}
 	}
+	captureRialPhone(t, f, "again")
 	newer := creditEntry(f.m1Fixture, rel, "debt", "1")
 	newer.Payload = json.RawMessage(`{"currency":"IRT","entry_id":"` + *newer.TargetID + `","relationship_id":"` + rel + `","type":"debt","amount_afn":1,"occurred_at_ms":1234}`)
 	requireAccepted(t, f.push(t, newer), 1)
@@ -290,8 +438,9 @@ func TestRialBookPostgres(t *testing.T) {
 	if _, err = f.svc.rialSwitch(ctx, v, f.accountID, f.deviceID, "IRT", false, 270, &reverse); err != nil {
 		t.Fatal(err)
 	}
+	captureRialPhone(t, f, "reverse")
 	view, err := f.svc.WebLedger(ctx, f.accountID, f.deviceID, v)
-	if err != nil || len(view.Entries) != 2 || view.DefaultEntryCurrency != "IRR" || view.Entries[0].Currency != "IRR" || view.Entries[1].Currency != "IRR" {
+	if err != nil || len(view.Entries) != 3 || view.DefaultEntryCurrency != "IRR" || view.Entries[0].Currency != "IRR" || view.Entries[1].Currency != "IRR" {
 		t.Fatal("reverse", err, view)
 	}
 	restored, err = LoadVaultProjection(ctx, f.pool, v)
@@ -333,4 +482,42 @@ func TestRialBookPostgres(t *testing.T) {
 		len(member.Names) != 1 || member.Records != 0 || member.Before["expected/2026-11-01"] != "" {
 		t.Fatal("member should see the shared customer, without private stores", member)
 	}
+}
+
+func TestRialReadinessNeverWithholdsPull(t *testing.T) {
+	f := newWebUsageFixture(t)
+	h := NewHandler(f.svc)
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := f.pool.Exec(t.Context(), q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec("UPDATE installs SET platform='android' WHERE install_id=$1", f.deviceID)
+	check := func(want int) {
+		t.Helper()
+		req := httptest.NewRequest("GET", "/v1/sync/pull?vault_id="+f.vaultID+"&rial_pending=0", nil)
+		req.Header.Set("Authorization", "Bearer "+f.token)
+		req.Header.Set("X-Kaata-Rial-Phone", "2")
+		req.Header.Set("X-Kaata-Currencies", "1")
+		req.Header.Set("X-Kaata-Rial-Toman", "1")
+		rr := httptest.NewRecorder()
+		auth.RequireSession(testJWTSecret)(h.RialGate(http.HandlerFunc(h.Pull))).ServeHTTP(rr, req)
+		if rr.Code != 200 {
+			t.Errorf("pull status %d", rr.Code)
+		}
+		var count int
+		if err := f.pool.QueryRow(t.Context(), "SELECT count(*) FROM rial_phone_sync WHERE vault_id=$1", f.vaultID).Scan(&count); err != nil || count != want {
+			t.Errorf("observations %d, want %d: %v", count, want, err)
+		}
+	}
+	check(0)
+	f.svc.EnableRialPhones(true)
+	check(0)
+	exec("UPDATE vaults SET currency='IRT' WHERE vault_id=$1", f.vaultID)
+	check(1)
+	exec("DELETE FROM rial_phone_sync WHERE vault_id=$1", f.vaultID)
+	exec("ALTER TABLE rial_phone_sync ADD CONSTRAINT fixture_no_write CHECK(false) NOT VALID")
+	defer exec("ALTER TABLE rial_phone_sync DROP CONSTRAINT fixture_no_write")
+	check(0)
 }

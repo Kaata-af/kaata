@@ -79,11 +79,29 @@ func (h *Handler) RialGate(next http.Handler) http.Handler {
 			httpx.Error(w, 503, "could not verify book")
 			return
 		}
-		if version > 0 && r.Header.Get("X-Kaata-Rial-Toman") != "1" {
+		phone := r.Header.Get("X-Kaata-Rial-Phone") == "2"
+		// Released phones also claim Rial-Toman: 1, but can mix the bill
+		// feed with an older ledger. Only the web client can omit the new
+		// phone protocol on a changed book.
+		var web bool
+		if version > 0 && !phone {
+			if err := h.svc.pool.QueryRow(r.Context(), "SELECT EXISTS(SELECT 1 FROM installs WHERE install_id=$1 AND account_id=$2 AND platform='web')", c.InstallID, c.AccountID).Scan(&web); err != nil {
+				httpx.Error(w, 503, "could not verify device")
+				return
+			}
+		}
+		if version > 0 && (r.Header.Get("X-Kaata-Rial-Toman") != "1" || !web && !phone) {
 			httpx.ErrorCode(w, 426, "rial_upgrade_required", "Update Kaata to sync this book")
 			return
 		}
-		if write && path != "/v1/sync/rial-toman" {
+		feed := phone && !write && (strings.HasPrefix(path, "/v1/vaults/") || strings.HasPrefix(path, "/v1/sync/credit-"))
+		// Neither a witness request nor leaving membership contains money.
+		// Limited phones have no local snapshot. Keep the capability check above.
+		membership := r.Method == http.MethodPost && (path == "/v1/vaults/"+v+"/witness" || path == "/v1/vaults/"+v+"/leave")
+		// Attachment handlers authorize the seat and tally. These requests
+		// carry no financial values and limited seats never install a snapshot.
+		attachment := strings.HasPrefix(path, "/v1/vaults/"+v+"/tally-attachments/")
+		if !attachment && (feed || write && !membership && path != "/v1/sync/rial-toman") {
 			if version > 0 && r.Header.Get("X-Kaata-Book-Version") != strconv.FormatInt(version, 10) {
 				httpx.ErrorCode(w, 409, "book_changed", "Refresh this book before saving")
 				return

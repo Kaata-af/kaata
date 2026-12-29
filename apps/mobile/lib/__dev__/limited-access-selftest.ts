@@ -99,6 +99,7 @@ async function check() {
   assert.equal(await db.getActiveVaultId(), null);
   db.cacheLimitedState(restricted);
 
+  const readiness: (string|null)[]=[];
   let serial = 0;
   const projected = {
     ...row,
@@ -113,6 +114,7 @@ async function check() {
     default_entry_currency: "AFN",
     hlc_last: { pms: 0, l: 0, did: "device" },
   };
+  const versions: (string | undefined)[] = [];
   const posted: any[] = [];
   let dropResponse = true;
   let denied = false;
@@ -146,7 +148,10 @@ async function check() {
     {
       fetch: async (url: string, options: any) => {
         const ok = (body: unknown) => ({ ok: true, text: async () => JSON.stringify(body) });
-        if (url.endsWith("/v1/sync/ledger?vault_id=book")) return ok(projected);
+        if(url.includes("/v1/sync/ledger?vault_id=book")){
+          readiness.push(new URL(url).searchParams.get("rial_pending"));
+          return ok(projected);
+        }
         if (url.endsWith("/v1/devices/register-key")) {
           assert.equal(JSON.parse(options.body).ed25519_pubkey, "key");
           return ok({});
@@ -165,6 +170,7 @@ async function check() {
           projected.member_registered = projected.device_registered = true;
           return ok({ accepted: batch.events, duplicates: [], rejected: [] });
         }
+        versions.push(options.headers["X-Kaata-Book-Version"]);
         posted.push(batch.events[0]);
         if (dropResponse) throw new Error("timeout");
         if (denied)
@@ -190,6 +196,7 @@ async function check() {
   assert.deepEqual(totals.get("USD"), { collect: 1, pay: 0 });
 
   const view = await ledger.loadLimitedBook("book");
+  assert.equal(readiness.at(-1),"0");
   assert.deepEqual(view.members, []);
   const input = {
     kind: "entry",
@@ -205,6 +212,7 @@ async function check() {
   await assert.rejects(ledger.saveLimitedChange(view, input), /timeout/);
   assert.equal(posted[0].payload.amount_afn, 123.45);
   const pending = await ledger.loadLimitedBook("book");
+  assert.equal(readiness.at(-1),"1");
   assert.equal(pending.pending, true);
   dropResponse = false;
   await ledger.saveLimitedChange(pending);
@@ -216,6 +224,56 @@ async function check() {
   await ledger.saveLimitedChange(view, { ...input, type: "payment", currency: "XAG" });
   assert.equal(posted[3].payload.receipt_method, "other", "silver stays noncash");
   assert.equal((await ledger.loadLimitedBook("book")).pending, false);
+  let version = 0;
+  for (const action of ["other", "person", "accepted", "knownPerson", "undo", "omit"]) {
+    const currency = action === "other" ? "AFN" : "IRR";
+    Object.assign(projected, { rial_version: version, enabled_currencies: ["IRR", "AFN"] });
+    const old = await ledger.loadLimitedBook("book");
+    dropResponse = true;
+    await assert.rejects(
+      ledger.saveLimitedChange(
+        old,
+        action === "person" || action === "knownPerson"
+          ? { kind: "person", name: "New" }
+          : { ...input, currency },
+      ),
+      /timeout/,
+    );
+    dropResponse = false;
+    const signed = posted.at(-1);
+    const before: number = posted.length;
+    Object.assign(projected, { rial_version: ++version, enabled_currencies: ["IRT", "AFN"] });
+    if (action === "accepted") Object.assign(projected, { entries: [{ id: signed.target_id }] });
+    if (action === "knownPerson")
+      projected.people.push({
+        relationship_id: signed.relationship_id,
+        name: "New",
+        read_only: false,
+      });
+    let fresh = await ledger.loadLimitedBook("book");
+    if (action === "omit" || action === "undo") {
+      assert.equal(fresh.held?.currency, "IRR");
+      assert.equal(fresh.held?.amount, 123.45);
+      assert.equal(fresh.held?.name, projected.people[0].name);
+      await assert.rejects(ledger.saveLimitedChange(fresh), /rial_local_work_pending/);
+      if (action === "omit") {
+        await assert.rejects(
+          ledger.omitLimitedChange({ ...fresh, held: { ...fresh.held, id: "stale" } }),
+        );
+        await ledger.omitLimitedChange(fresh);
+      } else {
+        Object.assign(projected, { rial_version: ++version, enabled_currencies: ["IRR", "AFN"] });
+        fresh = await ledger.loadLimitedBook("book");
+      }
+    }
+    if (action !== "omit") await ledger.saveLimitedChange(fresh);
+    if (["accepted", "knownPerson", "omit"].includes(action)) assert.equal(posted.length, before);
+    else {
+      assert.equal(versions.at(-1), String(version));
+      assert.deepEqual(posted.at(-1), signed);
+    }
+    assert.equal((await ledger.loadLimitedBook("book")).pending, false);
+  }
   denied = true;
   await assert.rejects(ledger.saveLimitedChange(view, input), /visibility_restricted/);
   assert.equal((await ledger.loadLimitedBook("book")).pending, false);

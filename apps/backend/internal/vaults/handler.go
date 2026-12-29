@@ -231,7 +231,19 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Leave the old cache's labels intact until the client can rebuild.
-	if r.Header.Get("X-Kaata-Rial-Toman") != "1" {
+	compatible := r.Header.Get("X-Kaata-Rial-Toman") == "1"
+	if compatible && r.Header.Get("X-Kaata-Rial-Phone") != "2" {
+		for _, v := range vaults {
+			if v.RialVersion != 0 {
+				if err := h.svc.pool.QueryRow(r.Context(), "SELECT EXISTS(SELECT 1 FROM installs WHERE install_id=$1 AND account_id=$2 AND platform='web')", claims.InstallID, claims.AccountID).Scan(&compatible); err != nil {
+					httpx.Error(w, 503, "could not verify device")
+					return
+				}
+				break
+			}
+		}
+	}
+	if !compatible {
 		for i := range vaults {
 			if vaults[i].RialVersion != 0 {
 				vaults[i].Currency = vaults[i].LegacyCurrency
