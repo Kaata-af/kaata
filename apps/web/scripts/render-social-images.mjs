@@ -46,7 +46,7 @@ const pictures = args.length
   : [{ filename: "kaata-fa-v5.png", html: await fill("./social-preview.html", shared) }];
 
 async function pagePictures() {
-  const { sharedPage, shareImage } = await import("../src/lib/share-image.ts");
+  const { shareImage } = await import("../src/lib/share-image.ts");
   const { siteCopy } = await import("../src/pages/site-copy.ts");
   const copies = {
     home: (await import("../src/pages/home-copy.ts")).homeCopy,
@@ -95,8 +95,6 @@ async function pagePictures() {
   for (const [page, copy] of Object.entries(copies))
     for (const lang of ["fa", "ps", "en"]) {
       if (only.length && !only.includes(page)) continue;
-      // Its words wait for their translation.
-      if (sharedPage(page, lang) !== page) continue;
       const web = page === "inventory" || page === "hawala";
       const { start, download: get } = siteCopy[lang];
       made.push({

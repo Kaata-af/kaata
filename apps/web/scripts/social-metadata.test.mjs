@@ -204,14 +204,12 @@ test("every public page is written in the language of its address", () => {
       // The Dari download link keeps the general ones.
       checkPreviewPng(meta);
       const own = path !== "/download" || lang !== "fa";
-      // A page that waits for its translation shows the main page's picture.
-      const picture = share.sharedPage(landing, lang);
-      const preview = own ? "https://kaata.af/og/" + share.shareImage(picture, lang) : image;
+      const preview = own ? "https://kaata.af/og/" + share.shareImage(landing, lang) : image;
       for (const key of ["og:image", "og:image:secure_url", "twitter:image"])
         assert.equal(meta.get(key), preview, `${url} ${key}`);
       for (const network of ["og", "twitter"]) {
         const [title, description, alt] = own
-          ? [words.title, words.description, "kaata. " + copies[picture][lang].title]
+          ? [words.title, words.description, "kaata. " + copies[landing][lang].title]
           : ["title", "description", "image:alt"].map((key) => general.get(network + ":" + key));
         assert.equal(meta.get(network + ":title"), title, url);
         assert.equal(meta.get(network + ":description"), description, url);

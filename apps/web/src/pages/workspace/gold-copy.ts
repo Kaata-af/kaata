@@ -137,14 +137,14 @@ export const goldCopy = {
     includes: "گولد به شما چه می‌دهد؟",
     features: {
       stock: ["گدام خودش حساب می‌شود", "با هر بل کم می‌شود؛ همیشه می‌دانید چه مانده است."],
-      photos: ["Photos and PDFs", "Up to 4 photos and 1 PDF with every entry."],
+      photos: ["عکس و PDF", "تا 4 عکس و 1 PDF با هر ثبت."],
       voice: ["پیام صوتی", "تا ۲ دقیقه با هر ثبت."],
       charts: ["همهٔ کاتاها یکجا", "نمودار همهٔ کاتاها در یک صفحه."],
-      ad: ["No ad", "On the first page of the phone app."],
+      ad: ["بدون تبلیغ", "در صفحۀ اول اپ موبایل."],
     },
-    free: "Your customers and cash book stay free, with or without Gold. So do bills in the phone app.",
+    free: "با گولد یا بی گولد، حساب مشتری‌ها و دفتر نقدی رایگان می‌ماند. بل در اپ موبایل هم رایگان می‌ماند.",
     after:
-      "If Gold ends, you can still see your saved stock, photos, PDFs and voice notes. Bills with goods from your stock open, but you can’t change their goods or delete them.",
+      "اگر گولد تمام شود، موجودی، عکس‌ها، فایل‌های PDF و پیام‌های صوتی ثبت‌شده را باز هم می‌بینید. اگر در بل جنس از گدام باشد، بل باز می‌شود، ولی نمی‌توانید جنس‌هایش را تغییر بدهید یا خود بل را پاک کنید.",
 
     payTitle: "چطور پرداخت می‌کنید؟",
     change: "تغییر",
@@ -241,14 +241,14 @@ export const goldCopy = {
     includes: "ګولډ تاسو ته څه درکوي؟",
     features: {
       stock: ["ګدام په خپله حسابېږي", "له هر بل سره کمېږي؛ تل پوهېږئ چې څه پاتې دي."],
-      photos: ["Photos and PDFs", "Up to 4 photos and 1 PDF with every entry."],
+      photos: ["انځورونه او PDF", "له هر ثبت سره تر 4 انځورونو او 1 PDF پورې."],
       voice: ["غږیز پیغام", "له هر ثبت سره تر ۲ دقیقو."],
       charts: ["ټولې کاټې یو ځای", "د ټولو کاټو چارټونه په یوه پاڼه کې."],
-      ad: ["No ad", "On the first page of the phone app."],
+      ad: ["اعلان نشته", "د موبایل اپ پر لومړۍ پاڼه."],
     },
-    free: "Your customers and cash book stay free, with or without Gold. So do bills in the phone app.",
+    free: "ګولډ لرئ که نه، د پېرودونکو حسابونه او د نغدو کتاب مو وړیا پاتې کېږي. په موبایل اپ کې بلونه هم وړیا پاتې کېږي.",
     after:
-      "If Gold ends, you can still see your saved stock, photos, PDFs and voice notes. Bills with goods from your stock open, but you can’t change their goods or delete them.",
+      "که ګولډ پای ته ورسېږي، خپله خوندي شوې زېرمه، انځورونه، د PDF فایلونه او غږیز یادښتونه لا هم لیدلی شئ. که په بل کې د زېرمې توکي وي، خلاصېږي، خو نه یې توکي بدلولی شئ او نه بل ړنګولی شئ.",
 
     payTitle: "پیسې څنګه ورکوئ؟",
     change: "بدلول",

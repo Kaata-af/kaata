@@ -62,6 +62,6 @@ cd apps/web
 node --experimental-strip-types scripts/render-social-images.mjs --pages
 ```
 
-Names after `--pages` make only those pages, as in `--pages pricing links`. The Dari and Pashto words of these two pages wait for their translation. Until then their links show the picture of the main page in that language. Once the words are there, empty `WAITING` in `src/lib/share-image.ts` and make the pictures.
+Names after `--pages` make only those pages, as in `--pages pricing links`.
 
 Raise `VERSION` in `src/lib/share-image.ts` first, because both services keep a picture for as long as its address stays the same. Leave the earlier files in `public/og/` for links that people have already sent. The Dari download link keeps the general Kaata picture.

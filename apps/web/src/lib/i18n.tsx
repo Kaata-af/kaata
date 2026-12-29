@@ -344,20 +344,20 @@ const fa: Record<keyof typeof en, string> = {
   "hawala.title": "کاتا — دفتر رایگان حواله برای صرافان",
   "hawala.sub":
     "حواله را یک بار بنویسید. کاتا کمیشن، پول نقد و حساب هر صراف را جور می‌کند و رسید مشتری را می‌سازد.",
-  "pricing.title": "Kaata — Free forever. Gold is 200 AFN a month",
-  "pricing.sub": "Gold also counts your stock. One year is 2,000 AFN, so you save 400 AFN.",
+  "pricing.title": "کاتا — برای همیشه رایگان. گولد ماهانه 200 افغانی",
+  "pricing.sub": "گولد موجودی گدام را هم حساب می‌کند. یک سال 2,000 افغانی است. 400 افغانی صرفه می‌کنید.",
   "pricing.search":
-    "Kaata is a free app for your customers’ credit, your bills and your cash book. Gold also counts your stock. One year is 2,000 AFN, so you save 400 AFN.",
-  "links.title": "Kaata — The app, videos and WhatsApp in one place",
+    "کاتا اپ رایگان برای قرض مشتری‌ها، بل‌ها و دفتر نقدی شماست. گولد موجودی گدام را هم حساب می‌کند. یک سال 2,000 افغانی است. 400 افغانی صرفه می‌کنید.",
+  "links.title": "کاتا — اپ، ویدیوها و واتساپ در یک جا",
   "links.sub":
-    "Get the app, see how it works or ask a person. Every address on this page is Kaata’s own.",
+    "اپ را بگیرید، طرز کارش را ببینید یا از یک نفر بپرسید. همهٔ آدرس‌های این صفحه از خود کاتاست.",
 
   // Pricing
   "pricing.eyebrow": "قیمت‌گذاری ساده",
   "pricing.heading": "حساب‌های روزمره‌تان را رایگان ثبت کنید.",
   "pricing.banner.title": "کاتا گولد چه امکانات بیشتری دارد؟",
   "pricing.body":
-    "Your customers and cash book are free forever, and so are bills in the phone app. Gold also keeps count of your stock.",
+    "حساب مشتری‌ها و دفتر نقدی همیشه رایگان است. بل هم در اپ موبایل همیشه رایگان است. گولد موجودی گدام را هم حساب می‌کند.",
   "pricing.free.badge": "به همیشه رایگان",
   "pricing.free.name": "کاتا رایگان",
   "pricing.free.currency": "افغانی",
@@ -373,7 +373,7 @@ const fa: Record<keyof typeof en, string> = {
   "pricing.free.item8": "انتقال بین حساب‌های مشتریان",
   "pricing.free.item9": "روزنامچهٔ حواله با چاپ رسید و ارسال از طریق واتساپ یا تلگرام",
   "pricing.free.note":
-    "Sign in and connect to the internet for hawala, sharing, team access and backups. These are free too.",
+    "برای حواله، شریک ساختن حساب، دسترسی تیم و نسخۀ پشتیبان، وارد حساب‌تان شوید و به انترنت وصل شوید. این‌ها هم رایگان است.",
   "pricing.free.cta": "اپ رایگان را بگیرید",
   "pricing.pro.badge": "اختیاری",
   "pricing.pro.name": "کاتا گولد",
@@ -384,38 +384,38 @@ const fa: Record<keyof typeof en, string> = {
   "pricing.pro.item2": "یک پیام صوتی تا 2 دقیقه با هر ثبت",
   "pricing.pro.item3": "گدام با هر بل خودش حساب می‌شود",
   "pricing.pro.item4": "نمودار همهٔ کاتاها در یک صفحه",
-  "pricing.pro.item5": "A PDF with every entry",
-  "pricing.pro.item6": "No ad on the first page of the phone app",
+  "pricing.pro.item5": "یک PDF با هر ثبت",
+  "pricing.pro.item6": "در صفحۀ اول اپ موبایل تبلیغ نیست",
   "pricing.pro.payment": "یک بار پرداخت می‌کنید. خودکار تمدید نمی‌شود و پولی خودکار کم نمی‌شود.",
   "pricing.pro.ways":
     "با حساب‌پی، اتوما پی یا راه دیگر پرداخت کنید. با همان حساب، در تلفون و وب کار می‌کند.",
   "pricing.pro.getMonth": "1 ماه",
   "pricing.pro.getYear": "1 سال",
   "pricing.pro.deal": "12 ماه به قیمت {count} ماه",
-  "pricing.pro.saved": "You save {amount}",
-  "pricing.more": "Everything in Free and Gold",
+  "pricing.pro.saved": "{amount} صرفه",
+  "pricing.more": "همهٔ امکانات کاتای رایگان و گولد",
   "pricing.reassurance.title": "پس از پایان گولد چه می‌شود؟",
   "pricing.reassurance.body":
-    "Nothing is deleted. Your customers, your cash book and bills in the phone app go on as before. You can still see your saved stock and open your photos, PDFs and voice notes. New ones, changes to your stock and new bills on the web wait until Gold is active again. A bill with goods from your stock waits too: you can open it, but not delete it or change its goods.",
+    "هیچ چیز پاک نمی‌شود. حساب مشتری‌ها، دفتر نقدی و بل در اپ موبایل مثل پیش کار می‌کند. موجودی ثبت‌شده را باز هم می‌بینید و عکس‌ها، فایل‌های PDF و پیام‌های صوتی‌تان را باز کرده می‌توانید. تا گولد دوباره فعال نشود، نمی‌توانید عکس، PDF یا پیام صوتی نو اضافه کنید، موجودی را تغییر بدهید یا در وب بل نو بنویسید. اگر در بل جنس از گدام باشد، بل باز می‌شود، ولی نمی‌توانید آن را پاک کنید یا جنس‌هایش را تغییر بدهید.",
   "pricing.faq.title": "پرسش‌های معمول",
   "pricing.faq.q1": "آیا برای شروع به حساب کاربری نیاز دارم؟",
   "pricing.faq.a1":
     "در تلفون می‌توانید دفتر حساب شخصی را بدون ثبت‌نام یا کارت پرداخت شروع کنید. برای استفاده از کاتا در وب، رایگان وارد حساب شوید.",
   "pricing.faq.q2": "گولد چه وقت به کار می‌آید؟",
   "pricing.faq.a2":
-    "When you sell goods and want to know what is left. Every bill lowers your stock, and you see what is running out. Gold also adds photos, PDFs and voice notes to entries.",
+    "وقتی جنس می‌فروشید و می‌خواهید بدانید چه مانده. هر بل موجودی را کم می‌کند و می‌بینید کدام جنس کم مانده. با گولد عکس، PDF و پیام صوتی هم به ثبت اضافه کرده می‌توانید.",
   "pricing.faq.q3": "آیا خودکار از من پول گرفته می‌شود؟",
   "pricing.faq.a3":
     "نخیر. یک بار برای یک ماه یا یک سال پرداخت می‌کنید. گولد خودکار تمدید نمی‌شود. وقتی تمام شود، دفتر حساب شما رایگان می‌ماند.",
   "pricing.faq.q4": "پول گولد را چطور پرداخت کنم؟",
   "pricing.faq.a4":
     "یک ماه یا یک سال را انتخاب کنید و وارد حساب‌تان شوید. با حساب‌پی پرداخت کنید؛ گولد خودش فعال می‌شود. حساب‌پی ندارید؟ در واتساپ به ما بنویسید و با اتوما پی یا راه دیگر پرداخت کنید. یک نفر از کاتا جواب می‌دهد.",
-  "pricing.faq.q5": "Do my helpers need Gold too?",
+  "pricing.faq.q5": "همکارانم هم گولد لازم دارند؟",
   "pricing.faq.a5":
-    "Not for customers, the cash book, or bills in the phone app without goods from your stock. Gold belongs to one person’s account. A helper who should change your stock, write bills on the web or add photos needs their own Gold, and you decide what they may do.",
-  "pricing.faq.q6": "Can I buy Gold with an iPhone?",
+    "برای حساب مشتری‌ها و دفتر نقدی نه. برای بل در اپ موبایل هم نه، اگر در بل جنس از گدام نباشد. گولد به حساب یک نفر وصل است. اگر همکارتان موجودی را تغییر می‌دهد، در وب بل می‌نویسد یا عکس اضافه می‌کند، خودش هم گولد لازم دارد. شما تعیین می‌کنید چه کار کرده می‌تواند.",
+  "pricing.faq.q6": "با آیفون گولد خریده می‌توانم؟",
   "pricing.faq.a6":
-    "Yes, here on the website. Sign in with the account you use in the app and pay. Gold then works in the app on your iPhone too.",
+    "بلی، همین‌جا در وب‌سایت. با همان حسابی که در اپ دارید وارد شوید و پول را بپردازید. بعد گولد در اپ آیفون‌تان هم کار می‌کند.",
 
   // Feature sections
   "feature.summary":
@@ -515,7 +515,7 @@ const fa: Record<keyof typeof en, string> = {
   "footer.tagline": "دفتر حساب برای خانه، دکان و صرافی. ساخت کابل.",
   "footer.product": "محصول",
   "footer.download": "دانلود",
-  "footer.links": "All our links",
+  "footer.links": "همهٔ لینک‌های ما",
   "footer.how": "طرز کار",
   "footer.inside": "چه چیزی داخل آن است",
   "footer.company": "شرکت",
@@ -629,20 +629,20 @@ const ps: Record<keyof typeof en, string> = {
   "hawala.title": "کاټه — د صرافانو لپاره د حوالو وړیا دفتر",
   "hawala.sub":
     "حواله یو ځل ولیکئ. کاټه مو کمېشن، نغدې پیسې او له هر صراف سره حساب برابروي او د پېرودونکي رسید جوړوي.",
-  "pricing.title": "Kaata — Free forever. Gold is 200 AFN a month",
-  "pricing.sub": "Gold also counts your stock. One year is 2,000 AFN, so you save 400 AFN.",
+  "pricing.title": "کاټه — تل وړیا ده. ګولډ د میاشتې 200 افغانۍ دی",
+  "pricing.sub": "ګولډ مو زېرمه هم شمېري. د کال بیه 2,000 افغانۍ ده. 400 افغانۍ سپموئ.",
   "pricing.search":
-    "Kaata is a free app for your customers’ credit, your bills and your cash book. Gold also counts your stock. One year is 2,000 AFN, so you save 400 AFN.",
-  "links.title": "Kaata — The app, videos and WhatsApp in one place",
+    "کاټه د پېرودونکو د پور، بلونو او د نغدو کتاب لپاره وړیا اپ دی. ګولډ مو زېرمه هم شمېري. د کال بیه 2,000 افغانۍ ده. 400 افغانۍ سپموئ.",
+  "links.title": "کاټه — اپ، ویډیوګانې او واټس‌اپ په یوه ځای کې",
   "links.sub":
-    "Get the app, see how it works or ask a person. Every address on this page is Kaata’s own.",
+    "اپ واخلئ، د کار طریقه یې وګورئ یا له چا وپوښتئ. د دې پاڼې ټولې پتې د کاټې خپلې دي.",
 
   // Pricing
   "pricing.eyebrow": "ساده بیې",
   "pricing.heading": "خپل ورځني حسابونه وړیا ثبت کړئ.",
   "pricing.banner.title": "کاټه ګولډ کومې نورې اسانتیاوې لري؟",
   "pricing.body":
-    "Your customers and cash book are free forever, and so are bills in the phone app. Gold also keeps count of your stock.",
+    "د پېرودونکو حسابونه او د نغدو کتاب تل وړیا دي. په موبایل اپ کې بلونه هم تل وړیا دي. ګولډ مو زېرمه هم شمېري.",
   "pricing.free.badge": "د تل لپاره وړیا",
   "pricing.free.name": "وړیا کاټه",
   "pricing.free.currency": "افغانۍ",
@@ -659,7 +659,7 @@ const ps: Record<keyof typeof en, string> = {
   "pricing.free.item8": "د پېرودونکو د حسابونو ترمنځ لېږد",
   "pricing.free.item9": "د حوالو ورځنی دفتر، د رسید چاپ او په واټساپ یا ټیلیګرام کې شریکول",
   "pricing.free.note":
-    "Sign in and connect to the internet for hawala, sharing, team access and backups. These are free too.",
+    "د حوالې، د حساب شریکولو، د ټیم د لاسرسي او شاتړ لپاره خپل حساب ته ننوځئ او له انټرنېټ سره وصل شئ. دا هم وړیا دي.",
   "pricing.free.cta": "وړیا اپ ترلاسه کړئ",
   "pricing.pro.badge": "اختیاري",
   "pricing.pro.name": "کاټه ګولډ",
@@ -670,38 +670,38 @@ const ps: Record<keyof typeof en, string> = {
   "pricing.pro.item2": "له هر ثبت سره تر 2 دقیقو یو غږیز پیغام",
   "pricing.pro.item3": "ګدام له هر بل سره په خپله حسابېږي",
   "pricing.pro.item4": "د ټولو کاټو چارټونه په یوه پاڼه کې",
-  "pricing.pro.item5": "A PDF with every entry",
-  "pricing.pro.item6": "No ad on the first page of the phone app",
+  "pricing.pro.item5": "له هر ثبت سره یو PDF",
+  "pricing.pro.item6": "د موبایل اپ پر لومړۍ پاڼه اعلان نشته",
   "pricing.pro.payment": "یو ځل پیسې ورکوئ. په خپله نه نوی کېږي او په خپله پیسې نه اخلي.",
   "pricing.pro.ways":
     "په حساب‌پی، اتوما پی یا بله لاره پیسې ورکړئ. په همدې حساب، په موبایل او وېب کې کار کوي.",
   "pricing.pro.getMonth": "1 میاشت",
   "pricing.pro.getYear": "1 کال",
   "pricing.pro.deal": "12 میاشتې د {count} میاشتو په بیه",
-  "pricing.pro.saved": "You save {amount}",
-  "pricing.more": "Everything in Free and Gold",
+  "pricing.pro.saved": "{amount} سپموئ",
+  "pricing.more": "د وړیا کاټې او ګولډ ټولې اسانتیاوې",
   "pricing.reassurance.title": "د ګولډ له پای وروسته څه کېږي؟",
   "pricing.reassurance.body":
-    "Nothing is deleted. Your customers, your cash book and bills in the phone app go on as before. You can still see your saved stock and open your photos, PDFs and voice notes. New ones, changes to your stock and new bills on the web wait until Gold is active again. A bill with goods from your stock waits too: you can open it, but not delete it or change its goods.",
+    "هېڅ شی نه ړنګېږي. د پېرودونکو حسابونه، د نغدو کتاب او په موبایل اپ کې بلونه د پخوا په شان کار کوي. خپله ثبت شوې زېرمه لا هم لیدلی شئ. انځورونه، د PDF فایلونه او غږیز یادښتونه مو هم خلاصېږي. تر څو چې ګولډ بیا فعال نه شي، نوي انځورونه، PDF او غږیز یادښتونه نه شئ زیاتولی، زېرمه نه شئ بدلولی او په وېب کې نوي بلونه نه شئ لیکلی. که په بل کې مو د زېرمې توکي وي، خلاصولی یې شئ، خو نه یې ړنګولی شئ او نه یې توکي بدلولی شئ.",
   "pricing.faq.title": "عامې پوښتنې",
   "pricing.faq.q1": "ایا د پیل لپاره حساب ته اړتیا لرم؟",
   "pricing.faq.a1":
     "په موبایل کې له نوم لیکنې یا د پیسو له کارت پرته شخصي حساب کتاب پیلولی شئ. په وېب کې د کاټې کارولو لپاره وړیا خپل حساب ته ننوځئ.",
   "pricing.faq.q2": "ګولډ به څه وخت ګټور وي؟",
   "pricing.faq.a2":
-    "When you sell goods and want to know what is left. Every bill lowers your stock, and you see what is running out. Gold also adds photos, PDFs and voice notes to entries.",
+    "چې توکي پلورئ او غواړئ پوه شئ چې څومره پاتې دي. له هر بل سره زېرمه کمېږي او وینئ چې کوم توکي لږ پاتې دي. په ګولډ کې له هر ثبت سره انځور، PDF او غږیز یادښت هم زیاتولی شئ.",
   "pricing.faq.q3": "ایا په خپله به رانه پیسې واخیستل شي؟",
   "pricing.faq.a3":
     "نه. د یوې میاشتې یا یوه کال لپاره یو ځل پیسې ورکوئ. ګولډ په خپله نه نوی کېږي. چې پای ته ورسېږي، حساب کتاب مو وړیا پاتې کېږي.",
   "pricing.faq.q4": "د ګولډ پیسې څنګه ورکړم؟",
   "pricing.faq.a4":
     "یوه میاشت یا یو کال وټاکئ او خپل حساب ته ننوځئ. په حساب‌پی پیسې ورکړئ؛ ګولډ په خپله فعالېږي. حساب‌پی نه لرئ؟ په واټساپ کې راته ولیکئ او په اتوما پی یا بله لاره یې ورکړئ. د کاټې یو کس ځواب درکوي.",
-  "pricing.faq.q5": "Do my helpers need Gold too?",
+  "pricing.faq.q5": "زما همکارانو ته هم ګولډ پکار دی؟",
   "pricing.faq.a5":
-    "Not for customers, the cash book, or bills in the phone app without goods from your stock. Gold belongs to one person’s account. A helper who should change your stock, write bills on the web or add photos needs their own Gold, and you decide what they may do.",
-  "pricing.faq.q6": "Can I buy Gold with an iPhone?",
+    "د پېرودونکو د حساب او د نغدو کتاب لپاره نه. په موبایل اپ کې د بل لپاره هم نه، که د زېرمې توکي پکې نه وي. ګولډ د یوه کس له حساب سره تړلی دی. که همکار مو زېرمه بدلوي، په وېب کې بل لیکي یا انځور زیاتوي، خپل ګولډ ورته پکار دی. تاسو ټاکئ چې څه کولی شي.",
+  "pricing.faq.q6": "په آیفون ګولډ اخیستلی شم؟",
   "pricing.faq.a6":
-    "Yes, here on the website. Sign in with the account you use in the app and pay. Gold then works in the app on your iPhone too.",
+    "هو، همدلته په وېب‌پاڼه کې. په هماغه حساب ننوځئ چې په اپ کې یې کاروئ او پیسې ورکړئ. بیا ګولډ ستاسو د آیفون په اپ کې هم کار کوي.",
   "feature.summary":
     "پور پلور او هره ورکړه ثبت کړئ. کاټه د هر پېرودونکي پاتې حساب د هرې پیسې لپاره جلا ساتي.",
   "feature.open": "د فرهاد حساب وګورئ",
@@ -793,7 +793,7 @@ const ps: Record<keyof typeof en, string> = {
   "footer.tagline": "د کور، دوکان او صرافۍ لپاره د حساب دفتر. په کابل کې جوړه شوې.",
   "footer.product": "کاټه",
   "footer.download": "ښکته کول",
-  "footer.links": "All our links",
+  "footer.links": "زموږ ټول لینکونه",
   "footer.how": "څنګه کار کوي",
   "footer.inside": "څه پکې شته",
   "footer.company": "شرکت",

@@ -309,6 +309,9 @@
   color: var(--neutral-550);
   font-size: 0.9375rem;
 }
+.gold-page[dir="rtl"] .gold-features li p {
+  text-wrap: pretty;
+}
 
 /* Where the customer is: period, payment, Gold. */
 .gold-steps {
