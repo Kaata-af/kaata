@@ -62,7 +62,10 @@ let systemFontScale = 1;
 let pendingEffects: (() => void)[] = [];
 const same = (a?: unknown[], b?: unknown[]) =>
   !!a && !!b && a.length === b.length && a.every((value, i) => Object.is(value, b[i]));
+const hiddenRelationships = new Set<string>();
+let limitedBook = false;
 const react = {
+  useSyncExternalStore: (_subscribe: unknown, read: () => unknown) => read(),
   useState(initial: any) {
     const i = cursor++;
     if (!(i in slots)) slots[i] = typeof initial === "function" ? initial() : initial;
@@ -610,8 +613,22 @@ const mocks: Record<string, any> = {
   },
   "../../lib/transfer-copy": require("../transfer-copy"),
   "../../lib/balance-check": require("../balance-check"),
+  "../../lib/hidden-shared-customers": {
+    subscribeHiddenSharedCustomers: () => () => {},
+    readHiddenSharedCustomers: () => hiddenRelationships,
+    hideSharedCustomer: async (vault: string, rel: string) => {
+      assert.equal(vault, "vault");
+      hiddenRelationships.add(rel);
+      dirty = true;
+    },
+    showSharedCustomer: async (_vault: string, rel: string) => {
+      hiddenRelationships.delete(rel);
+      dirty = true;
+    },
+  },
   "../../lib/db-tx": {
-    isLimitedVault: () => false,
+    isLimitedVault: () => limitedBook,
+    getSessionAccountIdSync: () => signedOut ? null : accountId,
     getAccountIdSync: () => accountId,
     getActiveVaultIdSyncMaybe: () => vaultId,
     onAccountIdentityChanged: (fn: () => void) => {
@@ -2621,6 +2638,41 @@ async function tallyButtonsTests() {
   assert.equal(row("t3").props.deleted, undefined);
   unmount();
   console.log("PASS: 400 tallies: one row is drawn again, not all of them");
+}
+
+async function sharedListTests() {
+  const action = (icon: string) => find("OverflowMenu")!.props.actions.find((a: any) => a.icon === icon);
+  for (const permissions of ["editor", "clerk", "viewer"]) {
+    fixture(true);
+    canCreate = permissions !== "viewer";
+    canAmend = permissions === "editor";
+    await flush();
+    const hide = action("eye-off-outline");
+    assert.ok(hide, permissions + " can hide an open shared account without editing it");
+    const before = JSON.stringify(entries);
+    await hide.onPress();
+    await flush();
+    assert.deepEqual([...hiddenRelationships], ["relationship"]);
+    await action("eye-outline").onPress();
+    await flush();
+    assert.equal(hiddenRelationships.size, 0);
+    assert.equal(JSON.stringify(entries), before);
+    assert.equal(removalCalls.length, 0);
+    assert.equal(sharedActions.length, 0);
+    accountId = "changed";
+    await hide.onPress();
+    assert.equal(hiddenRelationships.size, 0);
+    unmount();
+  }
+  for (const state of ["limited", "signed-out", "private"]) {
+    fixture(state !== "private");
+    limitedBook = state === "limited";
+    signedOut = state === "signed-out";
+    await flush();
+    assert.equal(action("eye-off-outline"), undefined, state);
+    limitedBook = false;
+    unmount();
+  }
 }
 
 async function sharedRemovalTests() {
@@ -6921,6 +6973,7 @@ async function main() {
   }
   await tallySelectionTests();
   await tallyButtonsTests();
+  await sharedListTests();
   await sharedRemovalTests();
   await inlineSearchScopeTests();
   await notificationReminderFlowTests();

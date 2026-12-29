@@ -16,6 +16,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ComponentProps,
 } from "react";
 import {
@@ -116,10 +117,17 @@ import {
 import {
   getAccountIdSync,
   getActiveVaultIdSyncMaybe,
+  getSessionAccountIdSync,
   isLimitedVault,
   onAccountIdentityChanged,
 } from "../../lib/db-tx";
 import { resolveAccountIdCandidates } from "../../lib/effective-account";
+import {
+  hideSharedCustomer,
+  readHiddenSharedCustomers,
+  showSharedCustomer,
+  subscribeHiddenSharedCustomers,
+} from "../../lib/hidden-shared-customers";
 import {
   appendEntrySettled,
   RoleGateRejectionError,
@@ -2994,6 +3002,27 @@ export default function PersonDetailScreen() {
       ),
     ),
   ].join("|");
+  // The personal list preference needs read access only. A clerk may add
+  // tallies without ever seeing Edit customer or the removal actions on Home.
+  const listRelations = useMemo(() => {
+    const ids = new Set<string>();
+    for (const period of currencyPeriods) {
+      for (const tab of [period.tab, period.financialTab, ...period.sourceLinks]) {
+        if (!tab || ids.has(tab.relationship_id)) continue;
+        if (tab.closed_at != null && tab.unjoined_invitation &&
+            !period.entries.some((e) => e.tab?.tab_id === tab.tab_id && e.tab.kind === "entry")) continue;
+        ids.add(tab.relationship_id);
+      }
+    }
+    return [...ids];
+  }, [currencyPeriods]);
+  const listRelation = listRelations[0];
+  const hiddenFromList = useSyncExternalStore(subscribeHiddenSharedCustomers, () => {
+    if (!activeVaultId || !listRelation) return false;
+    const hidden = readHiddenSharedCustomers(activeVaultId);
+    return listRelations.some((rel) => hidden.has(rel));
+  });
+  const changingList = useRef(false);
   useEffect(() => {
     if (!linkRelationshipId) return;
     return onTabApplied((ev) => {
@@ -3680,6 +3709,28 @@ export default function PersonDetailScreen() {
         : "person.ping.button",
   );
   const canLink = ready && person.id === id && activeVaultId && !isLimitedVault(activeVaultId) && linkRelation;
+  const changeSharedList = async () => {
+    if (!activeVaultId || !listRelation || changingList.current || !screenIsCurrent() ||
+        !customerAccount || getSessionAccountIdSync() !== customerAccount || isLimitedVault(activeVaultId) ||
+        selectionContext.current.selecting) return;
+    changingList.current = true;
+    try {
+      if (hiddenFromList) {
+        const hidden = readHiddenSharedCustomers(activeVaultId);
+        for (const rel of listRelations) {
+          if (!screenIsCurrent()) return;
+          if (hidden.has(rel)) await showSharedCustomer(activeVaultId, rel);
+        }
+      } else await hideSharedCustomer(activeVaultId, listRelation);
+      if (!screenIsCurrent()) return;
+      const name = bidiIsolate(person.name);
+      toast.push(hiddenFromList ? t("peopleRemoved.restoredToast", { name }) : editText("hidden", { name }), "success");
+    } catch {
+      if (screenIsCurrent()) toast.push(editText("failed"), "error");
+    } finally {
+      changingList.current = false;
+    }
+  };
   const openSendSheet = (step: "choose" | "link") => {
     if (!screenIsCurrent() || selectionBusyRef.current || selectionContext.current.selecting ||
         pingBusyRef.current || askLangVisible) return;
@@ -3829,6 +3880,15 @@ export default function PersonDetailScreen() {
                           onPress: () => startSelection(),
                         },
                       ]
+                    : []),
+                  ...(ready && roleResolved && activeVaultId && listRelation &&
+                    !isLimitedVault(activeVaultId) && customerAccount && getSessionAccountIdSync() === customerAccount
+                    ? [{
+                        label: editText(hiddenFromList ? "bringBack" : "hide"),
+                        icon: hiddenFromList ? "eye-outline" as const : "eye-off-outline" as const,
+                        disabled: waiting,
+                        onPress: changeSharedList,
+                      }]
                     : []),
                   ...(canEditPerson
                     ? [
