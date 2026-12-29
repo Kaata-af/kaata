@@ -124,6 +124,46 @@ async function dataTest() {
   sql.close();
 }
 
+function traceTest() {
+  let time = 9000, saved = "", stopped = false;
+  let tick = () => {};
+  const load = () => compileUI("../balance-check-trace", {
+    "expo-file-system": {
+      Paths: { cache: "cache" },
+      File: class {
+        textSync() { return saved; }
+        writeSync(value: string) { saved = value; }
+      },
+    },
+  }, {
+    performance: { now: () => time },
+    setInterval: (fn: () => void, ms: number) => {
+      assert.equal(ms, 250);
+      tick = fn;
+      return 1;
+    },
+    clearInterval: () => { stopped = true; },
+  });
+  const api = load();
+  assert.equal(api.balanceCheckReport(), null);
+  const visit = api.startBalanceCheckTrace();
+  time += 250;
+  tick();
+  time += 2750;
+  visit.request();
+  assert.equal(load().balanceCheckReport(),
+    "Compare balances (ms from open): request 3000, onClose -, unmount -, longest JS delay 2500");
+  time += 5;
+  visit.close();
+  time += 10;
+  visit.finish();
+  assert.ok(stopped);
+  assert.equal(load().balanceCheckReport(),
+    "Compare balances (ms from open): request 3000, onClose 3005, unmount 3015, longest JS delay 2500");
+  saved = '[1,2,3,"untrusted"]';
+  assert.equal(load().balanceCheckReport(), null);
+}
+
 async function screenTest(locale: string) {
   const modal = uiHooks(),
     card = uiHooks();
@@ -134,9 +174,17 @@ async function screenTest(locale: string) {
   let read: typeof import("../balance-check-data").readBalanceCheck = async () =>
     ({ name: "Sample", rows: [{ currency: "AUM", minor: 1250n }] });
   const c = balanceCheckCopy(locale);
+  const events: string[] = [];
   const { BalanceCheck } = compileUI("../../components/BalanceCheck", {
+    "../lib/balance-check-trace": {
+      startBalanceCheckTrace: () => ({
+        request: () => events.push("request"),
+        close: () => events.push("close"),
+        finish: () => events.push("finish"),
+      }),
+    },
     "react/jsx-runtime": { jsx, jsxs: jsx, Fragment: "Fragment" },
-    react: { useState: (v: unknown) => hooks.react.useState(v), useEffect: modal.react.useEffect },
+    react: { ...modal.react, useState: (v: unknown) => hooks.react.useState(v) },
     "react-native": {
       Platform: { OS: "android" },
       StyleSheet: { create: (v: unknown) => v },
@@ -189,12 +237,15 @@ async function screenTest(locale: string) {
     const get = (type: string) => all.find((n) => n.type === type)!.props;
     const before = closed;
     assert.equal(get("Modal").sheet, "dismissible");
+    events.length = 0;
+    get("Modal").onCloseAttempt();
     get("Modal").onRequestClose();
     get("Header").onBack();
     get("Safe").onAccessibilityEscape();
     assert.equal(get("Button").label, c.close);
     get("Button").onPress();
     assert.equal(closed, before + 4);
+    assert.deepEqual(events, Array(4).fill(["request", "close"]).flat());
   };
   show("p");
   exits();
@@ -239,10 +290,12 @@ async function screenTest(locale: string) {
   modal.render();
   assert.equal(closed, before + 2, "a comparison must not reappear after unlocking");
   modal.unmount();
+  assert.equal(events.at(-1), "finish");
   card.unmount();
 }
 
 async function main() {
+  traceTest();
   await dataTest();
   for (const locale of ["en", "fa", "ps"]) await screenTest(locale);
   console.log(

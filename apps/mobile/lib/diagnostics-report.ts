@@ -21,6 +21,7 @@ import { Platform } from "react-native";
 import { MESH_PARKED } from "../constants/env";
 import { getBackendUrl } from "./api";
 import { applyForUnchangedLocalSession, captureCurrentSession, isSignedIn } from "./auth";
+import { balanceCheckReport } from "./balance-check-trace";
 import { getAppMeta } from "./db";
 import { getActiveVaultIdSyncMaybe, getDb } from "./db-tx";
 import { getCalendarPref, getEffectiveCalendar } from "./calendar";
@@ -223,6 +224,8 @@ export async function buildDiagnosticsReport(): Promise<string> {
 
   // --- Platform + applied schema (a low schema name = stale build / failed migration) ---
   push(`Platform: ${Platform.OS} ${String(Platform.Version)}`);
+  const comparison = balanceCheckReport();
+  if (comparison) push(comparison);
   try {
     const db = await getDb();
     const top = await db.getFirstAsync<{ name: string }>(

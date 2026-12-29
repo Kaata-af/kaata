@@ -267,6 +267,7 @@ function fixture() {
     "./dev-witness-key": require("../trust/dev-witness-key"),
   });
   const report = compileUI("../diagnostics-report", {
+    "./balance-check-trace": { balanceCheckReport: () => "Compare balances (ms from open): request 100" },
     "expo-application": { nativeApplicationVersion: "2.2.0", nativeBuildVersion: "37" },
     "expo-constants": {
       __esModule: true,
@@ -444,6 +445,7 @@ async function main() {
     f.add("entry_created", {}, { unapplied: true, tombstone: "bad_signature" });
     f.store.exec("UPDATE event_log SET event_type='private-future-type' WHERE rejected_at IS NOT NULL");
     const text = await f.report();
+    assert.ok(text.includes("Compare balances (ms from open): request 100"));
     assert.ok(text.includes("Waiting to apply: 3 entry_created=2 vault_setting_set=1"));
     assert.ok(!text.includes(secretContent) && !text.includes("private-future-type"));
   });

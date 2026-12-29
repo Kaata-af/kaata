@@ -14,6 +14,8 @@ type Props = (
   /** Forms that open over this one, each in a ProtectedModal of its own. They keep what
    *  was typed while the app is locked, which `children` do not. Always pass it, or never. */
   over?: ReactNode;
+  /** Observe a sheet close request before the presentation guards run. */
+  onCloseAttempt?: () => void;
 };
 
 const blockedNow = () => getAppLockPrivacy() || getAndroidCaptureBlocked();
@@ -26,7 +28,7 @@ const BelowIsUp = createContext(true);
  * iOS retains an existing presentation underneath the full-window lock cover:
  * rapidly dismissing/re-presenting UIKit controllers can lose the sheet. */
 export function ProtectedModal(props: Props) {
-  const { sheet, over, ...nativeProps } = props;
+  const { sheet, over, onCloseAttempt, ...nativeProps } = props;
   const fullScreen = !!sheet && props.presentationStyle === "fullScreen";
   const captureBlocked = useAndroidCaptureBlocked();
   const belowIsUp = useContext(BelowIsUp);
@@ -104,6 +106,7 @@ export function ProtectedModal(props: Props) {
   }, [blocked, nativeVisible, requestedVisible, nativeVersion]);
 
   const requestSheetClose = () => {
+    onCloseAttempt?.();
     const latest = latestProps.current;
     if (current() && nativeVisible && latest.sheet && latest.sheet !== "locked")
       latest.onRequestClose();

@@ -155,9 +155,10 @@ function iosFixture(initialBlocked = false, platform = "ios") {
 
 for (const platform of ["ios", "android"]) {
   const f = iosFixture(false, platform);
-  let closes = 0;
+  let closes = 0, attempts = 0;
   const show = (sheet: string) =>
-    f.render({ visible: true, sheet, children: child, onRequestClose: () => closes++ });
+    f.render({ visible: true, sheet, children: child,
+      onCloseAttempt: () => attempts++, onRequestClose: () => closes++ });
   const clean = show("dismissible");
   assert.equal(clean.props.children.type, "PageSheetFrame");
   assert.equal(clean.props.children.props.children, child);
@@ -168,6 +169,8 @@ for (const platform of ["ios", "android"]) {
     assert.equal(clean.props.transparent, true);
   }
   clean.props.children.props.close();
+  assert.equal(attempts, 1);
+  assert.equal(clean.props.onCloseAttempt, undefined);
   assert.equal(closes, 1);
   const dirty = show("guarded");
   if (platform === "ios") assert.equal(dirty.props.allowSwipeDismissal, false);
@@ -176,6 +179,7 @@ for (const platform of ["ios", "android"]) {
   const busy = show("locked");
   dirty.props.children.props.close();
   busy.props.onRequestClose({});
+  assert.equal(attempts, 4, "record requests even when the presentation guard refuses them");
   assert.equal(closes, 2, "an in-flight save blocks even previously captured swipes");
   const resumed = show("dismissible");
   f.setBlocked(true);

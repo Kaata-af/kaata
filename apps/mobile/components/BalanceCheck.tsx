@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { balanceCheckCopy, compareBalances, parseBalanceInput } from "../lib/balance-check";
 import { readBalanceCheck, type BalanceCheckRow } from "../lib/balance-check-data";
+import { startBalanceCheckTrace } from "../lib/balance-check-trace";
 import { useAppLockPrivacy } from "../lib/app-lock-privacy";
 import { colors } from "../lib/colors";
 import { getCurrencyLabel } from "../lib/currency";
@@ -125,10 +126,27 @@ export function BalanceCheck({
   const rtl = useIsRTL();
   const dir = textDir(rtl);
   const [result, setResult] = useState<Awaited<ReturnType<typeof readBalanceCheck>>>();
+  const trace = useRef<ReturnType<typeof startBalanceCheckTrace> | null>(null);
+  useEffect(() => {
+    const visit = startBalanceCheckTrace();
+    trace.current = visit;
+    return () => {
+      trace.current = null;
+      visit.finish();
+    };
+  }, []);
+  const close = useCallback(() => {
+    trace.current?.close();
+    onClose();
+  }, [onClose]);
+  const dismiss = useCallback(() => {
+    trace.current?.request();
+    close();
+  }, [close]);
   const locked = useAppLockPrivacy();
   useEffect(() => {
-    if (locked) onClose();
-  }, [locked, onClose]);
+    if (locked) dismiss();
+  }, [locked, dismiss]);
   useEffect(() => {
     let live = true;
     const invalidate = () => {
@@ -137,7 +155,7 @@ export function BalanceCheck({
     };
     const leave = () => {
       invalidate();
-      onClose();
+      dismiss();
     };
     const stopIdentity = onAccountIdentityChanged(leave);
     const stopAccess = onLimitedAccessChanged(leave);
@@ -162,11 +180,17 @@ export function BalanceCheck({
       stopLedger();
       stopTabs();
     };
-  }, [vault, personId, onClose]);
+  }, [vault, personId, dismiss]);
   return (
-    <ProtectedModal sheet="dismissible" visible animationType="slide" onRequestClose={onClose}>
-      <SheetSurface fullScreen style={s.page} onAccessibilityEscape={onClose}>
-        <ScreenHeader title={c.title} isRTL={rtl} onBack={onClose} backLabel={c.close} />
+    <ProtectedModal
+      sheet="dismissible"
+      visible
+      animationType="slide"
+      onCloseAttempt={() => trace.current?.request()}
+      onRequestClose={close}
+    >
+      <SheetSurface fullScreen style={s.page} onAccessibilityEscape={dismiss}>
+        <ScreenHeader title={c.title} isRTL={rtl} onBack={dismiss} backLabel={c.close} />
         <SheetKeyboardAvoidingView
           style={s.fill}
           behavior={Platform.OS === "ios" ? "padding" : "height"}
@@ -191,7 +215,7 @@ export function BalanceCheck({
                 ))}
               </>
             )}
-            <Button label={c.close} variant="secondary" onPress={onClose} />
+            <Button label={c.close} variant="secondary" onPress={dismiss} />
           </SheetScrollView>
         </SheetKeyboardAvoidingView>
       </SheetSurface>
