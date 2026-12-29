@@ -351,6 +351,7 @@ async function savedTallyPage(scenario: string) {
     },
   };
   let reconciled = 0;
+  let unsent = scenario === "unsent";
   let queued = scenario !== "restricted";
   const media = {
     MediaError: class extends Error {
@@ -376,6 +377,7 @@ async function savedTallyPage(scenario: string) {
         ? null
         : {
             writable: true,
+            unsent,
             items:
               scenario === "pdf"
                 ? ["a", "b", "c", "d"].map((id) => ({ ...target, id, kind: "image" }))
@@ -441,6 +443,22 @@ async function savedTallyPage(scenario: string) {
     assert.deepEqual(files(), scenario === "404" ? ["waiting", "saved"] : ["waiting"], scenario);
     assert.equal(reconciled, scenario === "404" ? 0 : 1);
     if (scenario === "403") assert.match(JSON.stringify(tree()), /Only files on this phone/);
+    hooks.unmount();
+    return;
+  }
+  if (scenario === "unsent") {
+    request.resolve({ attachments: [], writable: false });
+    await settleUI();
+    assert.ok(controls(), "queue on an unsent tally even with a live server");
+    await refresh();
+    request.resolve({ attachments: [{ id: "server", kind: "image" }], writable: false });
+    await settleUI();
+    assert.ok(!controls(), "existing server files prove the parent is known");
+    await refresh();
+    unsent = false;
+    request.resolve({ attachments: [], writable: false });
+    await settleUI();
+    assert.ok(!controls(), "server decides after the parent syncs");
     hooks.unmount();
     return;
   }
@@ -530,6 +548,7 @@ async function main() {
     "restricted",
     "pdf",
     "attached",
+    "unsent",
     "403",
     "404",
     "back",

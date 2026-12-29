@@ -166,13 +166,21 @@ export function useMediaCatalog(vault: string | null, rows: readonly Row[], edit
             continue;
           }
           const remote = catalog?.attachments.filter((item) => mediaTargetKey(item) === k) ?? [];
+          let writable = !!catalog && canAddMedia(catalog, target);
+          if (catalog && !writable && !remote.length && saved?.unsent && saved.writable) {
+            // The creation may have synced during the request. Only a still-local
+            // tally can queue files without a grant from the current catalog.
+            const current = await offlineTallyMedia(session, vault, target).catch(() => null);
+            if (!active) return;
+            writable = !!current?.unsent && current.writable;
+          }
           if (editor) void reconcileTallyCache(session, vault, target, remote);
           if (catalog && (target.scope === "private" || target.scope === "shared"))
             answered.set(target.entry_id, remote.length);
           data.set(k, {
             session,
             items: withQueue(k, remote),
-            writable: !!catalog && canAddMedia(catalog, target),
+            writable,
             supportsPdf: catalog?.supports_pdf === true,
             offline: !catalog,
             denied,
