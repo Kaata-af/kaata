@@ -79,13 +79,22 @@ export function questionLine(text: string, rtl: boolean): string {
   return directed(flat, true);
 }
 
-/** The identifying line may contain only isolates and punctuation. Give the
- * separators and final stop a direction even in an LTR Android activity. */
-export function questionLead(parts: readonly (string | null | undefined)[], rtl: boolean): string {
+function leadLine(parts: readonly (string | null | undefined)[], rtl: boolean): string {
   const line = parts
     .filter((part): part is string => !!part)
     .map(sentenceValue)
     .join(rtl ? "، " : ", ");
-  if (!line) return "";
-  return questionLine(`${line}.`, rtl);
+  return line && `${line}.`;
+}
+
+/** The identifying line may contain only isolates and punctuation. Give the
+ * separators and final stop a direction. Browsers order this well. */
+export function questionLead(parts: readonly (string | null | undefined)[], rtl: boolean): string {
+  const line = leadLine(parts, rtl);
+  return line && rtl ? `\u2067${line}\u2069` : line;
+}
+
+/** The same line for the phone, where Android 14 and older need questionLine. */
+export function phoneQuestionLead(parts: readonly (string | null | undefined)[], rtl: boolean): string {
+  return questionLine(leadLine(parts, rtl), rtl);
 }
