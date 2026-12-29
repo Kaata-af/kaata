@@ -157,59 +157,62 @@ func TestSharedCustomerPreferences(t *testing.T) {
 // Real invitations and withdrawals through the tabs service.
 func TestHiddenCustomerAfterWithdrawnInvitation(t *testing.T) {
 	for _, joined := range []bool{false, true} {
-		f := newGraceVaultFixture(t)
-		svc := tabs.NewService(f.pool)
-		rel := uuid.NewString()
-		var last *tabs.CreateResult
-		invite := func() tabs.CreateResult {
-			in := tabs.CreateInput{Currency: "AFN", Label: "Customer", VaultID: &f.vault, RelationshipID: &rel, AccountID: &f.owner}
-			if last != nil {
-				var rev int64
-				if err := f.pool.QueryRow(t.Context(), `SELECT rev FROM tabs WHERE id=$1`, last.Tab.ID).Scan(&rev); err != nil {
+		// The fixture holds the database until its own test ends.
+		t.Run(fmt.Sprintf("joined=%v", joined), func(t *testing.T) {
+			f := newGraceVaultFixture(t)
+			svc := tabs.NewService(f.pool)
+			rel := uuid.NewString()
+			var last *tabs.CreateResult
+			invite := func() tabs.CreateResult {
+				in := tabs.CreateInput{Currency: "AFN", Label: "Customer", VaultID: &f.vault, RelationshipID: &rel, AccountID: &f.owner}
+				if last != nil {
+					var rev int64
+					if err := f.pool.QueryRow(t.Context(), `SELECT rev FROM tabs WHERE id=$1`, last.Tab.ID).Scan(&rev); err != nil {
+						t.Fatal(err)
+					}
+					in.ExpectedPreviousTabID, in.ExpectedPreviousRev = &last.Tab.ID, &rev
+				}
+				made, err := svc.Create(t.Context(), in)
+				if err != nil {
 					t.Fatal(err)
 				}
-				in.ExpectedPreviousTabID, in.ExpectedPreviousRev = &last.Tab.ID, &rev
+				last = &made
+				return made
 			}
-			made, err := svc.Create(t.Context(), in)
+			hidden := func() bool {
+				rows, err := f.svc.sharedPreferences(t.Context(), f.owner, f.vault, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return len(rows) == 1 && rows[0].Hidden
+			}
+			first := invite()
+			if joined {
+				accountInviteExec(t, f, `UPDATE tab_parties SET joined_at=NOW() WHERE tab_id=$1 AND role='b'`, first.Tab.ID)
+			}
+			hide := SharedCustomerPreference{RelationshipID: rel, Hidden: true, ChangedAtMS: time.Now().UnixMilli(), MutationID: uuid.NewString()}
+			if _, err := f.svc.sharedPreferences(t.Context(), f.owner, f.vault, &hide); err != nil || !hidden() {
+				t.Fatal("not hidden", err)
+			}
+			party, err := svc.PartyByToken(t.Context(), first.MyToken, first.Tab.ID)
 			if err != nil {
 				t.Fatal(err)
 			}
-			last = &made
-			return made
-		}
-		hidden := func() bool {
-			rows, err := f.svc.sharedPreferences(t.Context(), f.owner, f.vault, nil)
+			if joined {
+				_, err = svc.Close(t.Context(), party)
+			} else {
+				_, err = svc.CancelInvitation(t.Context(), party)
+			}
 			if err != nil {
 				t.Fatal(err)
 			}
-			return len(rows) == 1 && rows[0].Hidden
-		}
-		first := invite()
-		if joined {
-			accountInviteExec(t, f, `UPDATE tab_parties SET joined_at=NOW() WHERE tab_id=$1 AND role='b'`, first.Tab.ID)
-		}
-		hide := SharedCustomerPreference{RelationshipID: rel, Hidden: true, ChangedAtMS: time.Now().UnixMilli(), MutationID: uuid.NewString()}
-		if _, err := f.svc.sharedPreferences(t.Context(), f.owner, f.vault, &hide); err != nil || !hidden() {
-			t.Fatal("not hidden", err)
-		}
-		party, err := svc.PartyByToken(t.Context(), first.MyToken, first.Tab.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if joined {
-			_, err = svc.Close(t.Context(), party)
-		} else {
-			_, err = svc.CancelInvitation(t.Context(), party)
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-		if hidden() != joined {
-			t.Fatalf("joined %v: hidden %v after closing", joined, hidden())
-		}
-		invite()
-		if hidden() != joined {
-			t.Fatalf("joined %v: hidden %v after inviting again", joined, hidden())
-		}
+			if hidden() != joined {
+				t.Fatalf("joined %v: hidden %v after closing", joined, hidden())
+			}
+			invite()
+			if hidden() != joined {
+				t.Fatalf("joined %v: hidden %v after inviting again", joined, hidden())
+			}
+		})
 	}
 }
