@@ -64,6 +64,8 @@ const same = (a?: unknown[], b?: unknown[]) =>
   !!a && !!b && a.length === b.length && a.every((value, i) => Object.is(value, b[i]));
 const hiddenRelationships = new Set<string>();
 let limitedBook = false;
+let roleKnown = true;
+let failComparisonRead = false;
 const react = {
   useSyncExternalStore: (_subscribe: unknown, read: () => unknown) => read(),
   useState(initial: any) {
@@ -588,6 +590,7 @@ const mocks: Record<string, any> = {
     getActiveRelationshipIdForPerson: async () => "relationship",
     getAppMeta: async () => null,
     getPerson: async (...args: any[]) => {
+      if (failComparisonRead) throw new Error("unavailable");
       personReads.push(args);
       return person;
     },
@@ -903,7 +906,7 @@ const mocks: Record<string, any> = {
       canEditPerson: canAmend,
       canManageGroups: canAmend,
       canConfigureCredit: true,
-      resolved: true,
+      resolved: roleKnown,
     }),
     useTallyNoteAccess: () => ({ canAddTallyNote: true, canRemoveTallyNote: canAmend }),
     peekVaultAction: (_vault: string, _account: string, action: string) =>
@@ -2989,6 +2992,43 @@ async function sharedRemovalTests() {
   console.log(
     "PASS shared tally removal: existing selection/menu, explicit requests and decisions, immutable pending amounts, stable retries, role/account/focus guards and no local deletion",
   );
+}
+
+async function comparisonScopeTests() {
+  for (const change of ["read", "role", "empty"]) {
+    fixture();
+    await flush();
+    find("OverflowMenu")!.props.actions.find((a: any) => a.icon === "calculator-outline").onPress();
+    await flush();
+    assert.ok(find("BalanceCheck"));
+    const previous = { entries, person, settlement };
+    roleKnown = change !== "role";
+    failComparisonRead = change === "read";
+    if (change === "empty") {
+      entries = [];
+      person = { ...person, balance: 0, last_entry_at: null, is_settled: 0 };
+      settlement = { ...settlement, count: 0 };
+    }
+    dirty = true;
+    if (roleKnown) await ledgerRefresh();
+    await flush();
+    assert.equal(find("BalanceCheck"), undefined);
+    if (failComparisonRead) {
+      const flow = find("TallyFlowSummary")!.props;
+      assert.ok(flow.interactionEnabled, "filters work as soon as the comparison goes away");
+      flow.onDirectionChange("received");
+      await flush();
+      assert.equal(find("TallyFlowSummary")!.props.filter, "received");
+    }
+    roleKnown = true;
+    failComparisonRead = false;
+    ({ entries, person, settlement } = previous);
+    dirty = true;
+    if (change !== "role") await ledgerRefresh();
+    await flush();
+    assert.equal(find("BalanceCheck"), undefined, change + " recovery must not reopen the comparison");
+    unmount();
+  }
 }
 
 async function inlineSearchScopeTests() {
@@ -6975,6 +7015,7 @@ async function main() {
   await tallyButtonsTests();
   await sharedListTests();
   await sharedRemovalTests();
+  await comparisonScopeTests();
   await inlineSearchScopeTests();
   await notificationReminderFlowTests();
   await billLinkPreferenceTests();

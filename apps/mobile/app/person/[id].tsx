@@ -1939,9 +1939,29 @@ export default function PersonDetailScreen() {
     !confirmSettle &&
     !showSettledListPrompt &&
     !visibleRemovalConfirmation;
+  const allBalanceRows = person ? personCurrencyRows(person) : [];
+  /** Until the tallies are read, Home's row says whether an account is settled. */
+  const balanceStateOf = (row: PersonWithBalance) => {
+    const period = ready
+      ? currencyPeriods.find((period) => period.currency === (row.currency ?? selectedCurrency))
+      : undefined;
+    const state = currencyBalanceState(row, period);
+    return ready ? state : { ...state, settled: row.is_settled === 1 && row.balance === 0 };
+  };
+  const balanceStates = allBalanceRows.map((row) => ({ row, ...balanceStateOf(row) }));
+  const meaningfulBalances = balanceStates.filter((state) => state.active);
+  const canCheckBalances =
+    roleResolved &&
+    !!activeVaultId &&
+    !isLimitedVault(activeVaultId) &&
+    loaded &&
+    !loadFailed &&
+    ready &&
+    meaningfulBalances.length > 0;
   // Overflow actions run after their menu closes. Another dialog can own
   // the window by then. Never leave a comparison underneath it to return later.
-  const comparing = checkScope === flowScope && tallyInteractionEnabled && !selecting;
+  const comparing =
+    checkScope === flowScope && canCheckBalances && tallyInteractionEnabled && !selecting;
   useEffect(() => {
     if (checkScope && !comparing) closeComparison();
   }, [checkScope, comparing, closeComparison]);
@@ -3660,25 +3680,6 @@ export default function PersonDetailScreen() {
       ]}
     />
   );
-  const allBalanceRows = personCurrencyRows(person);
-  /** Until the tallies are read, Home's row says whether an account is settled. */
-  const balanceStateOf = (row: PersonWithBalance) => {
-    const period = ready
-      ? currencyPeriods.find((period) => period.currency === (row.currency ?? selectedCurrency))
-      : undefined;
-    const state = currencyBalanceState(row, period);
-    return ready ? state : { ...state, settled: row.is_settled === 1 && row.balance === 0 };
-  };
-  const balanceStates = allBalanceRows.map((row) => ({ row, ...balanceStateOf(row) }));
-  const meaningfulBalances = balanceStates.filter((state) => state.active);
-  const canCheckBalances =
-    roleResolved &&
-    !!activeVaultId &&
-    !isLimitedVault(activeVaultId) &&
-    loaded &&
-    !loadFailed &&
-    ready &&
-    meaningfulBalances.length > 0;
   const savedBalance = savedCard?.scope === flowScope ? savedCard : null;
   const outstandingBalances = balanceStates.filter(
     (state) => state.unknown || state.row.balance !== 0 ||
@@ -5239,7 +5240,7 @@ export default function PersonDetailScreen() {
         }}
       />
 
-      {comparing && activeVaultId && canCheckBalances && (
+      {comparing && activeVaultId && (
         <BalanceCheck
           key={flowScope}
           vault={activeVaultId}
