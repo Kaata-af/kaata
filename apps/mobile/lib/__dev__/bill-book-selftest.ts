@@ -2911,6 +2911,9 @@ async function receiptTest() {
       },
     },
   });
+  const quoted = { ...row, bill: { ...row.bill, items: row.bill.items.map((item) => ({
+    ...item, price_quote: "USD:1/64.50",
+  })) } };
   const { outputBill, billDocument } = compileUI("../bill-receipt", {
     "expo-print": {
       printAsync: async ({ uri }: { uri: string }) => {
@@ -2938,11 +2941,12 @@ async function receiptTest() {
     "./transaction-model": require("../transaction-model"),
     "./transaction-view": require("../transaction-view"),
     "./transaction-store": {
-      readTransactions: async () => ({ canAccessTransactions: true, rows: [row] }),
+      readTransactions: async () => ({ canAccessTransactions: true, rows: [quoted] }),
     },
   });
   for (const payment_method of ["cash", "bank", "other"]) {
     const doc = billDocument({ ...row, payment_method }, "Shop");
+    assert.deepEqual(doc.rates, []);
     assert.equal(doc.totals[3].label, billBookCopy[locale].paid);
     assert.equal(doc.totals[3].value, "0.10");
   }
@@ -2954,6 +2958,8 @@ async function receiptTest() {
       for (const action of ["print", "share"] as const) {
         await outputBill(action, vault, row, current, size === "A4" ? undefined : size);
         const page = pages.at(-1)!;
+        assert.equal(page.html.split("1 USD = 64.50 AFN").length, 2);
+        assert.match(page.html, /dir="ltr"[^>]*>1 USD = 64\.50 AFN/);
         assert.ok(matchesMm(page.width, width), size);
         if (height) {
           assert.ok(matchesMm(page.height, height), size);

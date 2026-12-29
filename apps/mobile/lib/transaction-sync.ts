@@ -3,7 +3,7 @@ import { applyForCurrentSession, captureCurrentSession, type SessionSnapshot } f
 import { getDb, isLimitedVault } from "./db-tx";
 import { hasGold } from "./pro";
 import { beginTransactionCheck, setTransactionAccess } from "./transaction-access";
-import { transactionRecord, transactionUUID, type TransactionRecord } from "./transaction-model";
+import { withoutBillQuotes, transactionRecord, transactionUUID, type TransactionRecord } from "./transaction-model";
 import { inventoryRecord, type InventoryRecord } from "./inventory-model";
 import {
   inventoryCursor,
@@ -214,6 +214,7 @@ async function pull(session: SessionSnapshot, vault: string) {
         supportsHawalas: page.supports_hawalas === true,
         supportsLinks: page.supports_bill_links === true,
         supportsReplacements: replacements,
+        supportsQuotes: page.supports_bill_quotes === true,
         supportsDetails: page.supports_bill_details === true,
         supportsCosts: page.supports_stock_costs === true,
       };
@@ -396,6 +397,7 @@ async function exchange(vault: string, includeCash: boolean, includeInventory: b
       continue;
     }
     try {
+      if (fields.bill && !access.supportsQuotes) fields.bill = withoutBillQuotes(fields.bill);
       const transaction = { ...fields, base_revision: revision, ...(replacement && { replacement }) };
       const event = posting
         ? await (require("./bill-posting") as typeof import("./bill-posting")).signedBillEvent(
@@ -404,11 +406,18 @@ async function exchange(vault: string, includeCash: boolean, includeInventory: b
             next,
           )
         : undefined;
-      const saved = transactionRecord(
-        event
-          ? await request(session, vault, "/" + id + "/bill", { transaction, event })
-          : await request(session, vault, "/" + id, transaction),
-      );
+      const send = () => event
+        ? request(session, vault, "/" + id + "/bill", { transaction, event })
+        : request(session, vault, "/" + id, transaction);
+      const saved = transactionRecord(await send().catch((err) => {
+        // During a rolling deployment a different server can answer the PUT.
+        // Only a definitive schema rejection permits a metadata-only retry.
+        if (!(err instanceof ResponseError) || err.status !== 400 ||
+            err.code !== "invalid_transaction" || !transaction.bill?.items.some((i) => i.price_quote))
+          throw err;
+        transaction.bill = withoutBillQuotes(transaction.bill);
+        return send();
+      }));
       if (saved.id !== id || saved.mutation_id !== next.mutation_id || saved.revision <= revision)
         throw new Error("Invalid transaction acknowledgment");
       await receiveTransactions(session, vault, [saved], null);

@@ -60,6 +60,7 @@ import {
   billNumber,
   billPaperSize,
   billPaperSizes,
+  receiptRates,
   billStockMatches,
   canShareBill,
   deletionWaits,
@@ -1226,6 +1227,9 @@ function BillReceipt({ bill, online }: { bill: BillRow; online: boolean }) {
           </View>
           <Text style={s.money}>{ltrIsolate(money(billSubtotal([item])))}</Text>
         </View>
+      ))}
+      {receiptRates(bill).map((rate) => (
+        <Text key={rate} style={[s.hint, dir]}>{ltrIsolate(rate)}</Text>
       ))}
       <View style={s.summary}>
         {totals.map(([label, value]) => (

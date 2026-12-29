@@ -5,14 +5,16 @@ import (
 	"errors"
 	"regexp"
 	"slices"
+	"strings"
 )
 
 type billItem struct {
 	sizeSnapshot
-	Name      string `json:"name"`
-	ProductID string `json:"product_id,omitempty"`
-	Quantity  int64  `json:"qty_milli"`
-	UnitMinor int64  `json:"unit_minor"`
+	Name       string `json:"name"`
+	ProductID  string `json:"product_id,omitempty"`
+	Quantity   int64  `json:"qty_milli"`
+	UnitMinor  int64  `json:"unit_minor"`
+	PriceQuote string `json:"price_quote,omitempty"`
 }
 
 // A snapshot of the printed lines, independent of the optional stock links.
@@ -39,6 +41,17 @@ func (b *transactionBill) equal(other *transactionBill) bool {
 		b.Customer == other.Customer && b.CustomerID == other.CustomerID &&
 		b.RelationshipID == other.RelationshipID && b.EntryID == other.EntryID && b.DiscountMinor == other.DiscountMinor &&
 		b.PaidMinor == other.PaidMinor && slices.Equal(b.Items, other.Items)
+}
+
+// Source currency and the exact sale quote per bill unit, never a cost quote.
+var priceQuotePattern = regexp.MustCompile(`^[A-Z]{3}:(1/)?[0-9]{1,12}(\.[0-9]{1,12})?$`)
+var nonzeroDigit = regexp.MustCompile(`[1-9]`)
+
+func validPriceQuote(value string) bool {
+	if !priceQuotePattern.MatchString(value) {
+		return false
+	}
+	return nonzeroDigit.MatchString(strings.TrimPrefix(value[4:], "1/"))
 }
 
 var billNumberPattern = regexp.MustCompile(`^[\p{L}\p{N}][\p{L}\p{N}._/-]{0,31}$`)
@@ -80,13 +93,19 @@ func (b *transactionBill) UnmarshalJSON(raw []byte) error {
 	seen := make(map[string]bool)
 	for i, raw := range lines {
 		line := &b.Items[i]
-		var product *string
+		var product, quote *string
 		if !decodeBookObject(raw, map[string]any{
 			"name": &line.Name, "qty_milli": &line.Quantity, "unit_minor": &line.UnitMinor,
-			"product_id": &product, "size": &line.Size, "size_id": &line.SizeID, "size_factor": &line.SizeFactor,
-		}, "product_id", "size", "size_id", "size_factor") || !line.valid(line.Quantity) || (product == nil && line.SizeID != "") || !inventoryText(line.Name, 100, true) || line.Quantity < 1 || line.Quantity > maxInventoryMilli ||
+			"price_quote": &quote, "product_id": &product, "size": &line.Size, "size_id": &line.SizeID, "size_factor": &line.SizeFactor,
+		}, "price_quote", "product_id", "size", "size_id", "size_factor") || !line.valid(line.Quantity) || (product == nil && line.SizeID != "") || !inventoryText(line.Name, 100, true) || line.Quantity < 1 || line.Quantity > maxInventoryMilli ||
 			line.UnitMinor < 1 || line.UnitMinor > maxInventoryPrice {
 			return errInvalidBill
+		}
+		if quote != nil {
+			if product == nil || !validPriceQuote(*quote) {
+				return errInvalidBill
+			}
+			line.PriceQuote = *quote
 		}
 		if product != nil {
 			if !ledgerUUID(*product) || seen[*product+line.SizeID] {

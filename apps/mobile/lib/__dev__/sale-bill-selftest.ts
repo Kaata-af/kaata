@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { prepareBill } from "../bill-draft";
+import { prepareBill, setBillRate, startBill, type BillRow } from "../bill-draft";
 import { pricedBillDraft } from "../bill-rates";
 import type { ExchangeRates } from "../exchange-rates";
 import type { Product } from "../inventory-model";
@@ -183,6 +183,21 @@ const board: ExchangeRates = {
   world: null,
 };
 assert.equal(lineOf(pricedBillDraft(mixed, board), radio)?.price, "1650");
+
+const converted = setBillRate(mixed, "USD", "1/64.50");
+function receipt(draft: typeof mixed) {
+  const saved = prepareBill({ ...draft, number: "7" });
+  assert.ok("input" in saved);
+  return saved.input;
+}
+assert.equal(receipt(converted).bill!.items.at(-1)!.price_quote, "USD:1/64.50");
+assert.equal(receipt(pricedBillDraft(mixed, board)).bill!.items.at(-1)!.price_quote, "USD:1/66");
+assert.equal(receipt(writePrice(converted, lineOf(mixed, radio)!.key, "1700")).bill!.items.at(-1)!.price_quote, undefined);
+assert.equal(receipt(priced).bill!.items.at(-1)!.price_quote, undefined);
+const reopened = startBill("AFN", receipt(converted) as BillRow);
+assert.equal(receipt({ ...mixed, ...reopened }).bill!.items.at(-1)!.price_quote, "USD:1/64.50");
+reopened.items.at(-1)!.price = "1710";
+assert.equal(receipt({ ...mixed, ...reopened }).bill!.items.at(-1)!.price_quote, undefined);
 
 // Only an amount: no stock, and the same empty line is not added twice.
 const amount = addAmount(emptySale(), "مبلغ بل", "AFN");

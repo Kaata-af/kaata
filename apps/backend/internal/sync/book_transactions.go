@@ -91,6 +91,7 @@ type transactionPage struct {
 	SupportsBillLinks     bool              `json:"supports_bill_links"`
 	SupportsBillDetails   bool              `json:"supports_bill_details"`
 	SupportsReplacements  bool              `json:"supports_bill_replacements"`
+	SupportsBillQuotes    bool              `json:"supports_bill_quotes"`
 	SupportsStockCosts    bool              `json:"supports_stock_costs"`
 	Transactions          []bookTransaction `json:"transactions"`
 	Permissions           []string          `json:"permissions"`
@@ -148,6 +149,13 @@ func parseTransactionFields(raw []byte, id *string) (transactionInput, bool) {
 		(in.Bill != nil && (in.Kind != "sale" || !in.Bill.matches(in.AmountMinor))) ||
 		(in.Replacement != nil && (id != nil || in.Bill == nil || in.Deleted || in.BaseRevision != 0 || in.Bill.CheckoutID != "")) {
 		return in, false
+	}
+	if in.Bill != nil {
+		for _, item := range in.Bill.Items {
+			if item.PriceQuote != "" && item.PriceQuote[:3] == in.Currency {
+				return in, false
+			}
+		}
 	}
 	switch in.Kind {
 	case "sale", "purchase":
@@ -444,7 +452,7 @@ func (v *bookTransaction) columns() []any {
 func readTransactions(ctx context.Context, tx pgx.Tx, vault string, after int64, permissions []string, canReadInventory bool) (transactionPage, error) {
 	page := transactionPage{CanAccessTransactions: true, CanReadInventory: canReadInventory,
 		SupportsCashbook: true, SupportsHawalas: true, SupportsBillLinks: true, SupportsBillDetails: true, SupportsReplacements: true,
-		SupportsStockCosts: true, Transactions: []bookTransaction{}, Permissions: permissions}
+		SupportsBillQuotes: true, SupportsStockCosts: true, Transactions: []bookTransaction{}, Permissions: permissions}
 	rows, err := tx.Query(ctx, `SELECT `+transactionColumns+` FROM book_transactions
  WHERE vault_id=$1::uuid AND is_current AND revision>$2 ORDER BY revision LIMIT $3`,
 		vault, after, transactionPageSize+1)
@@ -506,6 +514,16 @@ func prepareTransaction(ctx context.Context, tx pgx.Tx, vault, account, id strin
 		}
 		if input.PaymentMethod == "" {
 			input.PaymentMethod = current.PaymentMethod
+		}
+		// An older client deleting a sale echoes the lines without their quotes.
+		// Restore only that metadata before the exact deletion check. Edits
+		// replace the receipt, including any quotes the editor dropped.
+		if input.Deleted && current.Bill != nil && input.Bill != nil && len(input.Bill.Items) == len(current.Bill.Items) {
+			for i := range input.Bill.Items {
+				if input.Bill.Items[i].PriceQuote == "" {
+					input.Bill.Items[i].PriceQuote = current.Bill.Items[i].PriceQuote
+				}
+			}
 		}
 		if current.Bill != nil && input.Bill == nil {
 			if current.Kind != input.Kind || current.Currency != input.Currency ||

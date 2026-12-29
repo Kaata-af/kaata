@@ -426,10 +426,17 @@ type BillDocument = {
   currency: string;
   customerLabel: string;
   customer: string;
+  rates?: string[];
   columns: string[];
   items: { name: string; quantity: string; price: string; amount: string }[];
   totals: { label: string; value: string; strong?: boolean }[];
 };
+
+function printedRates(bill: BillDocument) {
+  return (bill.rates ?? []).map((rate) =>
+    `<div dir="ltr" style="break-inside:avoid;overflow-wrap:anywhere">${esc(rate)}</div>`,
+  ).join("");
+}
 
 // Expo Print uses 72 points per inch. Android takes integer point dimensions.
 function points(mm: number) {
@@ -457,6 +464,7 @@ async function printRoll(bill: BillDocument, fileName: string, mm: 58 | 80) {
   // Reserve space for wrapped names, totals and a short paper feed. Long
   // receipts can paginate, with each item's name and amount kept together.
   const wrapped =
+    (bill.rates ?? []).reduce((n, rate) => n + 1 + extra(rate), 0) +
     extra(bill.shop, chars - 6) +
     extra(bill.title + " " + bill.number) +
     extra(bill.customerLabel + " " + bill.customer) +
@@ -499,6 +507,7 @@ header,.item,.totals{break-inside:avoid;page-break-inside:avoid}
    <div class="pair">${code(item.calc)}<strong>${code(item.amount)}</strong></div></div>`,
     )
     .join("")}</section>
+${printedRates(bill)}
 <section class="totals">${bill.totals
     .map(
       (t) =>
@@ -558,6 +567,7 @@ export async function renderBillPdf(
       <div class="partyRow"><span class="partyLabel">${esc(bill.customerLabel)}</span>
       <strong style="overflow-wrap:anywhere">${isolated(bill.customer)}</strong></div>
       <table class="section"><thead><tr>${columns}</tr></thead><tbody>${items}</tbody></table>
+      ${printedRates(bill)}
       <table class="section" style="width:${small ? "100%" : "60%"};margin-inline-start:auto;break-inside:avoid"><tbody>${totals}</tbody></table>
     </main>`,
     }),

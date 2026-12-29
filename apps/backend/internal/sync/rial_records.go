@@ -215,6 +215,7 @@ func (w *rialWork) convertRows(p *Projection) {
 				change(b, "paid_minor", "discount_minor")
 				for _, l := range objects(b["items"]) {
 					change(l, "unit_minor")
+					delete(l, "price_quote") // The printed quote used the previous bill currency.
 				}
 				raw, _ := json.Marshal(b)
 				var bill transactionBill

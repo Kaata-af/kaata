@@ -187,6 +187,8 @@ async function main() {
   const requests: any[] = [];
   let outcome: "missing" | "ok" | "lost" | "refused" = "missing",
     revision = 0,
+    rejectQuote = false,
+    supportsQuotes = false,
     supportsDetails = true,
     supports = true;
   let supportsReplacements = true;
@@ -221,12 +223,17 @@ async function main() {
             supports_cashbook: true,
             supports_bill_links: supports,
             supports_bill_details: supportsDetails,
+            ...(supportsQuotes && { supports_bill_quotes: true }),
             supports_bill_replacements: supportsReplacements,
             can_access_transactions: true,
           });
         const body = JSON.parse(String(init.body));
         const id = url.split("/transactions/")[1].split("/")[0];
         const change = body.transaction ?? body;
+        if (rejectQuote && change.bill?.items.some((item: tx.BillItem) => item.price_quote)) {
+          rejectQuote = false;
+          return Response.json({ error_code: "invalid_transaction" }, { status: 400 });
+        }
         if (change.replacement) {
           claims.push(change.replacement);
           if (competingReplacementId)
@@ -375,7 +382,9 @@ async function main() {
   supportsDetails = true;
   await write("delete", demoRows[0]);
   stock.opening_milli = 12000;
-  const id = await store.writeTransaction(session, vault, sale(9000), undefined, [file]);
+  const foreign = sale(9000);
+  foreign.bill!.items[0].price_quote = "USD:1/60";
+  const id = await store.writeTransaction(session, vault, foreign, undefined, [file]);
   const get = async () => (await read()).find((r) => r.id === id)!;
   const original = await get();
   assert.equal(original.bill?.relationship_id, relationship);
@@ -429,6 +438,9 @@ async function main() {
   outcome = "ok";
   await syncTransactions(vault);
   assert.deepEqual(requests[0], requests[2], "lost replies retry one frozen signed mutation");
+  assert.equal(original.bill!.items[0].price_quote, "USD:1/60");
+  assert.ok(!JSON.stringify(requests).includes("price_quote"), "legacy server receives the whole sale without the quote");
+  assert.equal((await get()).bill!.items[0].price_quote, undefined);
   assert.equal(requests[0].event.payload.amount_afn, 500);
   assert.equal(requests[0].event.payload.occurred_at_ms, Date.parse("2026-12-17T12:00:00Z"));
   assert.equal((await get()).status, "saved");
@@ -439,10 +451,15 @@ async function main() {
     "draft URIs are never part of the sale payload",
   );
   assert.equal(balance(), 500);
-  await write(sale(60000, 3000), await get());
+  supportsQuotes = true;
+  const quoted = sale(60000, 3000);
+  quoted.bill!.items[0].price_quote = "USD:1/60";
+  await write(quoted, await get());
   assert.equal(balance(), 290);
   assert.equal(await onHand(), 9000);
   await syncTransactions(vault);
+  assert.equal((await get()).bill!.items[0].price_quote, "USD:1/60");
+  assert.ok(!JSON.stringify(requests.at(-1).event).includes("price_quote"), "private ledger stays debt-only");
   assert.equal(requests.at(-1).event.event_type, "entry_amended");
   assert.equal(requests.at(-1).event.target_id, debt);
   assert.equal(balance(), 290);
@@ -494,8 +511,14 @@ async function main() {
   assert.equal(requests.at(-1).event.event_type, "entry_deleted");
   assert.equal(balance(), 0);
   assert.equal((await get()).bill?.entry_id, undefined);
-  await write(sale(30000), await get());
+  const rolling = sale(30000);
+  rolling.bill!.items[0].price_quote = "USD:1/60";
+  rejectQuote = true;
+  await write(rolling, await get());
   await syncTransactions(vault);
+  assert.equal(rejectQuote, false);
+  assert.equal((await get()).status, "saved");
+  assert.equal((await get()).bill!.items[0].price_quote, undefined);
   assert.notEqual(
     (await get()).bill?.entry_id,
     debt,

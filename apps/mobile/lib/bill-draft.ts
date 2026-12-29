@@ -48,6 +48,7 @@ export type DraftLine = SizeFields & {
   catalog?: CatalogPrice;
   catalogCost?: CatalogPrice;
   priceOverride?: boolean;
+  savedQuote?: { value: string; price: number; currency: string };
   // Only a draft uses this compact editor. The saved line has a real,
   // localized description and quantity one, just like any other sale.
   amountOnly?: boolean;
@@ -201,6 +202,9 @@ export function startBill(
         : {}),
       name: item.name,
       productId: item.product_id,
+      ...(item.price_quote && {
+        savedQuote: { value: item.price_quote, price: item.unit_minor, currency: row!.currency },
+      }),
       ...readSizeFields(item, item.qty_milli),
       ...(item.size_id && {
         costFactor: row?.stock?.find(
@@ -241,8 +245,28 @@ export function readBillLine(line: DraftLine): BillItem {
   };
 }
 
+// Capture only a converted selling price. A rate used just to calculate
+// private cost, or a price subsequently written by hand, stays off the receipt.
+function priceQuote(draft: BillDraft, line: DraftLine, price: number) {
+  if (!line.productId || !price || line.priceOverride) return;
+  const saved = line.savedQuote;
+  if (saved && saved.currency === draft.currency && saved.price === price) return saved.value;
+  const source = line.catalog?.currency;
+  if (!source || source === draft.currency) return;
+  const rate = draft.rates?.[source];
+  if (!rate || catalogPriceMinor(line.catalog, draft.currency, rate) !== price) return;
+  const normalized = toAsciiDigits(rate).trim().replace(/[٫,]/g, ".")
+    .replace(/^(1\/)?\./, (_, prefix) => (prefix ?? "") + "0.").replace(/\.$/, "");
+  return source + ":" + normalized;
+}
+
 export function calculateBill(draft: BillDraft) {
-  const items = draft.items.map(readBillLine);
+  const items = draft.items.map((line) => {
+    const item = readBillLine(line);
+    const value = priceQuote(draft, line, item.unit_minor);
+    if (value) item.price_quote = value;
+    return item;
+  });
   const subtotal = billSubtotal(items);
   const entered = parsePrice(draft.discount);
   const bps = draft.percent ? entered : null;
