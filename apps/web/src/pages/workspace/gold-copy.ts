@@ -33,12 +33,14 @@ export const goldCopy = {
     includes: "What Gold gives you",
     features: {
       stock: ["Stock that counts itself", "Every bill lowers it, so you know what is left."],
-      photos: ["Photos", "Up to 4 photos with every entry."],
+      photos: ["Photos and PDFs", "Up to 4 photos and 1 PDF with every entry."],
       voice: ["Voice notes", "Up to 2 minutes with every entry."],
       charts: ["All your kaatas together", "Charts of every kaata on one page."],
+      ad: ["No ad", "On the first page of the phone app."],
     },
-    free: "Your kaata, bills and cash book stay free, with or without Gold.",
-    after: "If Gold ends, you can still see your saved stock, photos and voice notes.",
+    free: "Your customers and cash book stay free, with or without Gold. So do bills in the phone app.",
+    after:
+      "If Gold ends, you can still see your saved stock, photos, PDFs and voice notes. Bills with goods from your stock open, but you can’t change their goods or delete them.",
 
     payTitle: "How would you like to pay?",
     change: "Change",
@@ -135,12 +137,14 @@ export const goldCopy = {
     includes: "گولد به شما چه می‌دهد؟",
     features: {
       stock: ["گدام خودش حساب می‌شود", "با هر بل کم می‌شود؛ همیشه می‌دانید چه مانده است."],
-      photos: ["عکس", "تا ۴ عکس با هر ثبت."],
+      photos: ["Photos and PDFs", "Up to 4 photos and 1 PDF with every entry."],
       voice: ["پیام صوتی", "تا ۲ دقیقه با هر ثبت."],
       charts: ["همهٔ کاتاها یکجا", "نمودار همهٔ کاتاها در یک صفحه."],
+      ad: ["No ad", "On the first page of the phone app."],
     },
-    free: "کاتا، بل و روزنامچهٔ شما با گولد یا بی گولد رایگان می‌ماند.",
-    after: "اگر گولد تمام شود، گدام، عکس‌ها و صداهای ثبت‌شده را باز هم می‌بینید.",
+    free: "Your customers and cash book stay free, with or without Gold. So do bills in the phone app.",
+    after:
+      "If Gold ends, you can still see your saved stock, photos, PDFs and voice notes. Bills with goods from your stock open, but you can’t change their goods or delete them.",
 
     payTitle: "چطور پرداخت می‌کنید؟",
     change: "تغییر",
@@ -237,12 +241,14 @@ export const goldCopy = {
     includes: "ګولډ تاسو ته څه درکوي؟",
     features: {
       stock: ["ګدام په خپله حسابېږي", "له هر بل سره کمېږي؛ تل پوهېږئ چې څه پاتې دي."],
-      photos: ["انځورونه", "له هر ثبت سره تر ۴ انځورونو."],
+      photos: ["Photos and PDFs", "Up to 4 photos and 1 PDF with every entry."],
       voice: ["غږیز پیغام", "له هر ثبت سره تر ۲ دقیقو."],
       charts: ["ټولې کاټې یو ځای", "د ټولو کاټو چارټونه په یوه پاڼه کې."],
+      ad: ["No ad", "On the first page of the phone app."],
     },
-    free: "ستاسو کاټه، بل او ورځنی دفتر له ګولډ سره یا بې ګولډه وړیا پاتې کېږي.",
-    after: "که ګولډ پای ته ورسېږي، خوندي شوی ګدام، انځورونه او غږونه لا هم وینئ.",
+    free: "Your customers and cash book stay free, with or without Gold. So do bills in the phone app.",
+    after:
+      "If Gold ends, you can still see your saved stock, photos, PDFs and voice notes. Bills with goods from your stock open, but you can’t change their goods or delete them.",
 
     payTitle: "پیسې څنګه ورکوئ؟",
     change: "بدلول",

@@ -25,6 +25,7 @@ import {
   webProPaidUntil,
   webProPaymentHelpDraft,
   webProPayStep,
+  publicProPrice,
   webProPrice,
   webProReturnOrder,
   webProReturnUnpaid,
@@ -225,10 +226,16 @@ test("a new purchase cannot turn into a renewal, or a renewal into a purchase", 
 });
 
 test("the year is compared with twelve single months", () => {
-  assert.deepEqual(webProYearOffer(WEB_PRO_OFFERS), { perMonth: 16_700, monthsPaid: 10 });
+  assert.deepEqual(webProYearOffer(WEB_PRO_OFFERS), {
+    perMonth: 16_700,
+    saved: 40_000,
+    monthsPaid: 10,
+  });
   assert.equal(webProPrice(16_700, "fa"), "۱۶۷ افغانی");
   assert.equal(webProPrice(200_000, "ps"), "۲٬۰۰۰ افغانۍ");
   assert.equal(webProPrice(22_550, "en"), "225.5 AFN");
+  assert.equal(publicProPrice(200_000, "fa"), "2,000 افغانی");
+  assert.equal(publicProPrice(200_000, "ps"), "2,000 افغانۍ");
   const [month, year] = WEB_PRO_OFFERS;
   // A year that is not a whole number of months says only what a month costs.
   assert.equal(webProYearOffer([month, { ...year, amount_minor: 210_000 }])?.monthsPaid, null);

@@ -100,6 +100,8 @@ test("every public page is written in the language of its address", () => {
   const { personalCopy } = evaluate("../src/pages/personal-copy.ts", {});
   const { stockCopy } = evaluate("../src/pages/inventory-demo-copy.ts", {});
   const { counterCopy } = evaluate("../src/pages/hawala-copy.ts", {});
+  const { pricingCopy } = evaluate("../src/pages/pricing-copy.ts", {});
+  const { linksCopy } = evaluate("../src/pages/links-copy.ts", {});
   const share = evaluate("../src/lib/share-image.ts", {});
   // Exercise the prerender step in memory. The marketing tests cover the page body.
   evaluate("../src/prerender.tsx", {
@@ -123,11 +125,20 @@ test("every public page is written in the language of its address", () => {
     "./pages/personal-copy": { personalCopy },
     "./pages/inventory-demo-copy": { stockCopy },
     "./pages/hawala-copy": { counterCopy },
+    "./pages/pricing-copy": { pricingCopy },
+    "./pages/links-copy": { linksCopy },
     ...Object.fromEntries(
-      ["Home", "Personal", "Inventory", "Hawala", "Download", "Privacy", "Terms"].map((name) => [
-        "./pages/" + name,
-        { [name]: name },
-      ]),
+      [
+        "Home",
+        "Personal",
+        "Inventory",
+        "Hawala",
+        "PricingPage",
+        "Links",
+        "Download",
+        "Privacy",
+        "Terms",
+      ].map((name) => ["./pages/" + name, { [name]: name }]),
     ),
   });
 
@@ -145,12 +156,22 @@ test("every public page is written in the language of its address", () => {
   const expected = [];
   const locales = { fa: "fa_AF", ps: "ps_AF", en: "en_US" };
   const general = metadata();
-  for (const [path, picture, copy] of [
-    ["/", "home", homeCopy],
-    ["/personal", "personal", personalCopy],
-    ["/inventory", "inventory", stockCopy],
-    ["/hawala", "hawala", counterCopy],
-    ["/download", "home", homeCopy],
+  const copies = {
+    home: homeCopy,
+    personal: personalCopy,
+    inventory: stockCopy,
+    hawala: counterCopy,
+    pricing: pricingCopy,
+    links: linksCopy,
+  };
+  for (const [path, landing] of [
+    ["/", "home"],
+    ["/personal", "personal"],
+    ["/inventory", "inventory"],
+    ["/hawala", "hawala"],
+    ["/pricing", "pricing"],
+    ["/links", "links"],
+    ["/download", "home"],
   ]) {
     const plain = "https://kaata.af" + path;
     const inside = path === "/" ? "" : path;
@@ -183,12 +204,14 @@ test("every public page is written in the language of its address", () => {
       // The Dari download link keeps the general ones.
       checkPreviewPng(meta);
       const own = path !== "/download" || lang !== "fa";
+      // A page that waits for its translation shows the main page's picture.
+      const picture = share.sharedPage(landing, lang);
       const preview = own ? "https://kaata.af/og/" + share.shareImage(picture, lang) : image;
       for (const key of ["og:image", "og:image:secure_url", "twitter:image"])
         assert.equal(meta.get(key), preview, `${url} ${key}`);
       for (const network of ["og", "twitter"]) {
         const [title, description, alt] = own
-          ? [words.title, words.description, "kaata. " + copy[lang].title]
+          ? [words.title, words.description, "kaata. " + copies[picture][lang].title]
           : ["title", "description", "image:alt"].map((key) => general.get(network + ":" + key));
         assert.equal(meta.get(network + ":title"), title, url);
         assert.equal(meta.get(network + ":description"), description, url);
@@ -251,6 +274,10 @@ test("every public page is written in the language of its address", () => {
     "/ps/",
     "/ps/personal",
     "/en/inventory",
+    "/pricing",
+    "/ps/pricing",
+    "/links/",
+    "/en/links",
   ])
     assert.ok(
       noCache.some((pattern) => matchesPath(pattern, path)),

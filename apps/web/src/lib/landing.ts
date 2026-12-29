@@ -1,8 +1,11 @@
 import type { PhonePlatform } from "./web-phone";
 import { WEB_ROUTES, WORKSPACE_PATHS } from "./web-routes";
 
-/** The pages people reach from an ad, each for its own kind of reader. */
-export type LandingPage = "home" | "personal" | "inventory" | "hawala";
+/**
+ * The pages people reach from an ad or a message. The first four are each for
+ * their own kind of reader.
+ */
+export type LandingPage = "home" | "personal" | "inventory" | "hawala" | "pricing" | "links";
 
 /**
  * Where someone can start on this device. A phone goes straight to its store.

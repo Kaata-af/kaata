@@ -26,16 +26,22 @@
   mask-image: linear-gradient(transparent, black 16%);
   pointer-events: none;
 }
-.landing-home .landing-street {
+.landing-home .landing-street,
+.landing-pricing .landing-street {
   aspect-ratio: 1600 / 983;
   background-image: url("../assets/marketing/kaata-bazaar.webp");
 }
 /* This street reaches up to the text. Keep the hills behind it faint. */
-.landing-home .landing-street::after {
+.landing-home .landing-street::after,
+.landing-pricing .landing-street::after {
   content: "";
   position: absolute;
   inset: 0;
   background: radial-gradient(ellipse 34% 40% at 50% 14%, #fffffff2 62%, transparent);
+}
+/* Its headline is wider than the one on the main page. */
+.landing-pricing .landing-street::after {
+  background-image: radial-gradient(ellipse 48% 34% at 50% 14%, #fffffff2 62%, transparent);
 }
 .landing-inventory .landing-street {
   background-image: url("../assets/marketing/inventory-counter.webp");
@@ -296,16 +302,18 @@
   .landing-steps li:last-child {
     padding-bottom: 0;
   }
+  /* Margins from where the words start. Chrome before 87 has no inset for them,
+     and put the numbers on top of the words. */
   .landing-steps li::before {
     position: absolute;
-    inset-inline-start: 0;
+    margin-inline-start: -3.5rem;
     top: 0;
     z-index: 1;
   }
   .landing-steps li:not(:last-child)::after {
     content: "";
     position: absolute;
-    inset-inline-start: 1.125rem;
+    margin-inline-start: -2.375rem;
     top: 2.25rem;
     bottom: 0;
     border-inline-start: 1px solid #d4d4d4;
@@ -330,10 +338,12 @@
   .landing-hawala .landing-street {
     background-image: url("../assets/marketing/hawala-counter-small.webp");
   }
-  .landing-home .landing-street {
+  .landing-home .landing-street,
+  .landing-pricing .landing-street {
     background-image: url("../assets/marketing/kaata-bazaar-small.webp");
   }
-  .landing-home .landing-street::after {
+  .landing-home .landing-street::after,
+  .landing-pricing .landing-street::after {
     display: none;
   }
   .landing-section {

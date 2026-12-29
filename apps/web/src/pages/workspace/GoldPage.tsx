@@ -5,6 +5,7 @@ import {
   ChartNoAxesColumn,
   Check,
   LoaderCircle,
+  MegaphoneOff,
   Mic,
   Send,
   ShieldCheck,
@@ -276,7 +277,13 @@ function PlanCard({
   );
 }
 
-const featureIcons = { stock: Boxes, charts: ChartNoAxesColumn, photos: Camera, voice: Mic };
+const featureIcons = {
+  stock: Boxes,
+  charts: ChartNoAxesColumn,
+  photos: Camera,
+  voice: Mic,
+  ad: MegaphoneOff,
+};
 
 function PlansView({
   status,

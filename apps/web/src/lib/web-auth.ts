@@ -56,7 +56,7 @@ function sessionClaims(token: string): WebSessionClaims | null {
   try {
     const payload = token.split(".")[1];
     if (!payload) return null;
-    const normalized = payload.replaceAll("-", "+").replaceAll("_", "/");
+    const normalized = payload.replace(/-/g, "+").replace(/_/g, "/");
     const claims: unknown = JSON.parse(
       atob(normalized.padEnd(Math.ceil(normalized.length / 4) * 4, "=")),
     );

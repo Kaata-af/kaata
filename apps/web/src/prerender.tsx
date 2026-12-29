@@ -6,8 +6,9 @@ import { appFiles } from "./app-files";
 import { AppOpening } from "./components/AppOpening";
 import { appearanceScript } from "./lib/appearance";
 import { I18nProvider, pageWords } from "./lib/i18n";
+import type { LandingPage } from "./lib/landing";
 import { canonicalHref, isEnglishPath, languageHref, type Lang } from "./lib/language";
-import { shareImage } from "./lib/share-image";
+import { sharedPage, shareImage } from "./lib/share-image";
 import { Download } from "./pages/Download";
 import { Hawala } from "./pages/Hawala";
 import { counterCopy } from "./pages/hawala-copy";
@@ -15,8 +16,12 @@ import { Home } from "./pages/Home";
 import { homeCopy } from "./pages/home-copy";
 import { Inventory } from "./pages/Inventory";
 import { stockCopy } from "./pages/inventory-demo-copy";
+import { Links } from "./pages/Links";
+import { linksCopy } from "./pages/links-copy";
 import { Personal } from "./pages/Personal";
 import { personalCopy } from "./pages/personal-copy";
+import { pricingCopy } from "./pages/pricing-copy";
+import { PricingPage } from "./pages/PricingPage";
 import { Privacy } from "./pages/Privacy";
 import { Terms } from "./pages/Terms";
 
@@ -91,10 +96,21 @@ const pages = [
   { path: "/personal", Page: Personal },
   { path: "/inventory", Page: Inventory },
   { path: "/hawala", Page: Hawala },
+  { path: "/pricing", Page: PricingPage },
+  { path: "/links", Page: Links },
   { path: "/download", Page: Download },
   { path: "/privacy", Page: Privacy, title: "Kaata Privacy Policy" },
   { path: "/terms", Page: Terms, title: "Kaata Terms of Service" },
 ];
+// The pages with a picture of their own, and the headline on it.
+const headlines: Record<LandingPage, Record<Lang, { title: string }>> = {
+  home: homeCopy,
+  personal: personalCopy,
+  inventory: stockCopy,
+  hawala: counterCopy,
+  pricing: pricingCopy,
+  links: linksCopy,
+};
 // The plain address is in Dari. /fa isn't one of ours, but people try it.
 const editions: { base: string; lang: Lang; also?: string }[] = [
   { base: "", lang: "fa" },
@@ -151,16 +167,10 @@ function sharePreview(path: string, lang: Lang): Metadata {
   // general preview from the shell.
   if (path === "/download" && lang === "fa") return {};
   const { title, description } = pageWords(lang, path);
-  const [page, headline] =
-    path === "/personal"
-      ? (["personal", personalCopy[lang].title] as const)
-      : path === "/inventory"
-        ? (["inventory", stockCopy[lang].title] as const)
-        : path === "/hawala"
-          ? (["hawala", counterCopy[lang].title] as const)
-          : (["home", homeCopy[lang].title] as const);
+  const own = (Object.keys(headlines) as LandingPage[]).find((page) => path === "/" + page);
+  const page = sharedPage(own ?? "home", lang);
   const image = "https://kaata.af/og/" + shareImage(page, lang);
-  const alt = "kaata. " + headline;
+  const alt = "kaata. " + headlines[page][lang].title;
   const locales: Record<Lang, string> = { fa: "fa_AF", ps: "ps_AF", en: "en_US" };
   return {
     "og:title": title,

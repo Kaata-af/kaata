@@ -218,6 +218,6 @@ function NoticeCard({ notice }: { notice: Notice }) {
 export function WhatsAppNotice() {
   const notice = useSyncExternalStore(subscribeWhatsAppNotice, whatsAppNotice, () => null);
   if (!notice) return null;
-  const host = [...document.querySelectorAll("dialog[open]")].at(-1) ?? document.body;
+  const host = [...document.querySelectorAll("dialog[open]")].pop() ?? document.body;
   return createPortal(<NoticeCard key={notice.kind} notice={notice} />, host);
 }

@@ -6,8 +6,9 @@ One Gold membership follows the signed-in account on mobile and web. Each Kaata 
 | ---------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
 | Customer tallies in every currency, and gold and silver accounts by weight                                                         | Combined charts and balances across eligible Kaatas                            |
 | [Income & expenses](transactions.md), with owner-controlled member access, and the [dashboard for each Kaata](business-summary.md) | New inventory activity, including products, stock movements and product photos |
-| Viewing [saved inventory](inventory.md) with permission                                                                            | Adding photos or voice notes                                                   |
-| [Customer transfers](transfers.md) and viewing existing attachments                                                                |                                                                                |
+| Bills without goods from stock, in the phone app                                                                                   | New bills on the web, from Point of sale                                       |
+| Viewing [saved inventory](inventory.md) with permission                                                                            | Adding photos, PDFs or voice notes                                             |
+| [Customer transfers](transfers.md) and viewing existing attachments                                                                | No ad banner on Home in the phone app                                          |
 
 The server checks the acting account's plan for premium writes and file uploads. A Gold editor with Manage stock access can add products to a Free owner's Kaata. The products and their history belong to the Kaata. The Free owner can open the catalog, view photos and inspect stock history after the editor leaves or Gold expires. New stock activity still requires a Gold account with the right Kaata permissions. Each client builds the combined dashboard from the books that account can read.
 
@@ -18,6 +19,10 @@ Kaata Gold follows the signed-in account across web, iOS and Android. The approv
 Keep the existing `pro` identifiers, product IDs and payment links for compatibility with previous app versions and subscriptions. Kaata Gold is the display name across the app, website and checkout.
 
 The latest valid expiry across prepaid web purchases, unrevoked grants and store purchases governs Gold access. A Gold ring can appear wherever someone is already allowed to see the member’s Kaata account identity. Billing details and expiry dates stay private. The ring does not change who appears in searches, the order of results, Home sponsorships or access to balances. The legacy API values `trial` and `trial_open` mean free ledger access and have no deadline.
+
+## The price for customers
+
+Send [kaata.af/af/pricing](https://kaata.af/af/pricing) when someone asks what Kaata costs, or the same page in [Pashto](https://kaata.af/ps/pricing) or [English](https://kaata.af/en/pricing). It opens without signing in. [Landing pages](web-landing-pages.md) says what is on it.
 
 ## From a Gold banner to a payment
 
@@ -38,7 +43,7 @@ When answering older messages, ask what the person wanted to do if the only clue
 `/app/subscription` shows one step at a time: the period, the payment, then Gold. The address holds the step, so Back, a reload and a link all work:
 
 - `/app/subscription` shows the two periods and what Gold gives.
-- `/app/subscription?plan=month` or `?plan=year` opens the payment for that period. The pricing section on the landing page links there, and signing in keeps it. Use these links in messages and ads.
+- `/app/subscription?plan=month` or `?plan=year` opens the payment for that period. The pricing section on the main page and `/pricing` link there, and signing in keeps it. Use these links in messages and ads.
 - `/app/subscription?order=<id>` is where HesabPay sends the customer back. `&unpaid=1` marks a cancelled payment. Both only choose the words on the page. The order on the server says whether it was paid.
 
 `gold-view.ts` decides the step and `webProPayStep` in `lib/web-pro.ts` decides what the pay button does while an earlier order is unsettled. The words are in `gold-copy.ts`. Never describe what HesabPay asks for on its own page. Kaata does not control it.

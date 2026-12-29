@@ -4,6 +4,7 @@
 //     The general one: bills, invitations and the download page.
 //   node --experimental-strip-types scripts/render-social-images.mjs --pages
 //     One for every landing page and language, with that page's own headline.
+//     Names after it make only those, such as: --pages pricing links
 //
 // Keep older versioned PNGs available for previously shared links. Bump the
 // number for new designs: here for the general one, in src/lib/share-image.ts
@@ -21,8 +22,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const root = fileURLToPath(new URL("../public/", import.meta.url));
 const args = process.argv.slice(2);
 assert.ok(
-  args.length === 0 || (args.length === 1 && args[0] === "--pages"),
-  "Usage: node [--experimental-strip-types] scripts/render-social-images.mjs [--pages]",
+  args.length === 0 || args[0] === "--pages",
+  "Usage: node [--experimental-strip-types] scripts/render-social-images.mjs [--pages [name ...]]",
 );
 const viewport = { width: 960, height: 504 };
 const dataURL = async (file, mime) =>
@@ -45,14 +46,19 @@ const pictures = args.length
   : [{ filename: "kaata-fa-v5.png", html: await fill("./social-preview.html", shared) }];
 
 async function pagePictures() {
-  const { shareImage } = await import("../src/lib/share-image.ts");
+  const { sharedPage, shareImage } = await import("../src/lib/share-image.ts");
   const { siteCopy } = await import("../src/pages/site-copy.ts");
   const copies = {
     home: (await import("../src/pages/home-copy.ts")).homeCopy,
     personal: (await import("../src/pages/personal-copy.ts")).personalCopy,
     inventory: (await import("../src/pages/inventory-demo-copy.ts")).stockCopy,
     hawala: (await import("../src/pages/hawala-copy.ts")).counterCopy,
+    pricing: (await import("../src/pages/pricing-copy.ts")).pricingCopy,
+    links: (await import("../src/pages/links-copy.ts")).linksCopy,
   };
+  const only = args.slice(1);
+  for (const page of only) assert.ok(page in copies, "No landing page has the name " + page);
+  const icon = (path) => `<svg viewBox="0 0 24 24"><path d="${path}" /></svg>`;
   // Two slips from the example on that page, the left one first.
   const slips = {
     home: ({ demo }) => [
@@ -71,9 +77,16 @@ async function pagePictures() {
       [demo.book, "+25,000"],
       [pictures.accounts[0], "−24,900", "pay"],
     ],
+    pricing: ({ picture: [month, year] }) => [
+      [month, "200", "gold"],
+      [year, "2,000", "gold"],
+    ],
+    links: () => [
+      ["YouTube", icon("M4 4v16l14-8z")],
+      ["WhatsApp", icon("M21 11.5a8.5 8.5 0 0 1-12.4 7.6L3 21l1.9-5.6A8.5 8.5 0 1 1 21 11.5z")],
+    ],
   };
-  const download =
-    '<svg viewBox="0 0 24 24"><path d="M12 3v12 M6 9l6 6 6-6 M4 16v3q0 2 2 2h12q2 0 2-2v-3" /></svg>';
+  const download = icon("M12 3v12 M6 9l6 6 6-6 M4 16v3q0 2 2 2h12q2 0 2-2v-3");
   const open = '<svg class="open" viewBox="0 0 24 24"><path d="M7 17 17 7 M8 7h9v9" /></svg>';
   const heading = await readFile(
     new URL("../src/assets/marketing/rethink-sans-latin-700-normal.woff2", import.meta.url),
@@ -81,6 +94,9 @@ async function pagePictures() {
   const made = [];
   for (const [page, copy] of Object.entries(copies))
     for (const lang of ["fa", "ps", "en"]) {
+      if (only.length && !only.includes(page)) continue;
+      // Its words wait for their translation.
+      if (sharedPage(page, lang) !== page) continue;
       const web = page === "inventory" || page === "hawala";
       const { start, download: get } = siteCopy[lang];
       made.push({
