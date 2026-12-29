@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import ts from "typescript";
+import { pdfCopy } from "../export/pdf-copy";
 import { billBookCopy } from "../bill-book-copy";
 import { editCopy, fillEditCopy, type EditKey } from "../edit-copy";
 import { hawalaCopy } from "../hawala-copy";
@@ -23,6 +24,8 @@ const spelling: Rules = {
     اینترنت: "انترنت",
     تیلفون: "تلفون",
     گوشی: "تلفون",
+    تلفن: "تلفون",
+    "بیل(?![آ-ی])": "بل",
     لیست: "فهرست",
     "حد اعتبار": "حد قرض",
     کاته: "کاتا",
@@ -36,6 +39,7 @@ const spelling: Rules = {
     خاوند: "مالک",
     "راکړ[هېو]+ ?ورکړ": "ثبت",
     کاته: "کاټه",
+    "کات[اېو]|کاټا": "کاټه",
     "بدلونونه لغوه": "بدلونونه پرېږدئ",
   },
 };
@@ -116,6 +120,12 @@ check("bill-book-copy", billBookCopy, [spelling]);
 check("hawala-copy", hawalaCopy, [spelling]);
 check("i18n", appCopy, [spelling]);
 assert.deepEqual(wrong, [], "one spelling in the whole app");
+
+for (const locale of locales) {
+  const account = { en: "this account", fa: "این حساب", ps: "دې حساب" }[locale];
+  for (const key of ["perspective", "collect", "pay"] as const)
+    assert.ok(pdfCopy(locale, key).includes(account), locale + " " + key);
+}
 
 // ─── The texts of editing and deleting ──────────────────────────────────────
 const editKeys = Object.keys(editCopy.en) as EditKey[];

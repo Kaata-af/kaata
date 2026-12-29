@@ -26,7 +26,7 @@ func connectionNoticeBody(kind, locale, actor, vault, detail string) string {
 		actor = map[string]string{"en": "Someone", "fa": "یک نفر", "ps": "یو کس"}[locale]
 	}
 	if vault == "" {
-		vault = map[string]string{"en": "a Kaata", "fa": "یک کاتا", "ps": "یوه کاټا"}[locale]
+		vault = map[string]string{"en": "a Kaata", "fa": "یک کاتا", "ps": "یوه کاټه"}[locale]
 	}
 	actor, vault = "\u2068"+actor+"\u2069", "\u2068"+vault+"\u2069"
 	// Snapshot labels are rendered only in the recipient's durable history or

@@ -49,8 +49,11 @@ test("preview isolates English money in all languages and warns before confirmat
       ]}} blocks={[{id:"book",reason:"phone"}]} />);
     assert.match(phones,/Owner.*Android.*3\.3\.1.*2026.*3\.3\.3.*Editor.*iOS/);
     assert.ok(phones.includes(({en:"Signed out",fa:"از حساب خارج شده",ps:"له حسابه وتلی"})[lang]));
-    assert.ok(phones.includes(({en:"Still using the previous currency.",fa:"گوشی هنوز واحد قبلی را دارد.",ps:"موبایل لا پخوانی واحد کاروي."})[lang]));
-    assert.doesNotMatch(phones,/کاته|کاټه|کاټې/);
+    assert.ok(phones.includes(({en:"Still using the previous currency.",fa:"تلفون هنوز واحد قبلی را دارد.",ps:"موبایل لا پخوانی واحد کاروي."})[lang]));
+    if (lang === "ps") {
+      assert.match(phones, /کاټه/);
+      assert.doesNotMatch(phones, /کاتا|کاټا|کاته/);
+    } else assert.doesNotMatch(phones, /کاته|کاټه|کاټې/);
     const blocked = render(27);
     assert.equal(blocked.match(/<li>/g)?.length, 20);
     assert.ok(!blocked.includes("entry-20"));

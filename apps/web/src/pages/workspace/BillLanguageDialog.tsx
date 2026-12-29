@@ -10,7 +10,7 @@ export const billLanguageOptions = billLanguages.map((value) => ({ value, label:
 
 const title = {
   en: "Choose bill language",
-  fa: "زبان بیل را انتخاب کنید",
+  fa: "زبان بل را انتخاب کنید",
   ps: "د بل ژبه وټاکئ",
 };
 

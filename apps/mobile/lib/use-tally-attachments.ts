@@ -243,7 +243,7 @@ export function useTallyAttachments(vault: string | null, rows: readonly Row[]) 
           count: items.length,
           label:
             title +
-            (waiting ? " · " + mediaText("On this phone", "در این تلفن", "په دې موبایل کې") : ""),
+            (waiting ? " · " + mediaText("On this phone", "در این تلفون", "په دې موبایل کې") : ""),
           voice: items.some((item) => item.kind === "voice"),
           press: () =>
             router.push({

@@ -38,7 +38,7 @@ const goldLinks = new Set([
   ...[
     "Salaam alaikum, I want to get the kaata gold subscription!",
     "سلام! بسته کاتا گولد میخواهم",
-    "سلام! زه د کاتا ګولډ بسته غواړم.",
+    "سلام! زه د کاټه ګولډ بسته غواړم.",
   ].map(
     (draft) => `https://wa.me/${SUPPORT_WHATSAPP_E164.slice(1)}?text=${encodeURIComponent(draft)}`,
   ),

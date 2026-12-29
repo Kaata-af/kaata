@@ -524,7 +524,7 @@ func proposalRequestBody(kind, locale, actor, amounts string) string {
 			actor = "بل لوری"
 		}
 		if fix {
-			return actor + " غواړي دا ثبت سم شي" + amounts + ". که غوښتنه نه وینئ، کاتا تازه کړئ."
+			return actor + " غواړي دا ثبت سم شي" + amounts + ". که غوښتنه نه وینئ، کاټه تازه کړئ."
 		}
 		return actor + " غواړي دا ثبت ړنګ شي" + amounts + "."
 	default:

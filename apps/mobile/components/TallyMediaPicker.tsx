@@ -102,7 +102,7 @@ export function mediaFailure(reason: CaptureFailure | "play") {
     case "storage":
       return copy(
         "Free up space on this phone and try again.",
-        "در این تلفن جا خالی کنید و دوباره تلاش کنید.",
+        "در این تلفون جا خالی کنید و دوباره تلاش کنید.",
         "په دې موبایل کې ځای خالي کړئ او بیا هڅه وکړئ.",
       );
     case "pdf":
@@ -1075,14 +1075,14 @@ function MediaControls(props: PickerProps & { filePicker: FilePicker }) {
           {props.billBook
             ? copy(
                 "Only people with access to this bill book can see these files. Shared receipts exclude them.",
-                "تنها کسانی که به این کتاب بیل دسترسی دارند، فایل‌ها را می‌بینند. این فایل‌ها با رسید فرستاده نمی‌شوند.",
+                "تنها کسانی که به این کتاب بل دسترسی دارند، فایل‌ها را می‌بینند. این فایل‌ها با رسید فرستاده نمی‌شوند.",
                 "یوازې د بل کتاب ته لاسرسی لرونکي کسان دا فایلونه لیدلی شي. دا فایلونه له رسید سره نه لېږل کېږي.",
               )
             : drafts.some((draft) => draft.kind !== "pdf")
               ? t("share.media.audience")
               : copy(
                   "PDFs stay in the tally and are excluded from bill links.",
-                  "فایل‌های PDF در ثبت می‌مانند و در لینک بیل شامل نمی‌شوند.",
+                  "فایل‌های PDF در ثبت می‌مانند و در لینک بل شامل نمی‌شوند.",
                   "د PDF فایلونه په ثبت کې پاتې کېږي او د بل په لینک کې نه شاملېږي.",
                 )}
         </Text>

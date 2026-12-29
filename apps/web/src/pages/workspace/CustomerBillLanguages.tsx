@@ -23,7 +23,7 @@ const copy = {
     limit: "Save your changes before editing more customers.",
   },
   fa: {
-    hint: "برای بیل‌ها و یادآوری‌های واتساپ هر مشتری زبان جداگانه انتخاب کنید.",
+    hint: "برای بل‌ها و یادآوری‌های واتساپ هر مشتری زبان جداگانه انتخاب کنید.",
     inherit: "پیش‌فرض کاتا",
     previous: "قبلی",
     next: "بعدی",

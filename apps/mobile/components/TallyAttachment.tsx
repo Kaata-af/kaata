@@ -66,7 +66,7 @@ export function TallyAttachment({
             : item.kind === "image"
               ? copy("Photo", "عکس", "انځور")
               : copy("Voice note", "پیام صوتی", "غږیز پیغام")}
-          {item.local ? " · " + copy("On this phone", "در این تلفن", "په دې موبایل کې") : ""}
+          {item.local ? " · " + copy("On this phone", "در این تلفون", "په دې موبایل کې") : ""}
         </Text>
         {item.can_delete && onRemove && (
           <Pressable

@@ -55,7 +55,7 @@ const copy = {
   },
   fa: {
     field: (name: string) => `یادداشت در حساب ${name}`,
-    hint: (name: string) => `${name} این را در بیل خود می‌بیند.`,
+    hint: (name: string) => `${name} این را در بل خود می‌بیند.`,
     language: "زبان یادداشت",
     edit: "ویرایش یادداشت",
     save: "ثبت یادداشت",
