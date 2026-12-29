@@ -141,6 +141,12 @@
       "commit": "1473ee0cb9ef564399e6b8ca62309b1468d81d0a",
       "sha256": "2a62806d6dffb36e302365e973f49a0aa961f39eeac4c19bf6e8bfd7d5d894de",
       "easBuildId": "09c2fd3f-ceb0-40f2-a0c6-1e0e428a2412"
+    },
+    "ios": {
+      "commit": "1473ee0cb9ef564399e6b8ca62309b1468d81d0a",
+      "sha256": "d57855410d939cb550d9190352332f81a46a640d2287303dfd637e442e14743b",
+      "githubRunId": "52493479724",
+      "ascBuildId": "1742f094-8460-4d8f-b117-1806ceae6a78"
     }
   }
 ]
