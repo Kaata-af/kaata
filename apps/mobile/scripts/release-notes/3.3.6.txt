@@ -1,0 +1,5 @@
+• Open photos and voice notes without internet, once this phone has loaded them.
+• Add photos, a PDF or a voice note to a saved entry without internet. Kaata sends them when you are connected again.
+• A paperclip shows which entries have photos, files or voice notes.
+• If a photo can't be added, Kaata says why.
+• Home puts a customer in the right place after a bill on account.
