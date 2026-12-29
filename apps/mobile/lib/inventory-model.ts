@@ -67,6 +67,8 @@ export type Product = CatalogProduct & Pick<InventoryRow, "status" | "server"> &
   on_hand_milli: number;
 };
 export type Movement = SizeFields & {
+  /** Latest accepted revision within this source's own feed. New offline rows have zero. */
+  revision?: number;
   source_milli?: number;
   kind: "opening" | "adjustment" | "sale" | "purchase" | "private" | "shared";
   id: string;
@@ -410,6 +412,7 @@ export function inventoryView(
         id: r.id,
         product_id: r.product_id,
         date: r.date,
+        revision: r.revision,
         delta_milli: r.delta_milli,
         ...readSizeFields(r, r.delta_milli),
         note: r.note,
@@ -424,6 +427,7 @@ export function inventoryView(
           id: r.id,
           product_id: line.product_id,
           date: r.date,
+          revision: r.revision,
           ...readSizeFields(line, line.qty_milli),
           delta_milli: r.direction === "out" ? -line.qty_milli : line.qty_milli,
           note: "",
@@ -442,6 +446,7 @@ export function inventoryView(
         id: t.id,
         product_id: line.product_id,
         date: t.date,
+        revision: t.revision,
         ...readSizeFields(line, line.qty_milli),
         delta_milli: t.kind === "sale" ? -line.qty_milli : line.qty_milli,
         note: t.note,
@@ -458,6 +463,15 @@ export function inventoryView(
       add(movement);
     }
   }
-  movements.sort((a, b) => (a.date === b.date ? 0 : a.date > b.date ? -1 : 1));
+  // Daybook and Inventory have independent clocks. Keep the existing
+  // grouping on a tie, then show the latest change in each feed first.
+  // Unsynced additions keep the phone's newest-first order above saved rows.
+  const daybook = (m: Movement) => m.kind === "sale" || m.kind === "purchase";
+  movements.sort((a, b) => {
+    if (a.date !== b.date) return a.date > b.date ? -1 : 1;
+    if (daybook(a) !== daybook(b)) return daybook(a) ? 1 : -1;
+    if (!a.revision || !b.revision) return a.revision ? 1 : b.revision ? -1 : 0;
+    return b.revision - a.revision;
+  });
   return { products: [...catalog.values()], movements };
 }

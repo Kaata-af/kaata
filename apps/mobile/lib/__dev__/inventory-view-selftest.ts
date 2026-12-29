@@ -142,6 +142,30 @@ assert.deepEqual(stockMovementSource(tally.movements[0]), {
   kind: "customer-entry", id: "shared-tally", entryKind: "shared",
 });
 assert.equal(stockMovementSource(tally.movements[1]), null);
+
+// The server sends each feed oldest revision first. A restored phone and a
+// phone that recorded the same lines offline may have opposite row orders.
+const firstLink = {
+  kind: "private", id: "first", mutation_id: "m", revision: 2, status: "saved",
+  stock: [line], direction: "out", voided: false, date: sale.date,
+} as const;
+const lastLink = { ...firstLink, kind: "shared" as const, revision: 4, id: "last" };
+const laterBuy = { ...saved, id: "buy", revision: 75 };
+for (const reverse of [false, true]) {
+  const links = [{ ...firstLink, stock: [line] }, { ...lastLink, stock: [line] }];
+  const transactions = [sale, laterBuy];
+  if (reverse) {
+    links.reverse();
+    transactions.reverse();
+  }
+  const history = inventoryView([tea, ...links], [
+    ...transactions, { ...laterBuy, id: "waiting", revision: 0, status: "pending" },
+    { ...laterBuy, id: "yesterday", revision: 90, date: "2026-12-16" },
+  ]).movements;
+  assert.deepEqual(history.map((m) => m.id), [
+    "last", "first", "waiting", "buy", "bill", "yesterday", tea.id,
+  ]);
+}
 const historical = inventoryView(
   [{ ...tea, price_minor: 800 }],
   [{ ...sale, currency: "USD" }],
