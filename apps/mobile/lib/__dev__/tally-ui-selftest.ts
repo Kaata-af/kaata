@@ -337,9 +337,10 @@ const billDay = Date.UTC(2026, 10, 10, 12);
 for (const recorded of [billSaved, undefined, billDay, billSaved - 86400000, 0]) {
   slots = [];
   const entry = Object.freeze({ ...base.entry, created_at: billDay, recorded_at_ms: recorded, bill_balance: 1 });
-  const expected = recorded === billSaved ? "saved clock" : "bill day";
+  const expected = "bill day";
   const time = nodes(render({ ...base, entry })).find((n) => n.props.accessibilityLabel === expected);
-  assert.ok(time && words(time).startsWith(expected), "the tally shows " + expected);
+  assert.ok(time && words(time).trim() === expected, "only the day is shown and announced");
+  assert.ok(!words(time).includes("saved clock"));
 }
 slots = [];
 function opened(props: any) {

@@ -18,7 +18,7 @@ import { rowDir, textDir, trackingSafe, useIsRTL } from "../lib/direction";
 import { actionLabel, editText, pillText, recordText } from "../lib/edit-text";
 import { fonts, sansLineHeight } from "../lib/fonts";
 import { formatAmount, formatDate, formatTimestamp } from "../lib/format";
-import { transactionDay, transactionTime } from "../lib/transaction-date";
+import { transactionTime } from "../lib/transaction-date";
 import { ltrIsolate } from "../lib/bidi";
 import { fromMinorUnits } from "../lib/money";
 import { getLocale, t } from "../lib/i18n";
@@ -76,16 +76,11 @@ const pillColors: Record<RecordPill, string> = {
 
 function tallyWhen(entry: Entry): string {
   if (!entry.bill_balance) return formatTimestamp(entry.created_at);
-  // A bill encodes its business day as noon UTC. Older projections also
-  // return that marker for a missing recording time. A backdated bill was
-  // saved on a different day, so its sale time is unknown too.
+  // Bills are ordered by business day (noon UTC), including the running
+  // balance. Their separate save time would imply a different order.
   const marker = new Date(entry.created_at);
   if (!Number.isFinite(marker.getTime())) return "";
-  const day = marker.toISOString().slice(0, 10);
-  const saved = entry.recorded_at_ms;
-  return saved && saved !== entry.created_at && transactionDay(saved) === day
-    ? formatTimestamp(saved)
-    : formatDate(transactionTime(day));
+  return formatDate(transactionTime(marker.toISOString().slice(0, 10)));
 }
 
 /** The state of a closed row, for a screen reader. An opened one shows its pill. */
