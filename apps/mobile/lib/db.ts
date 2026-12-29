@@ -5245,6 +5245,15 @@ const TAB_UNSYNCED_SQL = `CASE WHEN (CASE (
                 AND history.relationship_id=tl.relationship_id AND history.currency=tl.currency
                 AND history.last_synced_at IS NULL)) THEN 1 ELSE 0 END AS tab_unsynced`;
 
+// A same-day bill has a recording time as well as its noon UTC business-day
+// marker. Only Home's recency uses that time. Skip parsing ordinary tallies.
+const lastTallyMomentSql = (alias: string) => `CASE
+  WHEN ${alias}.created_at % 86400000 <> 43200000 THEN ${alias}.created_at
+  WHEN json_extract(${alias}.field_hlcs,'$.bill_balance') IS NOT NULL
+   AND date(${entryRecordedAtSql(alias)}/1000,'unixepoch','localtime') =
+       date(${alias}.created_at/1000,'unixepoch')
+  THEN ${entryRecordedAtSql(alias)} ELSE ${alias}.created_at END`;
+
 /** The tab-aware SELECT columns shared by selectAllPeopleRaw and getPerson. */
 const TAB_PERSON_COLUMNS = `
             tl.tab_id AS tab_id,
@@ -5435,6 +5444,9 @@ async function selectAllPeopleRaw(
   // live relationship index instead of walking the whole book per person.
   // Pre-onboarding (no vault yet) returns [] cleanly.
   if (!vaultId || isLimitedVault(vaultId)) return [];
+  // financialTabLinkJoin already picks the privateEntryCurrentSql boundary for
+  // this relationship, vault and currency. Reuse it for all four selection totals.
+  const currentPrivate = `${entryRecordedAtSql("e")} > COALESCE(ftl.linked_at,-1)`;
   const rows = await db.getAllAsync<RawPersonRow>(
     `WITH selection_tab_totals AS (
        -- Aggregate each shared book once, before the local-entry join. The
@@ -5464,21 +5476,21 @@ async function selectAllPeopleRaw(
             ${PERSON_BALANCE_SQL},
             COALESCE(st.debt_count, 0)
               + SUM(CASE WHEN e.deleted_at IS NULL AND e.type = 'debt'
-                          AND ${privateEntryCurrentSql("e")}
+                          AND ${currentPrivate}
                          THEN 1 ELSE 0 END) AS selection_debt_count,
             COALESCE(st.credit_count, 0)
               + SUM(CASE WHEN e.deleted_at IS NULL AND e.type = 'payment'
-                          AND ${privateEntryCurrentSql("e")}
+                          AND ${currentPrivate}
                          THEN 1 ELSE 0 END) AS selection_credit_count,
             COALESCE(st.debt_minor, 0)
               + SUM(CASE WHEN e.deleted_at IS NULL AND e.type = 'debt'
-                          AND ${privateEntryCurrentSql("e")}
+                          AND ${currentPrivate}
                          THEN CAST(ROUND(e.amount_afn * 100) AS INTEGER) ELSE 0 END) AS selection_debt_minor,
             COALESCE(st.credit_minor, 0)
               + SUM(CASE WHEN e.deleted_at IS NULL AND e.type = 'payment'
-                          AND ${privateEntryCurrentSql("e")}
+                          AND ${currentPrivate}
                          THEN CAST(ROUND(e.amount_afn * 100) AS INTEGER) ELSE 0 END) AS selection_credit_minor,
-            MAX(CASE WHEN e.deleted_at IS NULL THEN e.created_at END) AS last_entry_at,
+            MAX(CASE WHEN e.deleted_at IS NULL THEN ${lastTallyMomentSql("e")} END) AS last_entry_at,
             -- Type of the most-recent non-deleted entry. Only meaningful for a
             -- SETTLED person (balance 0): that entry is the one that zeroed them,
             -- so the side they were on before is the opposite of its effect (see
@@ -5664,7 +5676,7 @@ export async function getPerson(
             r.archived_at   AS archived_at,
             ${PERSON_BALANCE_SQL},
             ${personSettledSql(currencyCode)} AS is_settled,
-            MAX(CASE WHEN e.deleted_at IS NULL THEN e.created_at END) AS last_entry_at,
+            MAX(CASE WHEN e.deleted_at IS NULL THEN ${lastTallyMomentSql("e")} END) AS last_entry_at,
             ${currencySqlLiteral(currencyCode)} AS currency,
             ${TAB_PERSON_COLUMNS}
      FROM relationships r

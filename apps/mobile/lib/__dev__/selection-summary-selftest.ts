@@ -43,6 +43,7 @@ sql.exec(`
   CREATE TABLE tab_outbox(tab_id TEXT, op TEXT, vault_id TEXT DEFAULT 'book');
 `);
 let dbReads = 0;
+let activeVault = "book";
 let checkedPlan = false;
 const { summarizeSelectionEntries, summarizeSelectedPeople } = compileUI("../selection-summary", {
   "./money": money,
@@ -59,7 +60,7 @@ const { listAllPeopleForSearch, getPerson } = compileUI("../db", {
   "expo-sqlite": {},
   "./db-tx": {
     isLimitedVault: () => false,
-    getActiveVaultIdSyncMaybe: () => "book",
+    getActiveVaultIdSyncMaybe: () => activeVault,
     getDb: async () => ({
       getAllAsync: async (query: string, ...params: unknown[]) => {
         dbReads++;
@@ -517,6 +518,30 @@ async function main() {
         pending ? ["large-1"] : []);
     }
   }
+  // A bill is a day in the ledger. Only Home needs its same-day recording time.
+  const noon = Date.UTC(2026, 11, 28, 12);
+  const at = (hour: number) => new Date(2026, 11, 28, hour, 0).getTime();
+  const book = "other-book";
+  activeVault = book;
+  for (const [id, recorded, expected] of [
+    ["early", at(8), at(8)],
+    ["late", at(20), at(20)],
+    ["backdated", at(8) + 86400000, noon],
+    ["unknown", null, noon],
+  ] as const) {
+    const rel = person(id, book);
+    local(id, rel, "debt", 1, { at: noon, vault: book });
+    sql.prepare("UPDATE entries SET field_hlcs=? WHERE id=?").run(
+      JSON.stringify({ bill_balance: { pms: 1 }, recorded_at_ms: { pms: recorded } }), id,
+    );
+    const rows = await listAllPeopleForSearch(book, "AFN");
+    assert.equal(rows.find((r) => r.id === id)?.last_entry_at, expected, id);
+    assert.equal((await getPerson(id, "AFN"))?.last_entry_at, expected, id);
+  }
+  local("midday", "other-book-early", "debt", 1, { at: at(12), vault: book });
+  const moments = await listAllPeopleForSearch(book, "AFN");
+  assert.equal(moments.find((r) => r.id === "early")?.last_entry_at, at(12));
+  assert.equal(moments.filter((r) => r.id === "early" || r.id === "late")[0].id, "late");
   assert.ok(checkedPlan);
   const [ready, waiting] = times.map((runs) => runs.sort((a, b) => a - b)[2].toFixed(1));
   console.log(`People SQL median, 2000 customers / 60000 events: ready ${ready} ms, applying ${waiting} ms`);
