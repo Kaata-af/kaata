@@ -35,7 +35,8 @@ import {
 } from "../../lib/db-tx";
 import { ltrIsolate, rowDir, textDir, useIsRTL } from "../../lib/direction";
 import { getEntryActionLabels, useEntryActionPreset } from "../../lib/entry-action-labels";
-import { formatAmount, formatTimestamp } from "../../lib/format";
+import { formatAmount } from "../../lib/format";
+import { tallyWhen } from "../../lib/tally-when";
 import { getLocale, t } from "../../lib/i18n";
 import {
   limitedBalances,
@@ -578,7 +579,7 @@ function Workspace({ id }: { id: string }) {
                     </Text>
                   </View>
                   {!!item.note && <Text style={[s.text, dir]}>{item.note}</Text>}
-                  <Text style={[s.hint, dir]}>{formatTimestamp(item.created_at)}</Text>
+                  <Text style={[s.hint, dir]}>{tallyWhen(item)}</Text>
                   {attachmentFor(item) ? (
                     <Pressable style={[s.line, rowDir(rtl), { minHeight: 44 }]}
                       accessibilityRole="button" onPress={attachmentFor(item)?.press}>

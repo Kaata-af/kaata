@@ -17,8 +17,8 @@ import { getCurrencyLabel, getCurrentCurrencyCode } from "../lib/currency";
 import { rowDir, textDir, trackingSafe, useIsRTL } from "../lib/direction";
 import { actionLabel, editText, pillText, recordText } from "../lib/edit-text";
 import { fonts, sansLineHeight } from "../lib/fonts";
-import { formatAmount, formatDate, formatTimestamp } from "../lib/format";
-import { transactionTime } from "../lib/transaction-date";
+import { formatAmount, formatTimestamp } from "../lib/format";
+import { tallyWhen } from "../lib/tally-when";
 import { ltrIsolate } from "../lib/bidi";
 import { fromMinorUnits } from "../lib/money";
 import { getLocale, t } from "../lib/i18n";
@@ -73,15 +73,6 @@ const pillColors: Record<RecordPill, string> = {
   drop: colors.reviewPending,
   notSent: colors.reviewRejected,
 };
-
-function tallyWhen(entry: Entry): string {
-  if (!entry.bill_balance) return formatTimestamp(entry.created_at);
-  // Bills are ordered by business day (noon UTC), including the running
-  // balance. Their separate save time would imply a different order.
-  const marker = new Date(entry.created_at);
-  if (!Number.isFinite(marker.getTime())) return "";
-  return formatDate(transactionTime(marker.toISOString().slice(0, 10)));
-}
 
 /** The state of a closed row, for a screen reader. An opened one shows its pill. */
 function closedPill(entry: Entry, undone: boolean): RecordPill | null {

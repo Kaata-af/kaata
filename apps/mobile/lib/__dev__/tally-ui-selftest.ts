@@ -167,6 +167,10 @@ function compile(source: string, overrides: Record<string, any> = {}) {
 // buttons are read from its props.
 const part = (file: string, overrides?: Record<string, any>) =>
   compile(readFileSync(require.resolve(file), "utf8"), overrides);
+mocks["../lib/tally-when"] = compile(readFileSync(require.resolve("../tally-when"), "utf8"), {
+  "./format": mocks["../lib/format"],
+  "./transaction-date": require("../transaction-date"),
+});
 mocks["./RecordActions"] = {
   ...part("../../components/RecordActions", {
     react: { ...mocks.react, useLayoutEffect: () => {} },

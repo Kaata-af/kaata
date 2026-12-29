@@ -34,6 +34,7 @@ export type LimitedEntry = {
   currency: string;
   note: string | null;
   created_at: number;
+  bill_balance?: boolean;
   is_deleted: boolean;
   settled_at?: number | null;
   disputed_at?: number | null;

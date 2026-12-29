@@ -127,6 +127,7 @@ function rowFixture(kind: "contact" | "tally") {
       formatRelative: () => "yesterday",
       formatTimestamp: () => "12:00",
     },
+    "../lib/tally-when": { tallyWhen: () => "12:00" },
     "../lib/i18n": { t: (key: string) => key, getLocale: () => "en" },
     "../lib/transfer-fill": require("../transfer-fill"),
     "../lib/multi-currency-view": require("../multi-currency-view"),
