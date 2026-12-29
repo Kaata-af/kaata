@@ -440,10 +440,25 @@ const shownRows = <Feed extends RecordFeed>(shop: Shop, feed: Feed, vaultID: str
     vaultID,
   );
 
-/** The lists as a person sees them. The server alone knows revisions and costs. */
+/** Newly synced movements get their time on the server. Unchanged ones keep it. */
+function checkMovementTimes(previous: Shop, saved: Shop) {
+  for (const feed of ["stock", "sales"] as const) {
+    for (const [key, row] of saved[feed]) {
+      if (row.kind === "product" || (feed === "sales" && !saved.sales.get(key)?.stock?.length))
+        continue;
+      assert.ok(Number.isSafeInteger(row.recorded_at_us) && row.recorded_at_us! > 0);
+      const old = previous[feed].get(key);
+      if (old?.mutation_id === row.mutation_id)
+        assert.equal(row.recorded_at_us, old.recorded_at_us);
+    }
+  }
+}
+
+/** Compare the shop data, independent of metadata assigned during sync. */
 function shownShop(shop: Shop, ledger: Ledger) {
   const seen = (name: string, value: unknown) =>
     name === "revision" ||
+    name === "recorded_at_us" ||
     name === "unit_cost_minor" ||
     (name === "stock" && !(value as unknown[]).length)
       ? undefined
@@ -779,7 +794,9 @@ for (const [index, seed] of [5, 66, 7777, 8888].entries())
         const shownAfter = show(ledger);
         const sent = outbox.sentOutboxItems(vault);
         ledger = await client.getWebLedger(vault);
-        shop = await readShop(vault);
+        const saved = await readShop(vault);
+        checkMovementTimes(shop, saved);
+        shop = saved;
         await outbox.dropOutboxItems(session, sent);
         assert.deepEqual(outbox.outboxItems(), []);
         const real = shownShop(shop, ledger);
@@ -829,7 +846,7 @@ run("a credit sale whose answer got lost is there once after a new sign-in", asy
         entry_id: crypto.randomUUID(),
         paid_minor: 20000,
         discount_minor: 0,
-        items: [{ name: "Rice", qty_milli: 1000, unit_minor: 50000 }],
+        items: [{ name: "Rice", qty_milli: 1000, unit_minor: 50000, unit_cost_minor: 45678 }],
       },
     });
     const signal = new AbortController().signal;
@@ -843,7 +860,12 @@ run("a credit sale whose answer got lost is there once after a new sign-in", asy
     assert.equal(outbox.outboxItems().at(-1)?.state, "sent");
     const { entries } = await client.getWebLedger(vault);
     const bills = entries.filter((row) => row.bill_balance);
-    assert.deepEqual([bills.length, (await readShop(vault)).sales.size], [index + 1, index + 1]);
+    const { sales: recorded } = await readShop(vault);
+    assert.deepEqual([bills.length, recorded.size], [index + 1, index + 1]);
+    // Both a missed request and a missed reply keep the private cost with the sale.
+    // Only the unpaid amount belongs in the customer ledger.
+    assert.equal(recorded.get(change.id)?.bill?.items[0].unit_cost_minor, 45678);
+    assert.doesNotMatch(JSON.stringify(bills), /unit_cost_minor/);
   }
   leave();
 });

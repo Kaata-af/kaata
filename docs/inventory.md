@@ -6,7 +6,9 @@ Open **Inventory** on the phone or in the web workspace. Both have a point of sa
 
 Pick products on an entry only when goods actually change hands. The same entry can contain several products. A quantity can include three decimal places, such as 1.250 kg. The picker suggests the sale price for outgoing goods and the cost for incoming goods. For a product priced in another currency, enter the exchange rate once. It converts the price, and for a sale also the cost, so [profit](transactions.md#profit) stays right. Check the amount before saving, especially after a discount. A manual amount never changes the number of units.
 
-Goods you never keep in stock can be sold too, for example when the supplier delivers straight to the buyer. When the search in the web point of sale finds nothing, choose **Sell “…”** and write the price. On a phone, type the item on the bill. The count doesn't change. If you can see purchase costs, you can also write what one unit cost you. That only counts for the [profit](transactions.md#profit). Customers never see it.
+If the supplier delivers straight to the buyer, you can bill for the goods without adding them to stock. In the web point of sale, enter the name and choose **Sell “…”**. This option appears even if part of the name matches a product. For an exact match, the search shows the existing product. On a phone, type the item on the bill. A typed item leaves the stock count unchanged.
+
+People who can see purchase costs can enter what one unit cost. A cost in another currency is converted and rounded per unit before the quantity is applied. Only the selling price and any rate used to convert that price appear on the receipt. The cost affects [profit](transactions.md#profit). Leave it blank to keep counting the full selling price of that item. Phone versions through 3.3.6 do not include the buying cost of typed items in profit. Use the website to check it until the phone is updated.
 
 | Event | Effect on stock |
 | --- | --- |
