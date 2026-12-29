@@ -227,12 +227,10 @@ function openFixture(): void {
       ingested_at INTEGER NOT NULL, applied_at INTEGER, author_seq INTEGER,
       quarantine_reason TEXT, UNIQUE(vault_id, device_id, author_seq)
     );
-    -- createEntry asks whether the contact is linked to a mutual tab before it
-    -- appends (lib/db.ts → lib/tabs/db.ts getTabLinkForPerson); only the
-    -- columns that lookup reads. Nothing here ever inserts a link, so every
-    -- save below takes the local path exactly as before migration 028.
+    -- Columns needed by the entry lookup and the shared-history archive guard.
     CREATE TABLE tab_links (
-      tab_id TEXT PRIMARY KEY, relationship_id TEXT NOT NULL, closed_at INTEGER,currency TEXT DEFAULT 'AFN'
+      tab_id TEXT PRIMARY KEY, relationship_id TEXT NOT NULL, closed_at INTEGER, currency TEXT DEFAULT 'AFN',
+      vault_id TEXT DEFAULT 'fixture-vault', unjoined_invitation INTEGER
     );
     INSERT INTO vaults(id) VALUES ('fixture-vault');
     INSERT INTO users VALUES ('fixture-self', '+93700111222', 'Synthetic Owner', 1,
@@ -760,7 +758,7 @@ async function main(): Promise<void> {
       CREATE TABLE tally_notes (id TEXT PRIMARY KEY, relationship_id TEXT, removed_at INTEGER);
       CREATE TABLE customer_reminders (id TEXT PRIMARY KEY, vault_id TEXT, person_id TEXT);
       CREATE TABLE hawala_outbox (vault_id TEXT, status TEXT, input TEXT);
-      CREATE TABLE tab_entries (tab_id TEXT, currency TEXT);
+      CREATE TABLE tab_entries (tab_id TEXT, currency TEXT, kind TEXT);
     `);
     const vault = "fixture-vault";
     const scope = { vaultId: vault, accountId: null };
