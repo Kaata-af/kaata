@@ -9,6 +9,10 @@ import os from "node:os";
 import path from "node:path";
 import { database as sql, databaseErrors, lib, phone, signIn, startApp } from "./headless-phone";
 
+if (!process.env.KAATA_RIAL_FIXTURES) {
+  console.log("skipped: needs the server answers in KAATA_RIAL_FIXTURES, see docs/rial-toman.md");
+  process.exit(0);
+}
 const read = (stage: string) =>
   JSON.parse(fs.readFileSync(path.join(process.env.KAATA_RIAL_FIXTURES!, stage + ".json"), "utf8"));
 const mode = process.argv[2];

@@ -9,7 +9,8 @@ import { inventoryView, type InventoryRecord } from "./mobile-domain";
 import { inventoryValues } from "../../../mobile/lib/inventory-report";
 
 const directory = process.env.KAATA_RIAL_FIXTURES;
-test("web and phone agree across conversion, undo and later reverse", { skip: !directory }, () => {
+// Bun ignores the skip option of node:test, so choose the function instead.
+(directory ? test : test.skip)("web and phone agree across conversion, undo and later reverse", () => {
   for (const stage of [
     "initial",
     "switched",
