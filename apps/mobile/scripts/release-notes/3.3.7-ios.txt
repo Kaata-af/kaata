@@ -1,0 +1,4 @@
+• The bottom bar has a solid background again. Nothing shows through its buttons.
+• Entries you deleted or corrected no longer come back on another phone that uses the same kaata.
+• If a phone shows a wrong balance because of this, it corrects itself when you open this version.
+• Backups to iCloud Drive and Google Drive no longer stop some weeks after a kaata was deleted.

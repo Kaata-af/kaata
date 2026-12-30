@@ -1,0 +1,3 @@
+• Entries you deleted or corrected no longer come back on another phone that uses the same kaata.
+• If a phone shows a wrong balance because of this, it corrects itself when you open this version.
+• Google Drive backups no longer stop some weeks after a kaata was deleted.
