@@ -78,8 +78,6 @@ function fixture({
   locale = "en" as keyof typeof labels,
   os = "ios",
   version = 26,
-  api = true,
-  liquid = true,
 } = {}) {
   const hooks = uiHooks();
   const rtl = locale !== "en";
@@ -157,18 +155,17 @@ function fixture({
       "react/jsx-runtime": { jsx, jsxs: jsx },
       "@expo/vector-icons": { Ionicons: "Icon" },
       "expo-blur": { BlurView: "Blur" },
-      "expo-glass-effect": {
-        GlassView: "Glass",
-        isGlassEffectAPIAvailable: () => api,
-        isLiquidGlassAvailable: () => liquid,
-      },
       "react-native": {
         View: "View",
         Text: "Text",
         useWindowDimensions: () => window,
         Pressable: "Pressable",
         Platform: { OS: os, Version: version },
-        StyleSheet: { create: (value: unknown) => value, hairlineWidth: 1 },
+        StyleSheet: {
+          create: (value: unknown) => value,
+          hairlineWidth: 1,
+          absoluteFill: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0 },
+        },
       },
       "../lib/blur": { SHEET_BLUR_METHOD },
       "../lib/colors": { colors },
@@ -248,7 +245,9 @@ function fixture({
   const expectSolid = () => {
     const view = material();
     assert.equal(view.type, "View");
-    assert.equal(flattenStyle(view.props.style).backgroundColor, colors.bgDefault);
+    const style = flattenStyle(view.props.style);
+    assert.equal(style.backgroundColor, colors.bgDefault);
+    assert.deepEqual([style.position, style.left, style.right, style.top, style.bottom], ["absolute", 0, 0, 0, 0]);
   };
   return {
     props,
@@ -909,18 +908,15 @@ for (const locale of ["en", "fa"] as const) {
   assert.deepEqual(f.selected, ["inventory", "profile"]);
 }
 
-const ios = fixture();
-const glass = ios.material();
-assert.equal(glass.type, "Glass");
-assert.equal(glass.props.glassEffectStyle, "regular");
-assert.equal(glass.props.colorScheme, "light");
-ios.preferences.opaque = true;
-ios.expectSolid();
-for (const options of [{ api: false }, { liquid: false }]) {
-  const fallback = fixture(options);
-  assert.equal(fallback.material().type, "Blur");
-  fallback.preferences.opaque = true;
-  fallback.expectSolid();
+// Nothing under the bar may show through it on any iPhone, whatever the system
+// does with its glass and blur.
+for (const version of [16, 18, 26, 27]) {
+  const ios = fixture({ version });
+  ios.expectSolid();
+  ios.props.blurTarget.current = {};
+  ios.expectSolid();
+  ios.preferences.opaque = true;
+  ios.expectSolid();
 }
 
 const android = fixture({ os: "android", version: 31 });
@@ -937,5 +933,5 @@ older.props.blurTarget.current = {};
 older.expectSolid();
 
 console.log(
-  "Home tabs and profile passed for English, Dari and Pashto, drag selection and cancellation, native glass, blur and accessibility fallbacks",
+  "Home tabs and profile passed for English, Dari and Pashto, drag selection and cancellation, a solid bar on iPhones, blur and accessibility fallbacks",
 );
