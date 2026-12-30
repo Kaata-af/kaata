@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
+import * as notSentSql from "../tabs/not-sent-sql";
 import { compileUI, unansweredCash } from "./ui-fixture";
 
 async function main() {
@@ -16,9 +17,11 @@ async function main() {
     CREATE TABLE hawala_outbox (vault_id TEXT, account_id TEXT, status TEXT);
     CREATE TABLE event_log (vault_id TEXT, server_acked_at INTEGER, tombstone_reason TEXT,
       actor_account_id TEXT, event_type TEXT DEFAULT 'entry_created', rejected_at INTEGER, next_push_at INTEGER, last_reject_reason TEXT);
-    CREATE TABLE tab_links (tab_id TEXT, vault_id TEXT, closed_at INTEGER);
-    CREATE TABLE tab_outbox (tab_id TEXT, vault_id TEXT, next_at INTEGER);
-    CREATE TABLE tab_failed_ops (tab_id TEXT, vault_id TEXT, op TEXT, payload TEXT);
+    CREATE TABLE users (id TEXT, display_name TEXT);
+    CREATE TABLE relationships (id TEXT, vault_id TEXT, user_b_id TEXT, archived_at INTEGER);
+    CREATE TABLE tab_links (tab_id TEXT, vault_id TEXT, closed_at INTEGER, relationship_id TEXT);
+    CREATE TABLE tab_outbox (tab_id TEXT, vault_id TEXT, next_at INTEGER, id TEXT);
+    CREATE TABLE tab_failed_ops (id TEXT, tab_id TEXT, vault_id TEXT, op TEXT, payload TEXT, created_at INTEGER, reason TEXT);
     CREATE TABLE customer_credit_limits (vault_id TEXT, sync_pending INTEGER);
     CREATE TABLE credit_alert_policies (vault_id TEXT, sync_pending INTEGER);
     CREATE TABLE customer_credit_limit_notifications (vault_id TEXT, sync_pending INTEGER);
@@ -28,9 +31,21 @@ async function main() {
     INSERT INTO vault_members_mirror VALUES ('joined', 'me', 1, NULL, 'editor'), ('removed', 'me', 1, 2, 'editor');
     INSERT INTO sync_state VALUES ('owned', 10, 20), ('joined', NULL, 30);
     INSERT INTO event_log (vault_id, actor_account_id) VALUES ('owned', 'me');
-    INSERT INTO tab_links VALUES ('tab', 'joined', NULL);
-    INSERT INTO tab_outbox VALUES ('tab','joined',0);
+    INSERT INTO users VALUES ('ahmad', 'Ahmad'), ('karim', 'Karim');
+    INSERT INTO relationships VALUES ('with-ahmad', 'joined', 'ahmad', NULL), ('with-karim', 'joined', 'karim', NULL);
+    INSERT INTO tab_links VALUES ('tab', 'joined', NULL, 'with-ahmad'), ('tab-2', 'joined', NULL, 'with-karim');
+    INSERT INTO tab_outbox VALUES ('tab','joined',0,'op');
   `);
+  /** Something that the server refused in a shared account of the kaata "joined". */
+  const refuse = (op: string, more: { id?: string; tab?: string; account?: string; at?: number; reason?: string } = {}) =>
+    db.prepare("INSERT INTO tab_failed_ops VALUES (?,?,'joined',?,?,?,?)").run(
+      more.id ?? "refused",
+      more.tab ?? "tab",
+      op,
+      JSON.stringify(op === "append" ? { _local: { account_id: more.account ?? "me" } } : { account_id: "me" }),
+      more.at ?? 1,
+      more.reason ?? "role_insufficient",
+    );
   let account: string | null = "me";
   let personal: Record<string, object> = {};
   let brokenDrives = false;
@@ -98,6 +113,7 @@ async function main() {
         if (sendsPhotos) db.exec("DELETE FROM tally_media_outbox");
       },
     },
+    "./tabs/not-sent-sql": notSentSql,
     "./tabs/sync": {
       syncTab: async () => {
         if (uploads) db.exec("DELETE FROM tab_outbox");
@@ -164,23 +180,40 @@ async function main() {
   const safe = await status.readKaataSafety("owned");
   assert.equal(safe?.kind, "cloud");
   assert.ok(safe?.kind === "cloud" && safe.at > 30);
-  db.exec(`INSERT INTO tab_failed_ops VALUES ('tab','joined','proposal','{"account_id":"me"}')`);
-  assert.equal(
-    (await status.readKaataSafety("joined"))?.kind,
-    "cloud",
-    "A refused correction leaves nothing unsent",
-  );
+  for (const op of ["proposal", "accept", "dispute", "void", "label", "close"]) {
+    refuse(op);
+    assert.equal(
+      (await status.readKaataSafety("joined"))?.kind,
+      "cloud",
+      `A refused ${op} leaves nothing unsent`,
+    );
+  }
   assert.equal((await status.readBackupStatus()).cloudUpToDate, true);
-  db.exec(
-    `INSERT INTO tab_failed_ops VALUES ('tab','joined','append','{"_local":{"account_id":"previous-binding"}}')`,
-  );
+  refuse("append", { account: "previous-binding" });
+  refuse("append", { reason: "credit_limit_exceeded" });
   assert.equal((await status.readKaataSafety("joined"))?.kind, "cloud");
   assert.equal((await status.readBackupStatus()).cloudUpToDate, true);
-  db.exec("INSERT INTO tab_outbox VALUES ('tab','joined',0)");
+  db.exec("INSERT INTO tab_outbox VALUES ('tab','joined',0,'op')");
   assert.equal((await status.readKaataSafety("joined"))?.kind, "waiting");
-  db.exec(`DELETE FROM tab_outbox; INSERT INTO tab_failed_ops VALUES ('tab','joined','append','{"_local":{"account_id":"me"}}')`);
+  db.exec("DELETE FROM tab_outbox");
+  // A refused tally is on this phone alone. The newest one names the customer to look at.
+  const joined = async () =>
+    (await status.readBackupStatus()).vaults.find(({ id }: { id: string }) => id === "joined");
+  refuse("append", { id: "one" });
   assert.equal((await status.readKaataSafety("joined"))?.kind, "waiting");
-  db.exec("DELETE FROM tab_failed_ops");
+  assert.deepEqual(
+    [(await joined()).why, (await joined()).notSentTo, (await joined()).canSend],
+    ["refused", "Ahmad", false],
+  );
+  refuse("append", { id: "two", tab: "tab-2", at: 2 });
+  assert.equal((await joined()).notSentTo, "Karim");
+  // Neither one that arrived after all nor a removed customer's is on any list, where
+  // it could be deleted.
+  db.exec("INSERT INTO tab_entries (id) VALUES ('two')");
+  assert.equal((await joined()).notSentTo, "Ahmad");
+  db.exec("UPDATE relationships SET archived_at=1 WHERE id='with-ahmad'");
+  assert.equal((await status.readKaataSafety("joined"))?.kind, "cloud");
+  db.exec("UPDATE relationships SET archived_at=NULL; DELETE FROM tab_entries; DELETE FROM tab_failed_ops");
   db.exec("UPDATE sync_state SET last_push_at=NULL, last_pull_at=40 WHERE vault_id='joined'");
   assert.deepEqual(
     await status.readKaataSafety("joined"),
@@ -273,7 +306,7 @@ async function main() {
   db.exec("INSERT INTO hawala_outbox VALUES ('owned','me','refused')");
   await assert.rejects(status.syncBackupNow(), { code: "incomplete" });
   db.exec("DELETE FROM hawala_outbox");
-  db.exec("INSERT INTO tab_outbox VALUES ('tab','joined',0)");
+  db.exec("INSERT INTO tab_outbox VALUES ('tab','joined',0,'op')");
   assert.equal((await status.readBackupStatus()).cloudUpToDate, false);
   db.exec("DELETE FROM tab_outbox");
 
@@ -371,7 +404,7 @@ async function main() {
   await status.syncBackupNow();
   assert.equal(flushes, flushed + 1, "a waiting photo is tried too");
   assert.equal((await status.readBackupStatus()).cloudUpToDate, true);
-  db.exec("INSERT INTO tab_outbox VALUES ('tab','joined',0)");
+  db.exec("INSERT INTO tab_outbox VALUES ('tab','joined',0,'op')");
 
   // The drives, beside Kaata Cloud. They hold only the kaatas this person owns.
   const now = Date.now();

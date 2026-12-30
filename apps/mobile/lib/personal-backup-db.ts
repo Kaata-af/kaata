@@ -841,6 +841,13 @@ function matchSession(
     fail("differentAccount");
   return bound;
 }
+/** The server erases a deleted kaata after 30 days and no longer lists it, while the phone
+ *  keeps its row. It must not stop the other kaatas from being copied or restored. */
+function erasedAfterDeletion(vault: Vault, cloud: ReadonlyMap<string, CloudVault>): boolean {
+  return (
+    vault.registered_with_server_at !== null && vault.archived_at !== null && !cloud.has(vault.id)
+  );
+}
 async function selectBackupVaults(
   db: DB,
   accountId: string | null,
@@ -911,7 +918,8 @@ async function selectBackupVaults(
         (effective?.accepted_at != null && MEMBER_ROLES.has(effective.role)));
     if (
       skipKnownNonOwners &&
-      (cloudRole === undefined ? knownNonOwner : MEMBER_ROLES.has(cloudRole))
+      ((accountId && cloud && erasedAfterDeletion(vault, cloud)) ||
+        (cloudRole === undefined ? knownNonOwner : MEMBER_ROLES.has(cloudRole)))
     ) {
       skipped.push(vault);
       continue;
@@ -1657,7 +1665,12 @@ export async function stagePersonalBackupRestore(
       const sourceAccount = (await meta(candidate)).get("account_id") || null;
       if (sourceAccount !== header.accountId) fail("differentAccount");
       const vaults = await ownedVaults(candidate, header.accountId);
-      await verifyCloudOwnership(session, target, vaults, header.accountId);
+      const cloud = await listCloudVaults(session, target, header.accountId);
+      const erased = vaults.filter((vault) => erasedAfterDeletion(vault, cloud));
+      const owned = vaults.filter((vault) => !erased.includes(vault));
+      if (!owned.length) fail("ownership");
+      assertCloudOwnership(owned, cloud);
+      await pruneJoinedVaults(candidate, { owned, skipped: erased });
       await sanitize(candidate, target);
       // The restored ZIP contains only owned books. Schedule account-scoped
       // recovery of joined books after the staged DB is installed.

@@ -341,10 +341,15 @@ export async function applyAlreadyIngestedEvent(
           const ordered = recordAgain ? [event, ...related] : [...related, event];
           for (const member of ordered) {
             if ((member === event && existing) || (member === moveSource && (!original || original.is_deleted))) continue;
-            // A snapshot can contain one or all legs of a transfer or
-            // correction. Its fields may already include later edits.
-            if ((historical || peer || siblings.length || (member.event_type === "entry_created" && member.payload.hawala_change_id)) &&
-              member.event_type === "entry_created" && await db.getFirstAsync(
+            // The tally can already be here: a snapshot holds it, or this phone
+            // reads its book again from the first record. The row may include
+            // later edits or a deletion that are never applied a second time, so
+            // its creation must not replace it. Only the preview of a hawala or
+            // of a bill gives way to the signed creation.
+            if (member.event_type === "entry_created" &&
+              (historical || peer || siblings.length || member.payload.hawala_change_id ||
+                (member.origin === "remote" && !member.payload.hawala_id && !member.payload.bill_balance)) &&
+              await db.getFirstAsync(
                 "SELECT 1 FROM entries WHERE vault_id=? AND id=?", member.vault_id, member.payload.entry_id,
               )) continue;
             if (historical && !moveSource &&

@@ -23,7 +23,7 @@
 //   retryable (transport / 408 / 429 / 5xx) → attempts+1, exponential backoff
 //     30 s doubling to a 1 h cap (lib/sync/push.ts rejectBackoffMs), and the
 //     flush STOPS for this tab so a later op can never overtake the failed one;
-//   a verdict (non-auth 4xx: tab_closed, not_author, already_voided,
+//   a verdict (non-auth 4xx: tab_closed, not_author, review_final,
 //     tab_not_found…) → the op is dropped, an optimistic append is deleted,
 //     and the next pull is forced FULL so an optimistic status the server
 //     refused is overwritten by the truth (an incremental pull would skip an
@@ -380,6 +380,7 @@ async function runSyncTab(
 
     // ---- flush; financial operations retain their relative order ---------
     let flushError: string | null = null;
+    const struck: TabOutboxRow[] = [];
     for (const op of ops) {
       try {
         await applyForCurrentSession(session, async () => {});
@@ -431,6 +432,13 @@ async function runSyncTab(
         });
       } catch (err) {
         if (err instanceof SessionChangedError) throw err;
+        if (op.op === "void" && err instanceof TabApiError && err.code === "already_voided") {
+          // The answer to an earlier try got lost, or another phone was first. The full
+          // pull below says which, so until then the cancellation keeps waiting.
+          struck.push(op);
+          needFullPull.add(bindingKey(tabId, vaultId));
+          continue;
+        }
         result.failed++;
         if (err instanceof TabApiError && !isRetryableTabError(err)) {
           // A verdict: the server will say the same thing forever. Drop the
@@ -471,6 +479,17 @@ async function runSyncTab(
     result.pulled = pulled.value.entries.length;
     result.newFromThem += c.newFromThem;
     result.statusChangedOnMine += c.statusChangedOnMine;
+    for (const op of struck) {
+      const { entry_id }: { entry_id: string } = JSON.parse(op.payload);
+      // A correction that came first left another tally in its place, which nobody cancelled.
+      const corrected = pulled.value.entries.some(
+        (entry) => entry.id === entry_id && entry.replaced_by_entry_id,
+      );
+      await applyForCurrentSession(session, () =>
+        corrected ? rejectTabOp(op, "already_voided") : completeTabOp(op.id),
+      );
+      result[corrected ? "failed" : "flushed"]++;
+    }
 
     // Old clients could close an unused invitation while leaving its copied
     // opening pending. Repair that server-confirmed closed state before the

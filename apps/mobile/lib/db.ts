@@ -741,6 +741,13 @@ async function runMigrations(db: SQLite.SQLiteDatabase, opts: { installId?: stri
   }
   const { finalizeDeletionGroups } = await import("./deletion-undo-state");
   await db.withTransactionAsync(async () => { await finalizeDeletionGroups(db, Date.now(), undefined, true); });
+  // The book must open even if this fails. The next start tries again.
+  try {
+    const { repairRereadBooks } = await import("./projection/reread-repair");
+    await repairRereadBooks(db);
+  } catch (error) {
+    console.warn("[db] repair after a second reading failed", error);
+  }
 }
 
 async function tableExists(db: SQLite.SQLiteDatabase, name: string): Promise<boolean> {

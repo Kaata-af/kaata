@@ -1,6 +1,5 @@
 import { Ionicons } from "@expo/vector-icons";
 import { BlurView } from "expo-blur";
-import { GlassView, isGlassEffectAPIAvailable, isLiquidGlassAvailable } from "expo-glass-effect";
 import { useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import {
   Platform,
@@ -159,8 +158,10 @@ const badgeBorder = 1;
 const railHeight = pillHeight - 2 * inset;
 const dragSlop = 12;
 const spring = { stiffness: 440, damping: 36, mass: 0.8, overshootClamping: true };
-const useNativeGlass =
-  Platform.OS === "ios" && isGlassEffectAPIAvailable() && isLiquidGlassAvailable();
+// iOS can leave its glass undrawn, for example once the app lock has hidden the
+// page, and then the bar had no background at all: the amounts under it showed
+// through its buttons. A plain colour is always there.
+const alwaysSolid = Platform.OS === "ios" || Number(Platform.Version) < 31;
 
 export function homeTabClearance(bottomInset: number) {
   // Android's inset is occupied by the system navigation area. Keep the
@@ -213,19 +214,7 @@ export function HomeNotificationButton({
 function TabMaterial({ blurTarget, profileGold }: Pick<Props, "blurTarget" | "profileGold">) {
   const opaque = useSheetTransparencyPreference();
   if (profileGold) return <View pointerEvents="none" style={[s.material, s.goldMaterial]} />;
-  if (!opaque && useNativeGlass)
-    return (
-      <GlassView
-        pointerEvents="none"
-        glassEffectStyle="regular"
-        colorScheme="light"
-        style={s.material}
-      />
-    );
-  if (
-    opaque ||
-    (Platform.OS === "android" && (Number(Platform.Version) < 31 || !blurTarget?.current))
-  )
+  if (opaque || alwaysSolid || !blurTarget?.current)
     return <View pointerEvents="none" style={[s.material, s.solid]} />;
   return (
     <BlurView
