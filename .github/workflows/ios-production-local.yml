@@ -7,6 +7,17 @@ on:
         description: Full source SHA registered by a list-only commit on main
         required: true
         type: string
+      runner:
+        # Both are standard runners, free for this public repository. On 30 December
+        # 2026 GitHub had no Apple silicon Mac free and dropped the job after 15 minutes,
+        # while an Intel Mac started at once. Both build the same arm64 app.
+        description: Mac to build on (Intel when no other is free)
+        required: true
+        default: macos-26
+        type: choice
+        options:
+          - macos-26
+          - macos-26-intel
 
 permissions:
   contents: read
@@ -19,8 +30,9 @@ jobs:
   build:
     # Standard public-repository runners are free; fail closed if visibility changes.
     if: github.repository == 'Kaata-af/kaata' && github.ref == 'refs/heads/main' && toJSON(github.event.repository.private) == 'false'
-    runs-on: macos-26
-    timeout-minutes: 60
+    runs-on: ${{ inputs.runner }}
+    # About 24 minutes on Apple silicon; an Intel Mac may need much longer.
+    timeout-minutes: 100
     defaults:
       run:
         working-directory: apps/mobile
@@ -31,6 +43,7 @@ jobs:
       EAS_NO_TELEMETRY: "1"
       EXPO_APPLE_TEAM_ID: "2JPK69B8Z2"
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      MAC_RUNNER: ${{ inputs.runner }}
     steps:
       - name: Check out the requested main commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -186,7 +199,7 @@ jobs:
               'repository': os.environ['GITHUB_REPOSITORY'],
               'runId': os.environ['GITHUB_RUN_ID'],
               'runAttempt': os.environ['GITHUB_RUN_ATTEMPT'],
-              'runner': 'standard macos-26', 'xcode': '26.6',
+              'runner': 'standard ' + os.environ['MAC_RUNNER'], 'xcode': '26.6',
               'easCli': '25.2.0', 'localBuild': True,
               'credentialsFrozen': True, 'storeSubmissionPerformed': False,
               'requiresFinalArtifactVerification': True,
