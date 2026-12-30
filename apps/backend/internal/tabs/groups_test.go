@@ -360,6 +360,54 @@ func groupHTTP(t *testing.T, f *httpFixture, method, path, account string, body 
 	data, _ := io.ReadAll(res.Body)
 	return httpResult{status: res.StatusCode, header: res.Header, body: data}
 }
+
+// The phones from 2.3.0 to 3.3.6 look for the group in every answer about an account of
+// one. Where it was missing they sent a cancellation that had worked a second time, and
+// kept its refusal for good.
+func TestSharedGroupAnswersNameTheGroup(t *testing.T) {
+	for _, mode := range []string{"review", "notify", "notify_one_way"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newHTTPFixture(t)
+			in := groupInput(t, f.tabFixture, mode)
+			created, err := f.svc.CreateGroup(t.Context(), in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.svc.JoinGroup(t.Context(), created.Group.ID, joinGroupInput(f.tabFixture, in)); err != nil {
+				t.Fatal(err)
+			}
+			path := "/v1/tabs/" + created.Tabs[0].Tab.ID
+			named := func(what string, res httpResult, status int) map[string]any {
+				t.Helper()
+				if res.status != status {
+					t.Fatalf("%s: %d %s", what, res.status, res.body)
+				}
+				tab, _ := res.json(t)["tab"].(map[string]any)
+				if tab["group_id"] != created.Group.ID || tab["recording_mode"] != mode || tab["id"] != created.Tabs[0].Tab.ID {
+					t.Fatalf("%s doesn't name the group: %s", what, res.body)
+				}
+				return res.json(t)
+			}
+			id := uuid.NewString()
+			named("tally", groupHTTP(t, f, "POST", path+"/entries", f.acctA, map[string]any{
+				"id": id, "direction": "a_to_b", "amount": "7700", "occurred_at_ms": time.Now().UnixMilli(),
+			}, true), 201)
+			cancelled := named("cancellation", groupHTTP(t, f, "POST", path+"/entries/"+id+"/void", f.acctA, map[string]any{}, true), 201)
+			voided, void := cancelled["voided"].(map[string]any), cancelled["void"].(map[string]any)
+			if voided["id"] != id || voided["voided_by_entry_id"] != void["id"] || void["voids_entry_id"] != id {
+				t.Fatalf("both rows: %v", cancelled)
+			}
+			if again := groupHTTP(t, f, "POST", path+"/entries/"+id+"/void", f.acctA, map[string]any{}, true); again.status != 409 || again.json(t)["error_code"] != "already_voided" {
+				t.Fatalf("second cancellation: %d %s", again.status, again.body)
+			}
+			for _, token := range []string{"ExpoPushToken[synthetic_group_phone]", ""} {
+				named("alerts", groupHTTP(t, f, "POST", path+"/notifications", f.acctA, map[string]any{
+					"install_id": uuid.NewString(), "token": token, "locale": "en",
+				}, true), 200)
+			}
+		})
+	}
+}
 func TestSharedGroupHTTPPrivacyAndCompatibility(t *testing.T) {
 	f := newHTTPFixture(t)
 	in := groupInput(t, f.tabFixture, "notify")

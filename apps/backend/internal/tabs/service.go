@@ -324,10 +324,13 @@ type EntryResponse struct {
 }
 
 // VoidResponse carries both halves of a void: the struck original and the
-// new kind='void' row.
+// new kind='void' row. Tab is for the phones from 2.3.0 to 3.3.6: in an account
+// of a currency group they take an answer without it for a failure, cancel
+// again, and keep the refusal of that second try for good.
 type VoidResponse struct {
 	Voided Entry `json:"voided"`
 	Void   Entry `json:"void"`
+	Tab    Tab   `json:"tab"`
 }
 
 // MineItem is one tab in GET /v1/tabs/mine, with the caller's role and the
@@ -2503,6 +2506,9 @@ func (s *Service) Void(ctx context.Context, p Party, entryID string) (VoidRespon
 		return VoidResponse{}, err
 	}
 	if err := s.finishLinkCredit(ctx, tx, admission); err != nil {
+		return VoidResponse{}, err
+	}
+	if response.Tab, err = loadTabForParty(ctx, tx, p); err != nil {
 		return VoidResponse{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {

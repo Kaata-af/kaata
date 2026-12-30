@@ -147,7 +147,15 @@ func (h *Handler) Notifications(w http.ResponseWriter, r *http.Request) {
 	}
 	// Persist privacy choices and revocations even while the provider is off;
 	// enabling push later must not resurrect an installation's old policy.
-	httpx.JSON(w, 200, map[string]bool{"enabled": h.svc.push != nil})
+	out := map[string]any{"enabled": h.svc.push != nil}
+	// The phones from 2.3.0 to 3.3.6 want the group in every answer about an account
+	// of one. Without it they took this for a failure and asked again every minute.
+	var group *string
+	var mode string
+	if err := h.svc.pool.QueryRow(r.Context(), "SELECT group_id::text,recording_mode FROM tabs WHERE id=$1::uuid", p.TabID).Scan(&group, &mode); err == nil && group != nil {
+		out["tab"] = map[string]string{"id": p.TabID, "group_id": *group, "recording_mode": mode}
+	}
+	httpx.JSON(w, 200, out)
 }
 
 type pushEvent struct {

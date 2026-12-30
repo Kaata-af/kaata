@@ -528,7 +528,7 @@ Every `/v1/tabs/*` route sits in a group with `authenticator.OptionalMiddleware(
 | POST   | `/v1/tabs/{tab_id}/entries`              | `TabWriteLimit` 600/h | `AppendRequest` → 201/200 `EntryResponse`                                                |
 | POST   | `/v1/tabs/{tab_id}/entries/{id}/accept`  | 600/h                 | `{}` → 200 `EntryResponse`                                                               |
 | POST   | `/v1/tabs/{tab_id}/entries/{id}/dispute` | 600/h                 | `{reason}` → 200 `EntryResponse`                                                         |
-| POST   | `/v1/tabs/{tab_id}/entries/{id}/void`    | 600/h                 | `{}` → 201 `VoidResponse` (`{voided: Entry, void: Entry}`)                               |
+| POST   | `/v1/tabs/{tab_id}/entries/{id}/void`    | 600/h                 | `{}` → 201 `VoidResponse` (`{voided: Entry, void: Entry, tab: Tab}`)                     |
 | POST   | `/v1/tabs/{tab_id}/close`                | 120/h                 | `{}` → 200 `TabResponse`                                                                 |
 | POST   | `/v1/tabs/{tab_id}/regenerate-link`      | 60/h                  | party A only → 200 `{invite_url}` (rotates B's token; B's existing sessions lose access) |
 | GET    | `/t/{token}`                             | none                  | SSR HTML (§3.6). Uniform 404 page for unknown tokens.                                    |

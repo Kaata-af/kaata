@@ -785,7 +785,7 @@ func (h *Handler) Dispute(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, res)
 }
 
-// Void — POST /v1/tabs/{tab_id}/entries/{id}/void {} → 201 {voided, void}.
+// Void — POST /v1/tabs/{tab_id}/entries/{id}/void {} → 201 {voided, void, tab}.
 func (h *Handler) Void(w http.ResponseWriter, r *http.Request) {
 	noStore(w)
 	p, ok := h.partyOr404(w, r)
