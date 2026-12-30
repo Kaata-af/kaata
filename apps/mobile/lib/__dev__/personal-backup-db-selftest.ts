@@ -1616,6 +1616,124 @@ async function main() {
     ownedPendingCopy.dispose();
   }
 
+  // 30 days after a kaata is deleted the server erases it and stops listing it, while the phone
+  // keeps its row. Through 3.3.6 that stopped every later copy and refused the older ones.
+  const withDeletedKaata = (name: string, archivedAt: number | null = 100, version?: number) => {
+    const phone = fixture(name, ACCOUNT, version);
+    phone.seed();
+    phone.sql("INSERT INTO vaults VALUES(?,?,?,?,0,?)", TARGET, ACCOUNT, 1, PUB, archivedAt);
+    phone.sql("INSERT INTO vault_members_mirror VALUES(?,?,'owner',1,NULL)", TARGET, ACCOUNT);
+    phone.sql("INSERT INTO users VALUES('DELETED_CONTACT',NULL,0)");
+    phone.sql(
+      "INSERT INTO relationships VALUES('deleted-person',?,'self','DELETED_CONTACT')",
+      TARGET,
+    );
+    phone.sql(
+      "INSERT INTO entries(id,vault_id,note) VALUES('deleted-tally',?,'DELETED_TALLY')",
+      TARGET,
+    );
+    phone.sql(
+      "INSERT INTO event_log VALUES('deleted-event',?,'entry_created',?,1,NULL)",
+      TARGET,
+      JSON.stringify({ note: "DELETED_EVENT" }),
+    );
+    return phone;
+  };
+  const listed = { vault_id: TARGET, role: "owner", vault_trust_anchor_pubkey: PUB };
+  const erasedKaata = withDeletedKaata("deleted-and-erased");
+  const erasedCopy = await erasedKaata.module.createPersonalBackupSnapshot(false, {
+    requireData: true,
+  });
+  try {
+    assert.deepEqual(erasedCopy.coverage, {
+      included: 1,
+      skipped: 1,
+      skippedPending: 0,
+      vaults: [VAULT],
+    });
+    const erasedBytes = Buffer.from(erasedCopy.file.bytesSync());
+    ok(
+      erasedBytes.includes("Keep this tally") && !erasedBytes.includes("DELETED_"),
+      "a copy goes on without a kaata that the server has erased",
+    );
+  } finally {
+    erasedCopy.dispose();
+  }
+  ok(
+    erasedKaata.rows("SELECT * FROM entries").length === 2,
+    "the phone itself keeps the deleted kaata",
+  );
+  const recentlyDeleted = withDeletedKaata("deleted-still-listed");
+  recentlyDeleted.remote.push(listed);
+  const recentCopy = await recentlyDeleted.module.createPersonalBackupSnapshot();
+  let recentBytes: Uint8Array;
+  try {
+    assert.deepEqual(
+      recentCopy.coverage,
+      { included: 2, skipped: 0, skippedPending: 0, vaults: [VAULT, TARGET] },
+      "a deleted kaata stays in the copy while it can still come back",
+    );
+    recentBytes = recentCopy.file.bytesSync();
+  } finally {
+    recentCopy.dispose();
+  }
+  await errorCode(() => exported(withDeletedKaata("live-not-listed", null)), "ownership");
+  const onlyErased = fixture("only-erased", ACCOUNT);
+  onlyErased.seed();
+  onlyErased.sql("UPDATE vaults SET archived_at=100");
+  const onlyErasedBytes = await exported(onlyErased);
+  onlyErased.remote.length = 0;
+  await errorCode(() => exported(onlyErased), "noOwnedVaults");
+  const signedOutErased = fixture("signed-out-deleted");
+  signedOutErased.seed();
+  signedOutErased.sql("INSERT INTO vaults VALUES(?,NULL,1,?,0,100)", TARGET, PUB);
+  signedOutErased.sql(
+    "INSERT INTO vault_members_mirror VALUES(?,?,'owner',1,NULL)",
+    TARGET,
+    localAccount(PUB),
+  );
+  await errorCode(() => exported(signedOutErased), "ownership");
+
+  // The same for a restore: the server's list decides, for copies of every version.
+  for (const version of [51, 54, 66, 74]) {
+    const older = await exported(withDeletedKaata(`deleted-source-${version}`, 100, version), {
+      localOnly: true,
+    });
+    ok(Buffer.from(older).includes("DELETED_TALLY"), "a copy made without the server has both");
+    const phone = fixture(`deleted-target-${version}`, ACCOUNT);
+    await phone.module.stagePersonalBackupRestore(older);
+    assert.equal(await phone.boot(), true, `a copy of version ${version} comes back`);
+    assert.deepEqual(phone.rows("SELECT id FROM vaults"), [{ id: VAULT }]);
+    assert.deepEqual(phone.rows("SELECT id FROM entries"), [{ id: "tally" }]);
+    assert.deepEqual(phone.rows("SELECT id FROM users"), [{ id: "self" }]);
+    ok(
+      !Buffer.from(phone.read("kaata.db")).includes("DELETED_"),
+      "nothing of the erased kaata comes back",
+    );
+  }
+  const stillListed = fixture("deleted-target-still-listed", ACCOUNT);
+  stillListed.remote.push(listed);
+  await stillListed.module.stagePersonalBackupRestore(recentBytes);
+  await stillListed.boot();
+  assert.deepEqual(stillListed.rows("SELECT id FROM vaults ORDER BY id"), [
+    { id: VAULT },
+    { id: TARGET },
+  ]);
+  const nothingLeft = fixture("deleted-target-nothing-left", ACCOUNT);
+  nothingLeft.remote.length = 0;
+  await errorCode(
+    () => nothingLeft.module.stagePersonalBackupRestore(onlyErasedBytes),
+    "ownership",
+  );
+  const liveNotListed = fixture("deleted-target-live-not-listed", ACCOUNT);
+  await errorCode(
+    async () =>
+      liveNotListed.module.stagePersonalBackupRestore(
+        await exported(withDeletedKaata("live-source", null), { localOnly: true }),
+      ),
+    "ownership",
+  );
+
   const verificationUnavailable = fixture("owner-verification-unavailable", ACCOUNT);
   verificationUnavailable.seed();
   verificationUnavailable.denyCloud();
