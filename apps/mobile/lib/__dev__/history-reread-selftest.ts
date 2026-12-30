@@ -1,7 +1,7 @@
 // A phone that joined a kaata, or was restored, starts from a snapshot. Later it
 // can read its whole book again from the first record, as every phone did after
 // migration 043. Older creations then arrive for the first time, after changes
-// that this phone applied long ago (customer K7335). Runs on the app schema,
+// that this phone applied long ago. Runs on the app schema,
 // with the real pull, sweep, appliers and boot.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

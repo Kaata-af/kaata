@@ -1,4 +1,4 @@
-// Puts right what reading a book again undid on this phone (customer K7335).
+// Puts right what reading a book again undid on this phone.
 //
 // Until 3.3.7 the creation of a tally replaced a row that was already here. A
 // phone that joined a kaata, or was restored, starts from a snapshot without the
