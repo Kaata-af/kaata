@@ -50,6 +50,7 @@
     "selftest:account-deletion-backup": "tsx lib/__dev__/account-deletion-backup-selftest.ts",
     "selftest:account-deletion-restore": "tsx lib/__dev__/account-deletion-restore-selftest.ts",
     "selftest:history-check": "tsx lib/__dev__/history-check-selftest.ts",
+    "selftest:history-reread": "tsx lib/__dev__/history-reread-selftest.ts",
     "selftest:recovery-session": "tsx lib/__dev__/recovery-session-selftest.ts && tsx lib/__dev__/vault-listing-selftest.ts",
     "selftest:install-retired": "tsx lib/__dev__/install-retired-selftest.ts",
     "selftest:email-auth": "tsx lib/__dev__/email-auth-selftest.ts",
