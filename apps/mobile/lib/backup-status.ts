@@ -10,6 +10,7 @@ import { retryHawalas } from "./hawala-sync";
 import type { PersonalCloudProviderId, PersonalCloudStatus } from "./personal-cloud-backup";
 import { syncOnce } from "./sync";
 import { getLastSyncError } from "./sync/last-error";
+import { notSentTally } from "./tabs/not-sent-sql";
 import { syncTab } from "./tabs/sync";
 import { syncTransactions } from "./transaction-sync";
 
@@ -36,6 +37,8 @@ type CloudVault = {
   pending: boolean;
   /** Only while something is pending. */
   why?: UnsentReason;
+  /** The customer whose page shows the refused tally. */
+  notSentTo?: string;
   /** Another try from this phone may still send some of it. */
   canSend?: boolean;
 };
@@ -84,12 +87,14 @@ export type KaataSafety =
   | { kind: "signedOut" }
   | { kind: "phone"; copies: PersonalCopy[] };
 
-// A refused correction was answered. The tally stays as it was, so nothing is
-// unsent; the customer's page says what became of it. `v` is the kaata.
-const refusedTabOps = `EXISTS (SELECT 1 FROM tab_links t JOIN tab_failed_ops f ON f.tab_id=t.tab_id AND f.vault_id=t.vault_id
-  WHERE t.vault_id=v.id AND json_extract(f.payload,'$._kaata_dismissed') IS NULL
-    AND f.op<>'proposal' AND (f.op<>'append' OR
-      COALESCE(json_extract(f.payload,'$._local.account_id'),json_extract(f.payload,'$.account_id'))=?))`;
+// Of what the server refused in shared accounts, only a new tally is on this phone
+// alone. A refused answer, correction, cancellation or closing changed nothing, and the
+// pull after it shows what the server has. The server keeps a tally over the credit limit
+// itself. Exactly what the list on the customer's page shows. `v` is the kaata.
+const notSent = `FROM tab_links t
+  JOIN tab_failed_ops f ON f.tab_id=t.tab_id AND f.vault_id=t.vault_id
+  JOIN relationships r ON r.id=t.relationship_id AND r.vault_id=t.vault_id AND r.archived_at IS NULL
+  WHERE t.vault_id=v.id AND f.reason<>'credit_limit_exceeded' AND ${notSentTally}`;
 
 async function cloudVaults(
   session: SessionSnapshot,
@@ -124,7 +129,7 @@ async function cloudVaults(
                          AND e.tombstone_reason IS NULL)
                OR EXISTS (SELECT 1 FROM tab_links t JOIN tab_outbox o ON o.tab_id=t.tab_id AND o.vault_id=t.vault_id
                            WHERE t.vault_id=v.id)
-               OR ${refusedTabOps}
+               OR EXISTS (SELECT 1 ${notSent})
                OR EXISTS (SELECT 1 FROM customer_credit_limits c WHERE c.vault_id=v.id AND c.sync_pending<>0)
                OR EXISTS (SELECT 1 FROM credit_alert_policies p WHERE p.vault_id=v.id AND p.sync_pending<>0)
                OR EXISTS (SELECT 1 FROM customer_credit_limit_notifications n
@@ -169,12 +174,12 @@ const RECENT_MS = 10 * 60_000;
 async function unsentReasons(
   session: SessionSnapshot,
   ids: string[],
-): Promise<Map<string, Pick<CloudVault, "why" | "canSend">>> {
+): Promise<Map<string, Pick<CloudVault, "why" | "notSentTo" | "canSend">>> {
   if (!ids.length) return new Map();
   const now = Date.now();
   const rows = await applyForCurrentSession(session, async () =>
     (await getDb()).getAllAsync<
-      { id: string } & Record<
+      { id: string; notSentTo: string | null } & Record<
         "refused" | "clock" | "later" | "open" | "account" | "declined" | "files" | "filesOpen",
         number
       >
@@ -202,7 +207,9 @@ async function unsentReasons(
        files AS (SELECT vault_id, blocked FROM tally_media_outbox
                   WHERE account_id IN ('',(SELECT id FROM me)))
        SELECT v.id,
-              (${refusedTabOps}
+              (SELECT u.display_name FROM users u WHERE u.id=(
+                 SELECT r.user_b_id ${notSent} ORDER BY f.created_at DESC, f.id LIMIT 1)) AS notSentTo,
+              (EXISTS (SELECT 1 ${notSent})
                OR EXISTS (SELECT 1 FROM book b WHERE b.vault_id=v.id AND b.problem IS NOT NULL)
                OR EXISTS (SELECT 1 FROM hawala h WHERE h.vault_id=v.id AND h.mine AND h.status='refused')) AS refused,
               EXISTS (SELECT 1 FROM log l WHERE l.vault_id=v.id AND l.rejected_at IS NULL
@@ -229,6 +236,7 @@ async function unsentReasons(
          FROM v`,
       session.accountId,
       JSON.stringify(ids),
+      session.accountId,
       session.accountId,
       now,
       now,
@@ -258,6 +266,7 @@ async function unsentReasons(
                   : row.files
                     ? "files"
                     : "queued",
+        ...(row.notSentTo ? { notSentTo: row.notSentTo } : {}),
         canSend: !!row.open || !!row.filesOpen,
       },
     ]),

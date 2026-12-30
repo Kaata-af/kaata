@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import * as notSentSql from "../tabs/not-sent-sql";
 import { compileUI } from "./ui-fixture";
 import type * as NotSent from "../tabs/not-sent";
 import * as direction from "../tabs/direction";
@@ -108,6 +109,7 @@ async function main() {
       "../vault-roles": roles,
       "./direction": direction,
       "./events": events,
+      "./not-sent-sql": notSentSql,
       "./wire": wire,
     });
     const customer = { vaultId: "vault", relationshipId: "person" };

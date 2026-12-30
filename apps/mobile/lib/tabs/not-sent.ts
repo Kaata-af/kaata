@@ -7,6 +7,7 @@ import { customRoleAllowsAction, readCachedCustomRole } from "../vault-custom-ro
 import { canPerformAction } from "../vault-roles";
 import { entryTypeFor } from "./direction";
 import { emitTabApplied } from "./events";
+import { notSentTally } from "./not-sent-sql";
 import type { AppendRequest, TabRole } from "./types";
 import { wireToMinor } from "./wire";
 
@@ -45,12 +46,7 @@ type RefusedRow = {
 const eligible = `
   FROM tab_failed_ops f
   JOIN tab_links l ON l.tab_id=f.tab_id AND l.vault_id=f.vault_id
-  WHERE l.vault_id=? AND l.relationship_id=? AND f.op='append'
-    AND json_type(f.payload)='object'
-    AND COALESCE(json_extract(f.payload,'$._local.account_id'),json_extract(f.payload,'$.account_id'))=?
-    AND json_extract(f.payload,'$._kaata_dismissed') IS NULL
-    AND NOT EXISTS (SELECT 1 FROM tab_outbox o WHERE o.id=f.id)
-    AND NOT EXISTS (SELECT 1 FROM tab_entries e WHERE e.id=f.id)`;
+  WHERE l.vault_id=? AND l.relationship_id=? AND ${notSentTally}`;
 
 async function withCustomer<T>(
   customer: NotSentCustomer,

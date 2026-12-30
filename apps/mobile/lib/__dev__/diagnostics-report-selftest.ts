@@ -191,7 +191,7 @@ function fixture() {
     CREATE TABLE tab_links(tab_id TEXT,vault_id TEXT,role TEXT,rev INTEGER,closed_at INTEGER,last_synced_at INTEGER,last_error TEXT,PRIMARY KEY(tab_id,vault_id));
     CREATE TABLE tab_entries(id TEXT PRIMARY KEY,tab_id TEXT);
     CREATE TABLE tab_outbox(id TEXT PRIMARY KEY,tab_id TEXT,vault_id TEXT);
-    CREATE TABLE tab_failed_ops(id TEXT PRIMARY KEY,tab_id TEXT,vault_id TEXT);
+    CREATE TABLE tab_failed_ops(id TEXT PRIMARY KEY,tab_id TEXT,vault_id TEXT,op TEXT,reason TEXT);
     CREATE TABLE event_log (
       event_id TEXT PRIMARY KEY, event_type TEXT, vault_id TEXT, target_id TEXT,
       relationship_id TEXT, hlc_physical_ms INTEGER, hlc_logical INTEGER,
@@ -458,7 +458,7 @@ async function main() {
       INSERT INTO vault_members_mirror VALUES('other-vault','current-account',100,150);
       INSERT INTO tab_entries VALUES('kept-entry','same-tab');
       INSERT INTO tab_outbox VALUES('held-intent','same-tab','other-vault');
-      INSERT INTO tab_failed_ops VALUES('refused-intent','same-tab','other-vault');
+      INSERT INTO tab_failed_ops VALUES('refused-intent','same-tab','other-vault','void','already_voided');
     `);
     let text = await f.report();
     assert.ok(text.includes("Shared accounts: 1 open, 1 closed; 0 not downloaded, 0 with errors"));
@@ -474,6 +474,7 @@ async function main() {
       text.includes("open=1 cached=1 queued=1 refused=1"),
       "removed-member pending intent and receipts remain visible",
     );
+    assert.ok(text.includes("Refused: 1 void already_voided"), "and what was refused, without whose");
     assert.equal(
       (f.store.prepare("SELECT COUNT(*) AS n FROM tab_links").get() as any).n,
       3,

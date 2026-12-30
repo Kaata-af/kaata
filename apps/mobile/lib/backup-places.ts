@@ -77,6 +77,7 @@ type CloudVault = {
   lastPushAt: number | null;
   pending: boolean;
   why?: UnsentReason;
+  notSentTo?: string;
   canSend?: boolean;
 };
 
@@ -148,12 +149,16 @@ const REASONS: UnsentReason[] = [
 /** Why one kaata, or several, isn't complete in Kaata Cloud yet. Internet helps
  * only what can still be sent. */
 export function unsentText(
-  vaults: Pick<CloudVault, "why" | "canSend">[],
+  vaults: Pick<CloudVault, "why" | "notSentTo" | "canSend">[],
   offline: boolean,
 ): string {
   if (offline && sendable(vaults)) return t("home.safety.whenOnline");
   const why = REASONS.find((reason) => vaults.some((vault) => vault.why === reason)) ?? "queued";
-  return t(`backups.why.${why}`);
+  // Only the page of that customer shows it, so without the name nobody would find it.
+  const [refused, another] = vaults.filter((vault) => vault.why === "refused");
+  return refused?.notSentTo && !another && why === "refused"
+    ? t("backups.why.refusedOf", { name: bidiIsolate(refused.notSentTo) })
+    : t(`backups.why.${why}`);
 }
 
 /** Up to when everything of a kaata had arrived. Beside something unsent a moment

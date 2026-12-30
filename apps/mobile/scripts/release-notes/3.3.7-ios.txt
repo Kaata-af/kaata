@@ -2,3 +2,4 @@
 • Entries you deleted or corrected no longer come back on another phone that uses the same kaata.
 • If a phone shows a wrong balance because of this, it corrects itself when you open this version.
 • Backups to iCloud Drive and Google Drive no longer stop some weeks after a kaata was deleted.
+• “Some entries not sent yet” no longer stays on Home after you cancel a shared entry. If Kaata Cloud really didn't accept an entry, Backups names the customer.

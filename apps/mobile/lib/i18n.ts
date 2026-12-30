@@ -39,6 +39,8 @@ const en = {
     "These entries were made with another account. Only that account can send them.",
   "backups.why.refused":
     "Kaata Cloud didn't accept some entries. Open this Kaata: they are marked there.",
+  "backups.why.refusedOf":
+    "Kaata Cloud didn't accept an entry for {name}. Open {name}'s page: it is at the bottom, under “Not sent”.",
   "backups.why.declined": "Kaata Cloud didn't accept a change. It is only on this phone.",
   "backups.why.files":
     "The amounts are in Kaata Cloud. A photo, voice note or file is not sent yet.",
@@ -3284,6 +3286,8 @@ const fa: Partial<Record<Key, string>> = {
     "این ثبت‌ها با حساب دیگری نوشته شده. فقط همان حساب آن‌ها را فرستاده می‌تواند.",
   "backups.why.refused":
     "فضای ابری کاتا بعضی ثبت‌ها را قبول نکرد. همین کاتا را باز کنید، آن‌جا نشانی شده است.",
+  "backups.why.refusedOf":
+    "فضای ابری کاتا یک ثبت {name} را قبول نکرد. صفحهٔ {name} را باز کنید. در آخر صفحه زیر «فرستاده نشد» است.",
   "backups.why.declined": "فضای ابری کاتا یک تغییر را قبول نکرد. آن تغییر فقط روی همین تلفون است.",
   "backups.why.files":
     "مبلغ‌ها در فضای ابری کاتا است. یک عکس، پیام صوتی یا فایل هنوز فرستاده نشده.",
@@ -6254,6 +6258,8 @@ const ps: Record<Key, string> = {
   "backups.why.account": "دا ثبتونه په بل حساب لیکل شوي دي. یوازې هماغه حساب یې لېږلی شي.",
   "backups.why.refused":
     "د کاتا کلاوډ ځینې ثبتونه ونه منل. همدا کاتا خلاصه کړئ، هلته په نښه شوي دي.",
+  "backups.why.refusedOf":
+    "د کاتا کلاوډ د {name} یو ثبت ونه مانه. د {name} پاڼه خلاصه کړئ. د پاڼې په پای کې د «نه دي لېږل شوې» لاندې دی.",
   "backups.why.declined": "د کاتا کلاوډ یو بدلون ونه مانه. هغه یوازې په همدې ټیلیفون کې دی.",
   "backups.why.files":
     "مبلغونه د کاتا په کلاوډ کې دي. یو انځور، غږیز پیغام یا فایل لا نه دی لېږل شوی.",

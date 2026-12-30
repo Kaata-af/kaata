@@ -110,6 +110,8 @@ async function request<T>(
   path: string,
   auth: TabAuth | null,
   body?: unknown,
+  /** False where the answer is only what was done, without the account it is in. */
+  namesTab = true,
 ): Promise<T> {
   const requestedMode =
     method === "POST" && (path === "/v1/tabs" || path === "/v1/tab-groups")
@@ -218,6 +220,7 @@ async function request<T>(
     ? [payload.tab]
     : (payload?.tabs ?? []).map((item: { tab: WireTab }) => item.tab);
   if (
+    namesTab &&
     auth?.groupId &&
     (tabs.length !== 1 || tabs.some((tab: WireTab) => tab.group_id !== auth.groupId))
   )
@@ -595,6 +598,7 @@ export async function voidTabEntry(
     `/v1/tabs/${encodeURIComponent(tabId)}/entries/${encodeURIComponent(entryId)}/void`,
     auth,
     {},
+    false,
   );
 }
 
@@ -666,6 +670,7 @@ export async function regenerateTabLink(
     `/v1/tabs/${encodeURIComponent(tabId)}/regenerate-link`,
     auth,
     {},
+    false,
   );
 }
 
@@ -683,10 +688,13 @@ export async function registerTabNotifications(
   // reject unknown preference keys, so keep their existing wire contract.
   const preferences = body.preferences ? { ...body.preferences } : undefined;
   if (preferences) delete (preferences as Partial<typeof preferences>).credit_alerts;
-  return request("POST", `/v1/tabs/${encodeURIComponent(tabId)}/notifications`, auth, {
-    ...body,
-    ...(preferences ? { preferences } : {}),
-  });
+  return request(
+    "POST",
+    `/v1/tabs/${encodeURIComponent(tabId)}/notifications`,
+    auth,
+    { ...body, ...(preferences ? { preferences } : {}) },
+    false,
+  );
 }
 
 export type InboxItem = {

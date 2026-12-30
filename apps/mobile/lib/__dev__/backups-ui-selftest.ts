@@ -84,6 +84,7 @@ function fixture({
       lastPushAt: number;
       pending: boolean;
       why?: string;
+      notSentTo?: string;
       canSend?: boolean;
     }[],
     localBackupAt: 500,
@@ -840,6 +841,12 @@ async function main() {
   assert.equal(box.find("backups.syncNow"), undefined);
   box.setOffline(true);
   assert.equal(box.headline().props.places, "backups.why.refused", "internet won't help either");
+  // A refused tally is only on the page of its customer, so the words name him.
+  shopVault.notSentTo = "Ahmad";
+  box.notify();
+  await box.flush();
+  assert.equal(box.headline().props.places, 'backups.why.refusedOf{"name":"Ahmad"}');
+  delete shopVault.notSentTo;
   shopVault.canSend = true;
   box.notify();
   await box.flush();

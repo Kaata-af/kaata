@@ -486,6 +486,10 @@ export async function buildDiagnosticsReport(): Promise<string> {
     push(
       `open=${open} cached=${shared?.cached ?? 0} queued=${shared?.queued ?? 0} refused=${shared?.refused ?? 0}`,
     );
+    const refused = await db.getAllAsync<{ op: string; reason: string; c: number }>(
+      "SELECT op, reason, COUNT(*) AS c FROM tab_failed_ops GROUP BY op, reason ORDER BY op, reason",
+    );
+    for (const r of refused) push(`Refused: ${r.c} ${r.op} ${r.reason}`);
     push(
       `Remote alerts: ${(await getAppMeta("tab_push_active")) === "1" ? "registered" : "not active"}`,
     );
