@@ -8,10 +8,12 @@
 // back, and a corrected amount returned to the old one. Before 3.2.0 the
 // names and phone numbers of customers went back in the same way.
 //
-// The log still has every change. One that was stored before the creation it
-// belongs to is the trace of this. Applying the changes of that tally or
-// customer again, in their signed order, puts the row right: each field keeps
-// its newest value and a deletion is final. It changes nothing on a right row.
+// The log still has every change. A creation that was stored or applied after a
+// change of the same tally or customer is the trace of this. (A download stores
+// all its pages first and applies them at the end, so a change made meanwhile is
+// stored after the creation, but applied before it.) Applying the changes of
+// that row again, in their signed order, puts it right: each field keeps its
+// newest value and a deletion is final. It changes nothing on a right row.
 import { setAppMetaInTx, type SQLiteTx } from "../db-tx";
 import type { LedgerEvent } from "../events";
 import { applyEntryAmended, applyEntryDeleted } from "./entries";
@@ -61,7 +63,8 @@ async function applyAgain(db: SQLiteTx, vault: string, kind: typeof TALLY | type
   const undone = await db.getAllAsync<{ target_id: string }>(
     `SELECT DISTINCT m.target_id FROM event_log m
        JOIN event_log c ON c.target_id=m.target_id AND c.vault_id=m.vault_id
-         AND c.event_type='${kind.created}' AND c.rowid>m.rowid AND ${APPLIED("c")}
+         AND c.event_type='${kind.created}' AND ${APPLIED("c")}
+         AND (c.rowid>m.rowid OR c.applied_at>m.applied_at)
        ${kind.rows}
       WHERE m.vault_id=? AND m.event_type IN (${types}) AND ${APPLIED("m")}`,
     vault,

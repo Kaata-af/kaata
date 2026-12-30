@@ -166,6 +166,20 @@ async function exercise(dir: string) {
   await db.initDb({ installId });
   assert.deepEqual(await book(), right, "the next start puts the book right, and a refused deletion stays refused");
 
+  // Changes made while the book was still being read again: the creations were
+  // stored before them, but applied after them.
+  const order = all("SELECT event_id,rowid AS place,applied_at AS at FROM event_log");
+  run("UPDATE event_log SET rowid=-rowid,applied_at=applied_at+86400000 WHERE event_type IN ('entry_created','person_added')");
+  await spoil();
+  assert.equal((await book()).balance, wrong.balance);
+  await db.initDb({ installId });
+  assert.deepEqual(await book(), right, "a creation that was only applied later is found too");
+  run("UPDATE event_log SET rowid=-rowid WHERE rowid<0");
+  for (const { event_id, place, at } of order) {
+    assert.equal(one("SELECT rowid AS place FROM event_log WHERE event_id=?", event_id).place, place);
+    run("UPDATE event_log SET applied_at=? WHERE event_id=?", at, event_id);
+  }
+
   // Once is enough: later starts leave the book alone.
   run("UPDATE entries SET amount_afn=1 WHERE id=?", id.stays);
   run("UPDATE entries SET is_deleted=0,deleted_at=NULL WHERE id=?", id["deleted later"]);
