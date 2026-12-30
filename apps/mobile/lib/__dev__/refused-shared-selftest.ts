@@ -101,8 +101,9 @@ async function main() {
   const status = lib("backup-status") as typeof import("../backup-status");
   const { tIn } = lib("i18n") as typeof import("../i18n");
   const { syncTab } = lib("tabs/sync") as typeof import("../tabs/sync");
-  const { listNotSentTallies, dismissNotSentTallies } =
-    lib("tabs/not-sent") as typeof import("../tabs/not-sent");
+  const { dismissNotSentTallies } = lib("tabs/not-sent") as typeof import("../tabs/not-sent");
+  const { readCustomerDetails } =
+    lib("customer-details") as typeof import("../customer-details");
   await db.createSelfProfile("Owner", "Shop", "+93700123456", "AFN", ["AFN"]);
   tx.setLocalSelfUserIdCache((await db.getLocalSelf())!.user_id);
   const vaultId = tx.getActiveVaultIdSync();
@@ -139,6 +140,12 @@ async function main() {
   const forget = () => database.exec("DELETE FROM tab_failed_ops");
   const safety = async () => (await status.readKaataSafety(vaultId))?.kind;
   const why = async () => (await status.readBackupStatus()).vaults[0];
+  /** What the customer's page lists as not sent. It opens with this account. */
+  const onPage = async (open: string) => {
+    const links = [(await tabs.getTabLink(open, vaultId)) as TabLink];
+    const page = { scope: "page", vaultId, personId: made.id, accountId: ACCOUNT, entries: [], links };
+    return [...(await readCustomerDetails(page)).notSent!.keys()];
+  };
 
   // Not accepted by the other side yet, so counted apart.
   const pending = async () => (await db.getPerson(made.id, "AFN"))!.tab_pending_balance;
@@ -255,14 +262,31 @@ async function main() {
   const { why: reason, notSentTo, canSend } = await why();
   assert.deepEqual([reason, notSentTo, canSend], ["refused", "Ahmad", false]);
   const customer = { vaultId, relationshipId };
-  const listed = await listNotSentTallies(customer);
-  assert.ok(listed.ok && listed.value.length === 1, "and it is on that list");
+  const lost = database.prepare("SELECT id FROM tab_failed_ops").pluck().all();
+  assert.deepEqual(await onPage(tab), lost, "and it is on that list");
   for (const locale of ["en", "fa", "ps"] as const)
     assert.ok(
       tIn(locale, "backups.why.refusedOf").includes(tIn(locale, "tab.notSent").split(" · ")[0]),
       `the words name the list as it is called there: ${locale}`,
     );
+  // Also after that account was closed and the customer was invited again. The page has
+  // the new account then, and the old one only if a tally had arrived in it.
+  const again = randomUUID();
+  database.prepare("UPDATE tab_links SET closed_at=? WHERE tab_id=?").run(ms, tab);
+  database
+    .prepare(
+      `INSERT INTO tab_links(tab_id,vault_id,relationship_id,role,currency,recording_mode,
+         recording_mode_known,other_joined_at,unjoined_invitation,linked_at,last_synced_at,rev)
+       VALUES (?,?,?,'a','AFN','review',1,?,0,?,?,1)`,
+    )
+    .run(again, vaultId, relationshipId, ms + 1, ms + 1, ms + 1);
+  assert.equal((await why()).notSentTo, "Ahmad");
+  assert.deepEqual(await onPage(again), lost, "the page can show what Home counts");
+  database.prepare("DELETE FROM tab_links WHERE tab_id=?").run(again);
+  database.prepare("UPDATE tab_links SET closed_at=NULL WHERE tab_id=?").run(tab);
+
   assert.ok((await dismissNotSentTallies(customer)).ok);
+  assert.deepEqual(await onPage(tab), []);
   assert.equal(await safety(), "cloud", "deleted from the list, the line is gone");
 
   // What the list doesn't show can't keep the line up either: nobody could clear it.

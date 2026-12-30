@@ -89,8 +89,9 @@ export type KaataSafety =
 
 // Of what the server refused in shared accounts, only a new tally is on this phone
 // alone. A refused answer, correction, cancellation or closing changed nothing, and the
-// pull after it shows what the server has. The server keeps a tally over the credit limit
-// itself. Exactly what the list on the customer's page shows. `v` is the kaata.
+// pull after it shows what the server has. An attempt over the credit limit isn't waiting
+// for anything: the server keeps it for the managers, and the customer's page says that it
+// was refused. This is what that page lists as not sent. `v` is the kaata.
 const notSent = `FROM tab_links t
   JOIN tab_failed_ops f ON f.tab_id=t.tab_id AND f.vault_id=t.vault_id
   JOIN relationships r ON r.id=t.relationship_id AND r.vault_id=t.vault_id AND r.archived_at IS NULL

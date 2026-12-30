@@ -1,8 +1,8 @@
 /**
  * A tally of this account that the server refused for good, and that its author hasn't
- * deleted. `f` is tab_failed_ops, the account is the one value to bind. The list on the
- * customer's page and the line on Home both ask this: if they ever differ, the line stays
- * and nobody can clear it.
+ * deleted. `f` is tab_failed_ops, the account is the one value to bind. The customer's
+ * page (lib/customer-details.ts) and the line on Home both ask this: if they ever differ,
+ * the line stays and nobody can clear it.
  */
 export const notSentTally = `f.op='append'
     AND json_type(f.payload)='object'

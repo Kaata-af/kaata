@@ -9,6 +9,7 @@ import { getDb } from "./db-tx";
 import { resolveAccountIdCandidates } from "./effective-account";
 import { readCustomerFacts } from "./entry-facts";
 import { recordRights, type EntryFacts, type RecordRights } from "./record-view";
+import { notSentTally } from "./tabs/not-sent-sql";
 import type { TabLink } from "./tabs/types";
 import type { Entry } from "./types";
 import { readVaultAction, readVaultRole } from "./use-vault-role";
@@ -103,19 +104,18 @@ async function readPeople(
   };
 }
 
-/** Only what lib/tabs/not-sent.ts lets somebody delete, without its sign-in. */
-async function readNotSent({ vaultId, accountId, links }: DetailsRequest) {
-  if (!links.length) return new Map<string, string>();
+/** By customer and not by account on the page: one that was closed before its first
+ *  tally arrived isn't on it, and the line on Home counts what was refused there too. */
+async function readNotSent({ vaultId, personId, accountId }: DetailsRequest) {
   const rows = await (
     await getDb()
   ).getAllAsync<{ id: string; reason: string }>(
-    `SELECT id,reason FROM tab_failed_ops
-      WHERE vault_id=? AND op='append' AND tab_id IN (SELECT value FROM json_each(?))
-        AND json_extract(payload,'$._kaata_dismissed') IS NULL
-        AND COALESCE(json_extract(payload,'$._local.account_id'),
-          json_extract(payload,'$.account_id'))=?`,
+    `SELECT f.id,f.reason FROM relationships r
+       JOIN tab_links l ON l.relationship_id=r.id AND l.vault_id=r.vault_id
+       JOIN tab_failed_ops f ON f.tab_id=l.tab_id AND f.vault_id=l.vault_id
+      WHERE r.vault_id=? AND r.user_b_id=? AND ${notSentTally}`,
     vaultId,
-    JSON.stringify(links.map((link) => link.tab_id)),
+    personId,
     accountId,
   );
   return new Map(rows.map((row) => [row.id, row.reason]));
