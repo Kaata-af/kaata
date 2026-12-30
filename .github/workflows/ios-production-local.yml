@@ -37,7 +37,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-          # The matching Android build has shipped since registration.
+          # main has moved on since the source was registered.
           fetch-depth: 32
 
       - name: Set up Node
@@ -67,9 +67,9 @@ jobs:
           const source = process.env.EXPECTED_SOURCE_COMMIT;
           const { checkSource } = require('./scripts/release-source.mjs');
           const git = (...args) => execFileSync('git', args, {encoding: 'utf8'}).trim();
-          const registration = '35a5886ef99903b0bf4a7e8c87d26998000336d6';
+          const registration = 'bd9a9ba9f19606aecf667eb61581cb12745774a9';
           const registry = 'apps/mobile/scripts/release-sources.json';
-          assert.equal(source, '1473ee0cb9ef564399e6b8ca62309b1468d81d0a');
+          assert.equal(source, 'dd09d61143ecb77882ac484eb400df05cda19344');
           git('merge-base', '--is-ancestor', registration, actual);
           assert.equal(git('rev-parse', registration + '^'), source);
           assert.equal(git('diff', '--name-only', source, registration), registry);
@@ -82,13 +82,12 @@ jobs:
           const prod = eas.build.production;
           checkSource(app, source, registered);
           const current = checkSource(app, source);
-          assert.equal(current.android?.sha256, '2a62806d6dffb36e302365e973f49a0aa961f39eeac4c19bf6e8bfd7d5d894de');
           assert.equal(current.ios, undefined, 'An iOS artifact is already registered');
           fs.appendFileSync(process.env.GITHUB_ENV, 'RELEASE_SOURCE=' + source + '\n');
-          assert.equal(app.version, '3.3.6');
-          assert.equal(app.android.versionCode, 125);
+          assert.equal(app.version, '3.3.7');
+          assert.equal(app.android.versionCode, 126);
           assert.equal(app.ios.bundleIdentifier, 'af.kaata.app');
-          assert.equal(app.ios.buildNumber, '86');
+          assert.equal(app.ios.buildNumber, '87');
           const sourceModules = JSON.parse(fs.readFileSync('package.json', 'utf8')).expo.autolinking.apple.buildFromSource;
           for (const name of ['expo-video', 'expo-image-manipulator']) {
             assert.ok(sourceModules.includes(name), `Compile ${name} against this app's ExpoModulesJSI`);
@@ -113,7 +112,7 @@ jobs:
           assert.equal(prod.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID,
             '987359341353-dgceg8n94aem9pgorclo11l4nr5906i8.apps.googleusercontent.com');
           assert.equal(fs.existsSync('credentials.json'), false);
-          console.log(`Verified release source ${source}, iOS 3.3.6 (86).`);
+          console.log(`Verified release source ${source}, iOS 3.3.7 (87).`);
           NODE
           xcodebuild -version
           test "$(xcodebuild -version | head -n 1)" = 'Xcode 26.6'
@@ -166,8 +165,8 @@ jobs:
               info = plistlib.loads(z.read(infos[0]))
               root = infos[0].removesuffix('Info.plist')
               assert info['CFBundleIdentifier'] == 'af.kaata.app'
-              assert info['CFBundleShortVersionString'] == '3.3.6'
-              assert info['CFBundleVersion'] == '86'
+              assert info['CFBundleShortVersionString'] == '3.3.7'
+              assert info['CFBundleVersion'] == '87'
               assert info['ITSAppUsesNonExemptEncryption'] is False
               assert 'ITSEncryptionExportComplianceCode' not in info
               cloud = info['NSUbiquitousContainers']['iCloud.af.kaata.app']
@@ -198,13 +197,13 @@ jobs:
               'lockfileSha256': hashlib.sha256(pathlib.Path('package-lock.json').read_bytes()).hexdigest(),
           }
           (out / 'candidate-receipt.json').write_text(json.dumps(receipt, indent=2) + '\n')
-          print(json.dumps({'version': '3.3.6', 'build': '86', 'ipaBytes': len(raw), 'ipaSha256': receipt['ipaSha256'], 'requiresFinalArtifactVerification': True}))
+          print(json.dumps({'version': '3.3.7', 'build': '87', 'ipaBytes': len(raw), 'ipaSha256': receipt['ipaSha256'], 'requiresFinalArtifactVerification': True}))
           PY
 
       - name: Keep only the IPA and its non-secret identity receipt
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: kaata-ios-3.3.6-86-candidate-${{ github.run_id }}-${{ github.run_attempt }}
+          name: kaata-ios-3.3.7-87-candidate-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/kaata-ios-output/Kaata.ipa
             ${{ runner.temp }}/kaata-ios-output/candidate-receipt.json
