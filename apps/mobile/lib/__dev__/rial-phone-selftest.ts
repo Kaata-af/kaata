@@ -976,6 +976,38 @@ async function exercise() {
     assert.equal(confirmed("book_transactions").currency, "IRT");
     return;
   }
+  if (mode === "ownerChange") {
+    const api = lib("sync/rial");
+    const switched = read("switched");
+    const change = switched["/v1/sync/pull"].events.find((e: any) => e.event_type === "rial_toman_switched").payload;
+    const prior = phone.server;
+    let first = "";
+    phone.server = async (method, path, init) => {
+      if (path !== "/v1/sync/rial-toman") return prior(method, path, init);
+      assert.equal(method, "POST");
+      const body = String(init.body);
+      const event = JSON.parse(body);
+      assert.deepEqual(event.payload, change);
+      assert.ok(lib("event-sig").verifyEventSignature({
+        ...event, vault_id: v, device_id: installId, payload_schema: event.schema_version,
+        hlc: { pms: event.hlc.physical_ms, l: event.hlc.logical, did: installId },
+      }, event.event_sig_b64, event.signer_device_pubkey).valid);
+      if (!first) {
+        first = body;
+        throw new TypeError("lost reply");
+      }
+      assert.equal(body, first);
+      page = switched;
+      return { version: switched.web.rial_version };
+    };
+    const preview = { version: 0, blocks: [], change, phones: [{ status: "unused" }] };
+    await assert.rejects(api.saveChange(session, v, preview), /lost reply/);
+    assert.ok((await api.pendingChange(session, v)).path.endsWith("&unused=1"));
+    await api.saveChange(session, v, null);
+    assert.equal(await api.pendingChange(session, v), null);
+    assert.equal(current(), "IRT");
+    return;
+  }
   if (mode === "behind") {
     sql.exec(
       "UPDATE sync_state SET last_pulled_server_seq=1; DELETE FROM entries WHERE is_deleted=0",
@@ -1076,7 +1108,15 @@ async function exercise() {
             one("SELECT count(*) n FROM entries WHERE currency='IRR' AND is_deleted=0").n,
             1,
           );
-        } else await assert.rejects(form(), /book_changed/);
+        } else {
+          await assert.rejects(form(), /book_changed/);
+          await lib("vault-router").changeVaultCurrencySettings(v, {
+            defaultCurrency: "IRT", enabledCurrencies: ["IRT", "IRR"],
+          }, { session });
+          assert.ok((await lib("currency").getEnabledCurrencies(v)).includes("IRR"));
+          await form();
+          assert.equal(one("SELECT amount_afn FROM entries WHERE currency='IRR' AND is_deleted=0").amount_afn, 125);
+        }
         return;
       }
     }
@@ -1098,6 +1138,7 @@ function suite() {
       ...(released
         ? []
         : [
+            "ownerChange",
             "refusedEdit",
             "refusedMove",
             "newCustomer",

@@ -1,14 +1,12 @@
 # Change a kaata between Rial and Toman
 
-**Website first.** 10 Iranian Rial (IRR) = 1 Toman (IRT), always. No exchange rate or fee. The owner previews the whole change and confirms once.
+**Owner’s choice.** 10 Iranian Rial (IRR) = 1 Toman (IRT), always. No exchange rate or fee. The owner previews the whole change and confirms once.
 
 Current code references use `B` = `apps/backend/internal`, `S` = `B/sync`, `M` = `apps/mobile/lib`, `W` = `apps/web/src/lib`.
 
 ## One change, one history
 
 Append **one event signed by the owner's device** with direction, request ID, book version and reviewed server sequence and revisions. Never rewrite signed events. Readers convert the winning amounts at that boundary once, including snapshot-only rows. Preserve original units and field clocks for replay. Later writes carry the new version, even when backdated. (`M/projection/index.ts`, `S/project.go`, `S/snapshot.go`)
-
-A batch of ordinary `entry_amended` corrections can partly succeed, cannot edit locked history and misses separate records such as bills. Opening another kaata carries net balances but separates customers from their history, permissions and cash book. (`S/service.go`, `W/web-projection.ts`, `S/book_transactions.go`)
 
 ## What changes
 
@@ -39,7 +37,7 @@ Before saving, independently recompute current and proposed totals in Rial hundr
 
 ## Phones
 
-Only the owner starts a change in currency settings. Both units remain available in the pickers. Adding Rial again allows new Rial tallies and another conversion.
+Only the owner starts a change in currency settings on the web or a registered Android phone. Both units remain available in the pickers. Adding Rial again allows new Rial tallies and another conversion. The phone syncs before review and keeps its signed request until the receipt and snapshot are durable.
 
 - Active iPhones block until tested. Android needs 3.3.3 or later and an authenticated pull within 15 minutes at the reviewed sequence with nothing pending. Limited seats report the filtered ledger’s internal sequence. Readiness failures never stop a pull.
 - Browsers do not count. The owner sees only blockers and a note for signed-out or unused phones (90 days). Confirmation includes that acknowledgment and rechecks the device list and statuses under lock.
