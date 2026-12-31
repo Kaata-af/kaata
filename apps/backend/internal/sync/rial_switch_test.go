@@ -496,6 +496,13 @@ func TestRialAddedAgain(t *testing.T) {
 	}
 	change := func(from, want string, undo bool) {
 		t.Helper()
+		var cursor int64
+		if err := f.pool.QueryRow(ctx, "SELECT MAX(server_seq) FROM events WHERE vault_id=$1", v).Scan(&cursor); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.svc.observeRialPhone(ctx, v, f.accountID, f.deviceID, cursor, false); err != nil {
+			t.Fatal(err)
+		}
 		result, err := f.svc.rialSwitch(ctx, v, f.accountID, f.deviceID, from, undo, 270, nil)
 		if err != nil {
 			t.Fatal(err)
@@ -520,6 +527,10 @@ func TestRialAddedAgain(t *testing.T) {
 	settings.EventType, settings.TargetID = EventVaultSettingSet, &v
 	settings.Payload = json.RawMessage(`{"key":"enabled_currencies","value":"[\"IRT\",\"IRR\"]"}`)
 	requireAccepted(t, f.push(t, f.signed(t, settings, f.key)), 1)
+	// The next tally and switch come from an active Android install.
+	if _, err := f.pool.Exec(ctx, "UPDATE installs SET platform='android',app_version=$2 WHERE install_id=$1", f.deviceID, minimumRialPhone); err != nil {
+		t.Fatal(err)
+	}
 	post()
 	change("IRR", "5000", false)
 	change("IRT", "5000", true)
