@@ -314,10 +314,10 @@ export function Privacy() {
 
         <Section title="Contacts">
           <p>
-            With your permission, Kaata can read your phone’s contacts so you can add a customer by
-            picking them instead of typing, and can save a customer you add back into your phone
-            book. Contact access is only used for these features; your contact list is not uploaded
-            to our servers.
+            With your permission, Kaata can read your phone’s contacts so you can add a customer, or
+            choose who pays your debts after you die, by picking them instead of typing. It can also
+            save a customer you add back into your phone book. Contact access is only used for these
+            features; your contact list is not uploaded to our servers.
           </p>
         </Section>
 
