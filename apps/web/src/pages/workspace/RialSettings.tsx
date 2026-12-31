@@ -117,7 +117,7 @@ export function RialSettings({ ledger, online, refresh }: {
   const [reload, setReload] = useState(0);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
-    if (!from) return;
+    if (!from || busy) return;
     const abort = new AbortController();
     setReview("loading");
     try {
