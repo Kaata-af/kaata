@@ -5,15 +5,9 @@ import { outboxItems } from "./web-outbox";
 import { forgetLedgerCopy } from "./web-copies";
 
 export type RialPreview = {
-  phones?: { name: string; model?: string; version: string; last_sync: string | null;
-    status: "update" | "sync" | "ready" | "unused" | "before_switch" | "signed_out" }[];
-  phones_enabled?: boolean;
-  phones_closed?: boolean;
-  minimum_phone?: string;
+  phones?: { name: string; model?: string;
+    status: "iphone" | "update" | "sync" | "ready" | "unused" | "before_switch" | "signed_out" }[];
   version: number;
-  entries: number;
-  customers: number;
-  records: number;
   before: Record<string, string>;
   after: Record<string, string>;
   blocks: { id: string; reason: string }[];
@@ -45,25 +39,33 @@ export function hasUnsent(book: WebLedger) {
   return hasPendingWebWrite() || outboxItems().some(i => i.vault === book.vault_id && i.state !== "sent");
 }
 
-export async function reviewRial(book: WebLedger, from: string, undo: boolean, signal: AbortSignal) {
-  await prepareRialReview(book);
-  return webRequest<RialPreview>(route(book, from, undo), { signal });
+export function unusedPhones(preview: RialPreview) {
+  return preview.phones?.some(p => p.status === "unused" || p.status === "signed_out");
 }
 
-export async function saveRial(book: WebLedger, preview: RialPreview | null, unused = false) {
+export async function reviewRial(book: WebLedger, from: string, signal: AbortSignal) {
+  await prepareRialReview(book);
+  const get = (undo: boolean) => webRequest<RialPreview>(route(book, from, undo), { signal });
+  const preview = await get(false);
+  if (!preview.can_undo) return preview;
+  const undo = await get(true);
+  if (undo.version !== preview.version || undo.change.from !== from) throw new Error("review");
+  return undo;
+}
+
+export async function saveRial(book: WebLedger, preview: RialPreview | null) {
   const session = getWebSession();
   if (!session || book.role !== "owner") throw new Error("owner");
   const storageKey = key(book);
   let attempt = pendingSwitch(book);
   if (!attempt) {
-    if (!preview || preview.blocks.length || hasUnsent(book) ||
-        (!unused && preview.phones?.some(phone => phone.status === "unused"))) throw new Error("review");
+    if (!preview || preview.blocks.length || hasUnsent(book)) throw new Error("review");
     const fresh = await getWebLedger(book.vault_id);
     if ((fresh.rial_version ?? 0) !== preview.version) throw new Error("review");
     const signed = await signWebOperation(session, fresh, "vault.settings", () => [{
       eventID: crypto.randomUUID(), type: "rial_toman_switched", target: book.vault_id, payload: preview.change,
     }]);
-    attempt = { event: signed.events[0], path: route(book, preview.change.from, !!preview.change.undo) + (unused ? "&unused=1" : "") };
+    attempt = { event: signed.events[0], path: route(book, preview.change.from, !!preview.change.undo) + (unusedPhones(preview) ? "&unused=1" : "") };
     writeWebBrowserValue(storageKey, JSON.stringify(attempt));
   }
   try {

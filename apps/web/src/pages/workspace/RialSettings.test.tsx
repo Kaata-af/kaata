@@ -17,47 +17,45 @@ test("a converted kaata keeps both units in the default and enabled pickers", ()
     <RialSettings ledger={book} online refresh={async () => {}} />
     <CurrencySettings ledger={book} inline onSaved={async () => {}} />
   </I18nProvider>);
-  assert.match(ui, /Preview changes/);
+  assert.match(ui, /Change back to Rial/);
   assert.match(ui, />IRT</);
   assert.equal(ui.match(/>IRR</g)?.length, 2);
 });
 
-test("preview isolates English money in all languages and warns before confirmation", () => {
+test("only owners see the change, with both directions when Rial is added again", () => {
+  const card = (changes: Partial<WebLedger>) => renderToStaticMarkup(<I18nProvider>
+    <RialSettings ledger={{...book, ...changes}} online refresh={async () => {}} />
+  </I18nProvider>);
+  assert.equal(card({role: "editor"}), "");
+  const both = card({enabled_currencies: ["IRT", "IRR"]});
+  assert.match(both, /Change back to Rial.*Change to Toman/);
+  const first = card({rial_version: 0, enabled_currencies: ["IRR"]});
+  assert.equal(first.match(/<button/g)?.length, 1);
+  assert.match(first, /Change to Toman/);
+});
+
+test("show both exact sums and only the phones that need attention", () => {
   const preview = {
-    version: 0, entries: 312, customers: 48, records: 0, blocks: [], can_undo: false, names: null,
-    before: { collect: "4500000010" }, after: {}, change: { from: "IRR" as const, token: "test" },
+    version: 0, blocks: [], can_undo: false, names: null,
+    before: { collect: "4500000010", pay: "480000" }, after: {}, change: { from: "IRR" as const, token: "test" },
   };
   for (const lang of ["fa", "ps", "en"] as const) {
-    const render = (count: number) => renderToStaticMarkup(<RialPreviewDetails
-      lang={lang} preview={preview} vault="book" undo={false}
-      blocks={Array.from({ length: count }, (_, i) => ({ id: "entry-" + i, reason: "fraction" }))} />);
-    const ui = render(0);
-    assert.match(ui, /<strong dir="ltr"><bdi dir="ltr">45,000,000\.1 /);
-    assert.match(ui, /<bdi dir="ltr">4,500,000\.01 /);
-    assert.ok(ui.includes(({en:"only on the web",fa:"فقط در وب",ps:"یوازې په وېب"})[lang]));
-    const closed = renderToStaticMarkup(<RialPreviewDetails lang={lang} vault="book" undo={false}
-      preview={{...preview, phones_closed:true, phones:[{name:"Hidden",version:"3.3.2",status:"update",last_sync:null}]}}
-      blocks={[{id:"book",reason:"phone"}]} />);
-    assert.match(closed,/role="status"/);
-    assert.doesNotMatch(closed,/Hidden|3\.3\.|role="alert"/);
-    const phones = renderToStaticMarkup(<RialPreviewDetails lang={lang} vault="book" undo={false}
-      preview={{...preview, minimum_phone:"3.3.3", phones_enabled:true, phones:[
-        {name:"Owner",model:"Android",version:"3.3.1",status:"update",last_sync:"2026-12-01T10:00:00Z"},
-        {name:"Editor",model:"iOS",version:"3.3.3",status:"sync",last_sync:null},
-        {name:"Former",model:"Android",version:"3.3.2",status:"signed_out",last_sync:null},
-        {name:"Held",model:"Android",version:"3.3.3",status:"before_switch",last_sync:null},
+    const ui = renderToStaticMarkup(<RialPreviewDetails lang={lang} preview={preview} vault="book" blocks={[]} />);
+    assert.match(ui, /<bdi dir="ltr"><strong>45,000,000\.1<.*4,500,000\.01<.*4,800<.*480</);
+    assert.doesNotMatch(ui, /<ul|role="alert"/);
+    const phones = renderToStaticMarkup(<RialPreviewDetails lang={lang} vault="book"
+      preview={{...preview, phones:[
+        {name:"First",model:"A14",status:"update"}, {name:"Second",status:"sync"}, {name:"Third",status:"iphone"},
+        {name:"Hidden",status:"signed_out"}, {name:"Hidden",status:"unused"},
+        {name:"Hidden",status:"before_switch"}, {name:"Hidden",status:"ready"},
       ]}} blocks={[{id:"book",reason:"phone"}]} />);
-    assert.match(phones,/Owner.*Android.*3\.3\.1.*2026.*3\.3\.3.*Editor.*iOS/);
-    assert.ok(phones.includes(({en:"Signed out",fa:"از حساب خارج شده",ps:"له حسابه وتلی"})[lang]));
-    assert.ok(phones.includes(({en:"Still using the previous currency.",fa:"تلفون هنوز واحد قبلی را دارد.",ps:"موبایل لا پخوانی واحد کاروي."})[lang]));
-    if (lang === "ps") {
-      assert.match(phones, /کاټه/);
-      assert.doesNotMatch(phones, /کاتا|کاټا|کاته/);
-    } else assert.doesNotMatch(phones, /کاته|کاټه|کاټې/);
-    const blocked = render(27);
-    assert.equal(blocked.match(/<li>/g)?.length, 20);
-    assert.ok(!blocked.includes("entry-20"));
-    assert.ok(blocked.includes("<p>" + (7).toLocaleString("en-US") + " "));
+    assert.match(phones,/First.*A14.*Second.*Third/);
+    assert.doesNotMatch(phones,/Hidden/);
+    assert.equal(phones.match(/<li>/g)?.length, 3);
+    assert.ok(phones.includes(({en:"don’t count",fa:"در نظر نمی‌گیریم",ps:"نه حسابوو"})[lang]));
+    const blocked = renderToStaticMarkup(<RialPreviewDetails lang={lang} vault="book" preview={preview}
+      blocks={Array.from({ length: 27 }, (_, i) => ({ id: "entry-" + i, reason: "fraction" }))} />);
+    assert.ok(!blocked.includes("entry-20") && blocked.includes("<li>7 "));
   }
 });
 

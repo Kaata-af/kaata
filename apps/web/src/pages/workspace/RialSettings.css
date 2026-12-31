@@ -1,14 +1,11 @@
-.rial-settings .rial-total {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: .25rem 1rem;
-  justify-content: space-between;
-  padding: .75rem 1rem;
-  border-radius: .75rem;
-  font-variant-numeric: tabular-nums;
-}
-.rial-settings .rial-total.collect { background: var(--collect-surface); color: var(--collect-text); }
-.rial-settings .rial-total.pay { background: var(--pay-surface); color: var(--pay-text); }
-.rial-settings ul { padding-inline-start: 1.25rem; overflow-wrap: anywhere; line-height: 1.8; }
-.rial-settings .settings-card-footer { flex-wrap: wrap; }
+.rial-total, .rial-total > span { display: flex; align-items: center; gap: 6px; }
+.rial-total { flex-wrap: wrap; justify-content: space-between; padding: 12px; border-radius: 12px; }
+.rial-total.collect { background: var(--collect-surface); color: var(--collect-text); }
+.rial-total.pay { background: var(--pay-surface); color: var(--pay-text); }
+.rial-total svg { width: 16px; height: 16px; }
+.rial-total bdi { display: inline-block; white-space: nowrap; }
+.rial-total strong { font: 600 0.875rem "JetBrains Mono", monospace; }
+.rial-total small { font-size: 0.8125rem; color: var(--neutral-600); }
+.rial-settings ul { overflow-wrap: anywhere; line-height: 1.8; }
+.rial-settings .workspace-button { flex: 1 1 0; min-height: 52px; border-radius: 16px; }
+.rial-settings .workspace-button:only-child { flex: 0 1 auto; }
