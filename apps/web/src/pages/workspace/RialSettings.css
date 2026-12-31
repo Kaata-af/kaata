@@ -7,5 +7,5 @@
 .rial-total strong { font: 600 0.875rem "JetBrains Mono", monospace; }
 .rial-total small { font-size: 0.8125rem; color: var(--neutral-600); }
 .rial-settings ul { overflow-wrap: anywhere; line-height: 1.8; }
-.rial-settings .workspace-button { flex: 1 1 0; min-height: 52px; border-radius: 16px; }
+.rial-settings .settings-card-footer .workspace-button { flex: 1 1 0; min-height: 52px; border-radius: 16px; }
 .rial-settings .workspace-button:only-child { flex: 0 1 auto; }
