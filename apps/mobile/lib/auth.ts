@@ -15,6 +15,7 @@ import {
   setAppMetaInTx,
 } from "./db-tx";
 import { resetAllLocalData } from "./db";
+import { debtsAfterKey } from "./debts-after-model";
 import { resolveAccountIdCandidates } from "./effective-account";
 import { appendAccountBound } from "./event-log";
 import {
@@ -2797,7 +2798,20 @@ async function postSignInHousekeeping(args: {
   // The old code wrote it ONLY inside the vault-bound transaction below, which a
   // no-vault onboarding sign-in never reaches. account_id is valid regardless of
   // whether a local vault exists yet. [bug fix 2026-06-23]
-  await setAppMetaInTx(db, "account_id", accountId);
+  if (priorAccountId) await setAppMetaInTx(db, "account_id", accountId);
+  else {
+    // Who pays the owner's debts, written before the first sign-in, belongs to this
+    // account. One statement, so it is bound with that row or not at all.
+    await db.runAsync(
+      `INSERT INTO app_meta(key,value) SELECT 'account_id',?
+         UNION ALL SELECT ?,value FROM app_meta WHERE key=?
+       ON CONFLICT(key) DO UPDATE SET value=excluded.value`,
+      accountId, debtsAfterKey(accountId), debtsAfterKey(null),
+    );
+    // What stays behind is invisible: the phone has an account from here on.
+    await db.runAsync("DELETE FROM app_meta WHERE key=?", debtsAfterKey(null)).catch(() => {});
+  }
+  void import("./debts-after-store").then((m) => m.debtsAfterChanged()).catch(() => {});
   // The account's canonical kaata as the server sees it (its oldest owned one).
   // A fresh install restores every kaata in the listing, newest first, and
   // recoverAllVaults opens this one rather than whichever came back first: a

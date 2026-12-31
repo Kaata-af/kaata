@@ -42,6 +42,13 @@ const ratesParts: Record<string, () => unknown> = {
   "metal-weight": () => require("../metal-weight"),
   "currency-catalog": () => require("../currency-catalog"),
   currency: () => ({ getCurrencyLabel: (code: string) => code }),
+  // Nobody is named for the owner's debts. How that works is debts-after-me-selftest.ts.
+  "debts-after-copy": () => require("../debts-after-copy"),
+  "debts-after-store": () => ({
+    useDebtsAfter: () => ({ value: { name: "" } }),
+    debtsAfterScope: () => "local",
+    currentDebtsAfter: () => ({ name: "" }),
+  }),
 };
 export const mockRates = (name: string) => ratesParts[name.split("/").at(-1)!]?.();
 // The number of a customer: real words and real labels, and no number in the form. How

@@ -319,7 +319,7 @@ function settingsVisibilityWiring() {
     "../lib/direction": { useIsRTL: () => false, rowDir: () => ({}), textDir: () => ({}) },
     "../lib/fonts": { fonts: {} },
     "../constants/env": { SOLO_STORE_MODE: true },
-    "../lib/i18n": { t: (key: string) => key },
+    "../lib/i18n": { t: (key: string) => key, getLocale: () => "en" },
     "../lib/kaata-use": require("../kaata-use"),
     "../lib/use-vault-summary": {
       useMembersCount: (...args: unknown[]) => {

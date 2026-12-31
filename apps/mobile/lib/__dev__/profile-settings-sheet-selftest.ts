@@ -145,7 +145,7 @@ function fixture({ rtl = false, signedIn = true, solo = false, manageable = true
       },
       "../lib/fonts": { fonts: {} },
       "../constants/env": { SOLO_STORE_MODE: solo },
-      "../lib/i18n": { t: (key: string) => key },
+      "../lib/i18n": { t: (key: string) => key, getLocale: () => "en" },
       "../lib/kaata-use": require("../kaata-use"),
       "../lib/use-vault-summary": { useMembersCount: () => 2 },
       "./GoldIcon": { GoldIcon: "GoldIcon" },
@@ -272,13 +272,15 @@ for (const rtl of [false, true])
         )!;
         const backups = form.row("backups.title");
         const usage = form.row("kaataUse.setting");
-        assert.deepEqual(group.props.children, [usage, notification, backups]);
+        const debts = form.row("Debts after me");
+        assert.deepEqual(group.props.children, [usage, notification, backups, debts]);
+        assert.equal(debts.props.hint, "Choose a person", "nobody is named yet");
         assert.equal(usage.props.trailing, "kaataUse.personal");
         assert.equal(usage.props.isRTL, rtl);
         assert.equal(usage.props.accessibilityLabel, "kaataUse.setting, kaataUse.personal");
         assert.equal(usage.props.accessibilityHint, "kaataUse.description");
         assert.equal(notification.props.isLast, undefined);
-        assert.equal(backups.props.isLast, true);
+        assert.equal(debts.props.isLast, true);
         assert.ok(flattenStyle(group.props.style).borderRadius >= 12);
         assert.ok(flattenStyle(scroll.props.contentContainerStyle).gap >= 12);
         assert.equal(!!form.shortcut("peopleQr.myCode"), signedIn, "QR access requires sign-in");
@@ -401,6 +403,7 @@ for (const [label, expected] of [
   ["Kaata 1", "vault-1"],
   ["notificationSettings.title", "/notification-settings"],
   ["backups.title", "/backups"],
+  ["Debts after me", "/debts-after-me"],
 ] as const) {
   const form = fixture();
   const action = form.row(label);

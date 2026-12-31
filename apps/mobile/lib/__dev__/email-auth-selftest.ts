@@ -322,6 +322,9 @@ const authMocks = {
       fixture.exec(LEDGER);
     },
   },
+  // What a guest wrote is debts-after-me-selftest.ts.
+  "./debts-after-model": require("../debts-after-model"),
+  "./debts-after-store": { debtsAfterChanged() {} },
   "./sign-in-destination": require("../sign-in-destination"),
   "./effective-account": {
     resolveAccountIdCandidates: async (id: string | null) => [

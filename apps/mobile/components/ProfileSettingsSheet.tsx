@@ -13,6 +13,8 @@ import {
   SETTINGS_ROW_PADDING_X,
 } from "../lib/design-tokens";
 import { getCurrencySymbol } from "../lib/currency";
+import { debtsAfterCopy } from "../lib/debts-after-copy";
+import { useDebtsAfter } from "../lib/debts-after-store";
 import { rowDir, textDir, useIsRTL } from "../lib/direction";
 import { fonts } from "../lib/fonts";
 import { goldCheckoutRoute } from "../lib/gold-checkout-intent";
@@ -99,7 +101,8 @@ export type ProfileSettingsProps = {
       | "/dev/btc-test"
       | "/notification-settings"
       | "/rates"
-      | "/backups",
+      | "/backups"
+      | "/debts-after-me",
   ) => void;
 };
 
@@ -182,6 +185,7 @@ export function ProfileSettingsSheet(props: ProfileSettingsProps & { header: Rea
 
   const membersCount = useMembersCount(props.activeVaultId, active);
   const { on: ratesOn } = useRates();
+  const payer = useDebtsAfter().value.name;
   const activeVaults = useMemo(() => props.vaults.filter((v) => !v.archived), [props.vaults]);
   const activeVault = activeVaults.find((v) => v.id === props.activeVaultId);
   const archivedCount = props.archivedCount ?? 0;
@@ -196,6 +200,7 @@ export function ProfileSettingsSheet(props: ProfileSettingsProps & { header: Rea
   const membership = proCopy();
   const gold = !!user && pro.active && pro.account === props.activeAccountId;
   const useTitle = t("kaataUse.setting");
+  const after = debtsAfterCopy[getLocale()];
   const useLabel = t(`kaataUse.${props.useCase}`);
 
   function shortcut(
@@ -319,6 +324,15 @@ export function ProfileSettingsSheet(props: ProfileSettingsProps & { header: Rea
           hint={t("backups.menuHint")}
           hintLines={2}
           onPress={chained(() => navigate("/backups"))}
+          isRTL={isRTL}
+        />
+        <NavRow
+          icon="person-outline"
+          label={after.title}
+          labelLines={2}
+          hint={payer || after.invite}
+          hintLines={2}
+          onPress={chained(() => navigate("/debts-after-me"))}
           isRTL={isRTL}
           isLast
         />

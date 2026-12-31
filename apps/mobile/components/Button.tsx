@@ -108,6 +108,8 @@ export function Button(props: {
   icon?: ComponentProps<typeof Ionicons>["name"];
   /** Stretch to the container's width. Hero CTAs usually want this. */
   fullWidth?: boolean;
+  /** As tall as the button beside it, when that one needs two lines. */
+  fullHeight?: boolean;
   /** Announced instead of `label` when the visible text is terse ("×", "Go"). */
   accessibilityLabel?: string;
   /**
@@ -154,6 +156,7 @@ export function Button(props: {
         size === "hero" && styles.hero,
         size === "pill" && styles.pill,
         fullWidth && styles.fullWidth,
+        props.fullHeight && styles.fullHeight,
         { backgroundColor, borderColor },
         lifted && lift,
         pressed && { opacity: 0.85 },
@@ -223,6 +226,7 @@ const styles = StyleSheet.create({
     minWidth: 84,
   },
   fullWidth: { alignSelf: "stretch" },
+  fullHeight: { flexGrow: 1 },
   // Row, but NOT via rowDir(): a leading icon on a button is decoration bound
   // to the label, not a layout that should flip with script. The whole
   // icon+label group is centred, so it reads correctly in both directions.

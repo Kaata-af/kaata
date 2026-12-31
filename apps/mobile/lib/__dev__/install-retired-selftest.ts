@@ -263,6 +263,8 @@ const auth = load<Auth>("../auth", {
     },
   },
   "./effective-account": {},
+  "./debts-after-model": require("../debts-after-model"),
+  "./debts-after-store": { debtsAfterChanged() {} },
   "./sign-in-destination": require("../sign-in-destination"),
   "./event-log": {},
   "./phone": {},

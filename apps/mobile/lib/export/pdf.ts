@@ -417,6 +417,11 @@ async function printToTarget(html: string, fileName: string, paper?: PrintPaper)
   return printed;
 }
 
+/** A page that brings its own HTML, on the same paper as every other export. */
+export function renderHtmlPdf(html: string, fileName: string): Promise<File> {
+  return printToTarget(html, fileName);
+}
+
 type BillDocument = {
   locale: LocaleCode;
   shop: string;

@@ -28,6 +28,7 @@ import { usePrimary } from "../../lib/primary-theme";
 import { currencyNeedsPrecisionHint, getCurrencyLabel } from "../../lib/currency";
 import { useInitialCurrencies } from "../../lib/use-initial-currencies";
 import { createSelfProfile, getAppMeta, setAppMeta } from "../../lib/db";
+import { currentDebtsAfter, debtsAfterScope } from "../../lib/debts-after-store";
 import { bidiIsolate, rowDir, textDir, useIsRTL } from "../../lib/direction";
 import { EventSigningUnavailableError } from "../../lib/event-log";
 import { t } from "../../lib/i18n";
@@ -210,11 +211,15 @@ export default function OnboardingKaataScreen() {
       await setAppMeta("onboarding_pending_email", "");
       await setAppMeta("onboarding_pending_phone", "");
       if (!mounted.current) return;
-      // Confirm the kaata that was created. onboarding_step is already 'done', so a
-      // force-quit on the success screen just lands home on relaunch.
+      // One question, unless it is answered or it is not certain whose phone this is, then
+      // the confirmation of the kaata that was created. onboarding_step is already 'done',
+      // so a force-quit on either of them just lands home on relaunch.
       Keyboard.dismiss();
       router.replace({
-        pathname: "/onboarding/success",
+        pathname:
+          debtsAfterScope() === null || currentDebtsAfter().name
+            ? "/onboarding/success"
+            : "/onboarding/debts",
         params: { name: kaataName },
       });
     } catch (err) {

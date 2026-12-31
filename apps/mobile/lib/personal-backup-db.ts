@@ -157,6 +157,9 @@ const TARGET_META = [
   "mesh_server_pubkey_rotation",
   "mesh_server_pubkey_pinned_at_ms",
 ];
+// Who pays the owner's debts never leaves the phone. A restore keeps what is here.
+const phoneOnly = (values: Meta) =>
+  [...values].filter(([key]) => key.startsWith("debts_after_me:")).sort();
 const CLEAR_TABLES = [
   // Device/account-bound upload requests are never portable. This includes
   // blocked uploads and uncertain sends. secure_delete and VACUUM also remove
@@ -1408,6 +1411,7 @@ async function sanitize(db: DB, target?: Meta): Promise<void> {
       const value = target.get(key);
       if (value !== undefined) await setMeta(db, key, value);
     }
+    for (const [key, value] of phoneOnly(target)) await setMeta(db, key, value);
     await setMeta(db, "device_key_reregister_pending", "1");
     await setMeta(db, "device_key_rebind_pending", "1");
     // Never import a source phone's cursor or checkpoint. Recheck each book
@@ -1821,6 +1825,8 @@ export async function finishPendingPersonalBackupRestore(): Promise<boolean> {
         try {
           matchSession(await meta(live!), session, receipt.accountId);
           await assertEmpty(live!);
+          const [here, staged] = [phoneOnly(await meta(live!)), phoneOnly(await meta(candidate!))];
+          if (JSON.stringify(here) !== JSON.stringify(staged)) fail("sessionChanged");
           await live!.execAsync("COMMIT;PRAGMA wal_checkpoint(TRUNCATE);");
         } catch (error) {
           try {

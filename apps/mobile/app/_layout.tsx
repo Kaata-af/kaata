@@ -1037,6 +1037,9 @@ function RootLayoutContent() {
                   {/* Completion ceremony after the kaata step. Pure celebration —
                   onboarding_step is already 'done' when it mounts, so a
                   force-quit here just lands home on relaunch. */}
+                  {/* Who pays my debts after me. One question, asked once, between the
+                  first kaata and its confirmation. */}
+                  <Stack.Screen name="onboarding/debts" options={{ gestureEnabled: false }} />
                   <Stack.Screen name="onboarding/success" options={{ gestureEnabled: false }} />
                   <Stack.Screen name="onboarding/index" />
                   <Stack.Screen
@@ -1113,6 +1116,7 @@ function RootLayoutContent() {
                   from the same ProfileSettingsSheet. */}
                   <Stack.Screen name="restore" />
                   <Stack.Screen name="backups" />
+                  <Stack.Screen name="debts-after-me" />
                   {/* Phase 5.2: "Add a Kaata" — creates an additional vault local-
                   first. Registered as a regular card push (no presentation
                   override) to match every other vault/* screen (settings,

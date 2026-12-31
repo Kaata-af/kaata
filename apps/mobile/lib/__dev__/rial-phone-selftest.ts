@@ -588,6 +588,38 @@ async function exercise() {
     assert.deepEqual(value(), { amount_afn: 13, currency: "IRT" });
     return;
   }
+  if (mode === "debtsAfter") {
+    // What the owner owes, for the page "Debts after me": the same as "I owe" on Home,
+    // before the kaata went from Rial to Toman and after it.
+    const owed = async (expected: Record<string, number>) => {
+      const code = lib("currency").getCurrentCurrencyCode();
+      const people = await lib("db").listAllPeopleForSearch(v, code, { allCurrencies: true });
+      const home = lib("multi-currency-view").currencyBalances(people, code);
+      const { debts, waiting } = await lib("debts-after-list").readMyDebts();
+      assert.equal(waiting, false);
+      const page = lib("debts-after-model").debtTotals(debts);
+      const seen = (rows: any[], of: (row: any) => number) =>
+        Object.fromEntries(rows.filter((row) => of(row)).map((row) => [row.currency, of(row)]));
+      assert.deepEqual(seen(page, (row) => row.minor / 100), expected);
+      assert.deepEqual(seen(home, (row) => row.pay), expected);
+    };
+    await lib("db").createPerson("Supplier", null, null);
+    const id = one("SELECT id FROM users WHERE display_name='Supplier'").id;
+    const owe = (amount: number, currency: string) =>
+      lib("db").createEntryDetailed(id, "payment", amount, null, { session, vaultId: v, currency });
+    await owe(1250, "IRR");
+    await owed({ IRR: 1250 });
+    page = read("switched");
+    await pull();
+    const { waiting } = await review.readRialReview(v);
+    // The tally waits for the owner's answer and is in no balance until then.
+    assert.equal((await lib("debts-after-list").readMyDebts()).waiting, true);
+    await review.postRialReview(v, waiting);
+    await owed({ IRT: 125 });
+    await owe(30, "IRT");
+    await owed({ IRT: 155 });
+    return;
+  }
   if (mode === "newCustomer") {
     await lib("db").createPerson("New", null, null);
     const id = one("SELECT id FROM users WHERE display_name='New'").id;
@@ -1142,6 +1174,7 @@ function suite() {
             "refusedEdit",
             "refusedMove",
             "newCustomer",
+            "debtsAfter",
             "cashCount",
             "other",
             "mixed",

@@ -612,7 +612,7 @@ async function main() {
     assert.deepEqual(valid.accountPhones, [validPhone]);
     assert.equal(valid.meta.get("onboarding_step"), "done");
     assert.deepEqual(valid.routes, [
-      { pathname: "/onboarding/success", params: { name: "Resumed shop" } },
+      { pathname: "/onboarding/debts", params: { name: "Resumed shop" } },
     ]);
     valid.hooks.unmount();
   }
@@ -698,7 +698,7 @@ async function main() {
       "the saved name replaces any hidden draft and keeps the invitation currencies",
     );
     assert.deepEqual(personal.routes, [
-      { pathname: "/onboarding/success", params: { name: fullName } },
+      { pathname: "/onboarding/debts", params: { name: fullName } },
     ]);
     assert.equal(personal.meta.get("pending_tab_token"), "g_shared");
     assert.equal(personal.meta.get("onboarding_step"), "done");
@@ -933,7 +933,7 @@ async function main() {
   committing.resolve();
   await created;
   assert.deepEqual(saved.routes, [
-    { pathname: "/onboarding/success", params: { name: "Family kaata" } },
+    { pathname: "/onboarding/debts", params: { name: "Family kaata" } },
   ]);
   assert.equal(saved.meta.get("onboarding_step"), "done");
 

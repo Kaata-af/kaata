@@ -236,6 +236,8 @@ function settingsSignIn() {
   const sheetMocks: Record<string, any> = {
     ...mocks,
     "../lib/exchange-rates-store": { useRates: () => ({ on: ratesOn }) },
+    "../lib/debts-after-copy": require("../debts-after-copy"),
+    "../lib/debts-after-store": { useDebtsAfter: () => ({ value: { name: "" } }) },
     "../lib/rates-copy": require("../rates-copy"),
     "./SheetBackdrop": { SheetBackdrop: "SheetBackdrop" },
     "./SheetHandle": { SheetHandle: "SheetHandle" },
