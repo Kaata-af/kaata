@@ -46,7 +46,7 @@ function defaultAction(tree: any, code: string) {
     .find((child: any) => child?.props?.accessibilityRole === "button");
 }
 
-function fixture() {
+function fixture(rialVersion: string | null = null) {
   let exportFailure: Error | null = null;
   const store = new Database(":memory:");
   store.exec(`CREATE TABLE vaults(id TEXT PRIMARY KEY,name TEXT,currency TEXT,legacy_currency TEXT,default_entry_currency TEXT,archived_at INTEGER,updated_at INTEGER,vault_trust_anchor_pubkey TEXT);
@@ -362,6 +362,7 @@ function fixture() {
   );
   Object.assign(mocks, {
     "../../lib/credit-policy": { KAATA_DEFAULT_ROUTE_ID: "default" },
+    "../../components/RialSettings": { RialSettings: "RialSettings" },
     "../../components/EnabledCurrenciesSheet": { EnabledCurrenciesSheet: Sheet },
     "@expo/vector-icons": { Ionicons: "Ionicons" },
     "expo-router": {
@@ -416,7 +417,10 @@ function fixture() {
       },
     },
     "../../lib/projection": { applyEventMutex: projectionMutex },
-    "../../lib/db": { getAppMeta: async () => account, countArchivedPeople: async () => 0 },
+    "../../lib/db": {
+      getAppMeta: async (key: string) => key === "rial_version:v" ? rialVersion : account,
+      countArchivedPeople: async () => 0,
+    },
     "../../lib/members-store": { warmMembers: async () => {} },
     "../../lib/home-scope": { customerScope: () => null },
     "../../lib/removed-people": { readRemovedList: async () => null },
@@ -444,6 +448,7 @@ function fixture() {
     "../../lib/tokens": { icon: { row: 22 } },
     "../../lib/use-vault-role": {
       useVaultRole: () => role,
+      readVaultRole: async () => role,
       useVaultPermission: () => role === "owner",
     },
     "../../constants/env": { SOLO_STORE_MODE: true },
@@ -1012,6 +1017,33 @@ async function main() {
     );
   }
   await checkBillLinkSettings();
+  {
+    const f = fixture("24");
+    f.store.exec("UPDATE vaults SET currency='IRT', legacy_currency='IRT', default_entry_currency='IRT'; DELETE FROM entries");
+    const settle = async () => {
+      for (let i = 0; i < 4; i++) {
+        await settleUI();
+        f.hooks.render();
+      }
+    };
+    const card = () => nodes(f.hooks.tree).find(node => node.type === "RialSettings");
+    f.hooks.render(f.screen);
+    await settle();
+    assert.equal(card()?.props.changed, true);
+    f.field().props.onPress();
+    await settle();
+    assert.equal(f.checkbox("IRT").props.accessibilityState.checked, true);
+    f.checkbox("IRR").props.onPress();
+    await settle();
+    f.button("vaultSettings.name.save").props.onPress();
+    await settle();
+    assert.deepEqual((await f.currency.getEnabledCurrencies("v")).sort(), ["IRR", "IRT"]);
+    f.setRole("editor");
+    f.hooks.render();
+    assert.equal(card(), undefined);
+    f.hooks.unmount();
+    f.store.close();
+  }
   {
     const virtual = fixture();
     let selected = ["AFN", "USD"];

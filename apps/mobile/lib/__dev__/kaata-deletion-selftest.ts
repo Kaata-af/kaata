@@ -1017,6 +1017,7 @@ async function checkSettings() {
       "ConfirmDialog",
       "CustomerBillLanguages",
       "EnabledCurrenciesSheet",
+      "RialSettings",
       "ExportSheet",
       "FormField",
       "OptionSheet",
