@@ -196,6 +196,11 @@ func exerciseRialBook(t *testing.T, long bool) {
 		if len(p.Phones) != 1 || p.Phones[0].Status != "ready" || len(p.Blocks) > 0 || p.Before["collect"] != "12500" {
 			t.Fatal("long preview", p.Blocks)
 		}
+		exec("UPDATE installs SET platform='ios' WHERE install_id=$2 AND account_id=$3 AND EXISTS(SELECT 1 FROM vaults WHERE vault_id=$1)", phone, f.accountID)
+		if err := submit(sign(p), false); !errors.Is(err, errRialConflict) {
+			t.Fatal("a new iPhone must invalidate a ready preview", err)
+		}
+		exec("UPDATE installs SET platform='android' WHERE install_id=$2 AND account_id=$3 AND EXISTS(SELECT 1 FROM vaults WHERE vault_id=$1)", phone, f.accountID)
 		exec("INSERT INTO installs(install_id,account_id,app_version,platform,last_seen_at) SELECT gen_random_uuid(),$2,'3.2.1','ios',now()-interval '91 days' FROM vaults WHERE vault_id=$1", f.accountID)
 		confirmed := context.WithValue(ctx, rialUnusedConfirmed{}, true)
 		outdated := sign(p)

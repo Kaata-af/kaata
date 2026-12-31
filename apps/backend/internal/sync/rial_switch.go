@@ -414,7 +414,7 @@ func (s *Service) rialSwitch(ctx context.Context, v, account, device, from strin
 		return nil, errRialDenied
 	}
 	var owner string
-	var android bool
+	var signingPhone bool
 	if err := tx.QueryRow(ctx, "SELECT owner_account_id::text FROM vaults WHERE vault_id=$1 FOR UPDATE", v).Scan(&owner); err != nil {
 		return nil, err
 	}
@@ -423,7 +423,7 @@ func (s *Service) rialSwitch(ctx context.Context, v, account, device, from strin
 			return nil, errRialDenied
 		}
 		var key []byte
-		err = tx.QueryRow(ctx, `SELECT d.device_pubkey,i.platform='android' FROM vault_devices d JOIN installs i ON i.install_id=d.device_id AND i.account_id=d.account_id WHERE d.vault_id=$1 AND d.account_id=$2 AND d.device_id=$3 AND d.removed_at_ms IS NULL AND i.platform IN ('web','android') AND i.account_deleted_at IS NULL`, v, account, device).Scan(&key, &android)
+		err = tx.QueryRow(ctx, `SELECT d.device_pubkey,i.platform<>'web' FROM vault_devices d JOIN installs i ON i.install_id=d.device_id AND i.account_id=d.account_id WHERE d.vault_id=$1 AND d.account_id=$2 AND d.device_id=$3 AND d.removed_at_ms IS NULL AND i.platform IN ('web','android','ios') AND i.account_deleted_at IS NULL`, v, account, device).Scan(&key, &signingPhone)
 		sig, _ := base64.StdEncoding.DecodeString(derefStr(ev.EventSigB64))
 		msg, e := canonicalSignableEvent(v, ev)
 		if err != nil || len(key) != ed25519.PublicKeySize || base64.StdEncoding.EncodeToString(key) != derefStr(ev.SignerDevicePubkeyB64) || e != nil || !ed25519.Verify(key, msg, sig) {
@@ -478,7 +478,7 @@ func (s *Service) rialSwitch(ctx context.Context, v, account, device, from strin
 		return plan.Preview, nil
 	}
 	// The signing phone itself can never be excused as inactive.
-	if android && !slices.ContainsFunc(plan.Preview.Phones, func(p rialPhone) bool {
+	if signingPhone && !slices.ContainsFunc(plan.Preview.Phones, func(p rialPhone) bool {
 		return p.device == device && p.Status == "ready"
 	}) {
 		return nil, errRialConflict
