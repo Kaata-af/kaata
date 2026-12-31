@@ -39,6 +39,7 @@ import { OptionSheet } from "../../components/OptionSheet";
 import { Button } from "../../components/Button";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { FormField } from "../../components/FormField";
+import { RialSettings } from "../../components/RialSettings";
 import { EnabledCurrenciesSheet } from "../../components/EnabledCurrenciesSheet";
 import { ScreenLoading } from "../../components/ScreenLoading";
 import {
@@ -113,7 +114,7 @@ import { readRemovedList } from "../../lib/removed-people";
 import { warmMembers } from "../../lib/members-store";
 import { icon } from "../../lib/tokens";
 import { useLeaveKaata } from "../../lib/use-leave-kaata";
-import { readVaultAction, useVaultPermission, useVaultRole } from "../../lib/use-vault-role";
+import { readVaultAction, readVaultRole, useVaultPermission, useVaultRole } from "../../lib/use-vault-role";
 import { SOLO_STORE_MODE } from "../../constants/env";
 import type { VaultRole } from "../../lib/events";
 import { SETTINGS_DISABLED_OPACITY } from "../../lib/design-tokens";
@@ -175,6 +176,7 @@ export default function VaultSettingsScreen() {
   // the field, committing the draft before navigation) and explicit save exposes.
   const nameDirtyRef = useRef(false);
   const [currency, setCurrency] = useState<string>("AFN");
+  const [rialChanged, setRialChanged] = useState<boolean | null>(null);
   const [enabledCurrencies, setEnabledCurrencies] = useState<string[]>(["AFN"]);
   const [currencyChoicesDraft, setCurrencyChoicesDraft] = useState<CurrencyChoicesDraft | null>(
     null,
@@ -356,10 +358,11 @@ export default function VaultSettingsScreen() {
             router.back();
             return;
           }
-          const [defaultCode, enabled, accId, includeBillLinks, preferences, automatic] =
+          const [defaultCode, enabled, rialVersion, accId, includeBillLinks, preferences, automatic] =
             await Promise.all([
               getDefaultEntryCurrency(targetVaultId, row.currency || "AFN"),
               getEnabledCurrencies(targetVaultId),
+              getAppMeta("rial_version:" + targetVaultId),
               getAppMeta("account_id"),
               getBillLinksEnabled(targetVaultId),
               getBillPreferences(targetVaultId),
@@ -371,6 +374,8 @@ export default function VaultSettingsScreen() {
                   )
                 : null,
             ]);
+          const rialOwner = session.jwt &&
+            await readVaultRole(targetVaultId, accId) === "owner";
           // The switch must not show for a moment to somebody who may not use it.
           const mayNumber =
             automatic !== null && (await readVaultAction(targetVaultId, accId, "vault.rename"));
@@ -394,6 +399,7 @@ export default function VaultSettingsScreen() {
           if (!nameDirtyRef.current) setName(row.name);
           setCurrency(defaultCode);
           setEnabledCurrencies(enabled);
+          setRialChanged(rialOwner ? !!rialVersion : null);
           setBillPreferences(preferences);
           billLinksValue.current = includeBillLinks;
           setBillLinksEnabled(includeBillLinks);
@@ -1051,6 +1057,17 @@ export default function VaultSettingsScreen() {
             isRTL={isRTL}
             isLast={!rates && !showAutoNumbers}
           />
+          {role === "owner" && vault.archived_at == null && currencySession.current?.jwt &&
+            rialChanged !== null && (rialChanged || enabledCurrencies.includes("IRR")) && (
+              <RialSettings key={vaultId + ":" + accountId} vault={vaultId} session={currencySession.current}
+                changed={rialChanged} enabled={enabledCurrencies} refresh={async () => {
+                  const latest = await readCurrencyChoices(vaultId);
+                  if (currencyLoadedVault.current !== vaultId || !currencyFocused.current) return;
+                  setCurrency(latest.defaultCurrency);
+                  setEnabledCurrencies(latest.selected);
+                  setRialChanged(true);
+                }} />
+            )}
           {/* Prices come through the server, so a phone without an account has none. */}
           {rates ? (
             <NavRow
