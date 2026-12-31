@@ -482,6 +482,54 @@ func exerciseRialBook(t *testing.T, long bool) {
 	}
 }
 
+func TestRialAddedAgain(t *testing.T) {
+	f := newWebUsageFixture(t)
+	ctx, v := t.Context(), f.vaultID
+	if _, err := f.pool.Exec(ctx, "UPDATE vaults SET currency='IRR',default_entry_currency='IRR' WHERE vault_id=$1", v); err != nil {
+		t.Fatal(err)
+	}
+	rel := seedCreditContact(t, f.m1Fixture)
+	post := func() {
+		ev := creditEntry(f.m1Fixture, rel, "debt", "25")
+		ev.Payload = json.RawMessage(`{"currency":"IRR","entry_id":"` + *ev.TargetID + `","relationship_id":"` + rel + `","type":"debt","amount_afn":25,"occurred_at_ms":1234}`)
+		requireAccepted(t, f.push(t, f.signed(t, ev, f.key)), 1)
+	}
+	change := func(from, want string, undo bool) {
+		t.Helper()
+		result, err := f.svc.rialSwitch(ctx, v, f.accountID, f.deviceID, from, undo, 270, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := result.(*rialPreview)
+		if len(p.Blocks) != 0 || p.Before["collect"] != want || p.After["collect"] != want || p.Change.From != from {
+			t.Fatalf("wrong totals or direction: %+v", p)
+		}
+		ev := f.event(nil)
+		ev.HLC.PhysicalMS += 1000
+		ev.HLC.Logical = p.Version + 1
+		ev.EventType, ev.TargetID = rialEvent, &v
+		ev.Payload, _ = json.Marshal(p.Change)
+		ev = f.signed(t, ev, f.key)
+		if _, err = f.svc.rialSwitch(ctx, v, f.accountID, f.deviceID, from, undo, 270, &ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	post()
+	change("IRR", "2500", false)
+	settings := f.event(nil)
+	settings.EventType, settings.TargetID = EventVaultSettingSet, &v
+	settings.Payload = json.RawMessage(`{"key":"enabled_currencies","value":"[\"IRT\",\"IRR\"]"}`)
+	requireAccepted(t, f.push(t, f.signed(t, settings, f.key)), 1)
+	post()
+	change("IRR", "5000", false)
+	change("IRT", "5000", true)
+	mixed, err := f.svc.WebLedger(ctx, f.accountID, f.deviceID, v)
+	if err != nil || len(mixed.Entries) != 2 || mixed.Entries[0].Currency == mixed.Entries[1].Currency {
+		t.Fatal("undo did not restore the split", err)
+	}
+	change("IRT", "5000", false)
+}
+
 func TestRialReadinessNeverWithholdsPull(t *testing.T) {
 	f := newWebUsageFixture(t)
 	h := NewHandler(f.svc)
