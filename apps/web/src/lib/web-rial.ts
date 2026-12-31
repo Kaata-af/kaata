@@ -4,24 +4,10 @@ import { prepareRialReview, getWebLedger, hasPendingWebWrite, signWebOperation, 
 import { outboxItems } from "./web-outbox";
 import { forgetLedgerCopy } from "./web-copies";
 
-export type RialPreview = {
-  phones?: { name: string; model?: string;
-    status: "iphone" | "update" | "sync" | "ready" | "unused" | "before_switch" | "signed_out" }[];
-  version: number;
-  before: Record<string, string>;
-  after: Record<string, string>;
-  blocks: { id: string; reason: string }[];
-  names: Record<string, string> | null;
-  can_undo: boolean;
-  change: { from: "IRR" | "IRT"; token: string; undo?: string };
-};
+import { confirmRoute, reviewedChange, rialRoute, type RialPreview } from "../../../mobile/lib/rial-switch";
+
 type Attempt = { event: SignedPushEvent; path: string };
 
-function route(book: WebLedger, from: string, undo: boolean) {
-  return "/v1/sync/rial-toman?" + new URLSearchParams({
-    vault_id: book.vault_id, from, undo: undo ? "1" : "0", offset: String(-new Date().getTimezoneOffset()),
-  });
-}
 function key(book: WebLedger) {
   const user = getWebSession();
   if (!user) throw new Error("session");
@@ -39,18 +25,9 @@ export function hasUnsent(book: WebLedger) {
   return hasPendingWebWrite() || outboxItems().some(i => i.vault === book.vault_id && i.state !== "sent");
 }
 
-export function unusedPhones(preview: RialPreview) {
-  return preview.phones?.some(p => p.status === "unused" || p.status === "signed_out");
-}
-
 export async function reviewRial(book: WebLedger, from: string, signal: AbortSignal) {
   await prepareRialReview(book);
-  const get = (undo: boolean) => webRequest<RialPreview>(route(book, from, undo), { signal });
-  const preview = await get(false);
-  if (!preview.can_undo) return preview;
-  const undo = await get(true);
-  if (undo.version !== preview.version || undo.change.from !== from) throw new Error("review");
-  return undo;
+  return reviewedChange(from, undo => webRequest<RialPreview>(rialRoute(book.vault_id, from, undo), { signal }));
 }
 
 export async function saveRial(book: WebLedger, preview: RialPreview | null) {
@@ -65,7 +42,7 @@ export async function saveRial(book: WebLedger, preview: RialPreview | null) {
     const signed = await signWebOperation(session, fresh, "vault.settings", () => [{
       eventID: crypto.randomUUID(), type: "rial_toman_switched", target: book.vault_id, payload: preview.change,
     }]);
-    attempt = { event: signed.events[0], path: route(book, preview.change.from, !!preview.change.undo) + (unusedPhones(preview) ? "&unused=1" : "") };
+    attempt = { event: signed.events[0], path: confirmRoute(book.vault_id, preview) };
     writeWebBrowserValue(storageKey, JSON.stringify(attempt));
   }
   try {

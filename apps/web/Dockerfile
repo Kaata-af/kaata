@@ -28,7 +28,7 @@ RUN bun install --frozen-lockfile
 COPY apps/web/ ./
 COPY apps/_shared/brand-palette.json /app/apps/_shared/brand-palette.json
 # Portable domain logic also used by the released mobile app; no native code.
-COPY apps/mobile/lib/rial-toman.ts apps/mobile/lib/currency-catalog.ts apps/mobile/lib/calculator.ts apps/mobile/lib/calculator-input.ts \
+COPY apps/mobile/lib/rial-toman.ts apps/mobile/lib/rial-switch.ts apps/mobile/lib/currency-catalog.ts apps/mobile/lib/calculator.ts apps/mobile/lib/calculator-input.ts \
      apps/mobile/lib/vault-preferences-model.ts apps/mobile/lib/customer-list-preferences.ts \
      apps/mobile/lib/live-link-model.ts apps/mobile/lib/inventory-undo-types.ts apps/mobile/lib/inventory-units.ts \
      apps/mobile/lib/live-link-copy.ts apps/mobile/lib/live-link-view.ts \
