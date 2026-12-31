@@ -161,6 +161,15 @@ sources (§7) — no flag-day.
   back to the legacy lookup exactly as today. Chain presence is per-vault, detected once
   and cached.
 - The LRU cache and lawful-at-HLC semantics stay identical.
+- **A key that was left out (since 3.3.8).** The applier keeps only the newest
+  `vault_device_added` of a phone. A phone that lost its key writes the record of the new
+  one before it has downloaded the record of the one before. That older key was dropped as
+  outdated, everything it had signed waited as `unknown_actor` for good, and the kaata
+  stayed empty after signing in again. Now a sweep that is stuck on such entries asks
+  `lib/projection/missing-keys.ts`, which takes the key from the folded chain together
+  with the removal that ended it. It never changes a key that is noted, and it only takes
+  one whose record the role gate has let in. The chain reads at most 500 membership
+  records of a kaata (`PROOF_BUNDLE_CAP`).
 
 ## 7. Handshake integration (existing BLE/mesh transport)
 

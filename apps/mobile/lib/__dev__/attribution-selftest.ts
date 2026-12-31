@@ -87,7 +87,9 @@ fixture.exec(`
   CREATE TABLE vault_device_registry (
     vault_id   TEXT NOT NULL,
     device_id  TEXT NOT NULL,
-    account_id TEXT NOT NULL
+    account_id TEXT NOT NULL,
+    added_at_ms INTEGER NOT NULL,
+    removed_at_ms INTEGER
   );
 `);
 
@@ -158,9 +160,19 @@ fixture
   .prepare(`INSERT INTO users (id, account_id, display_name) VALUES (?, ?, ?)`)
   .run("u-ahmad", AHMAD, "Ahmad Wali");
 
-fixture
-  .prepare(`INSERT INTO vault_device_registry (vault_id, device_id, account_id) VALUES (?, ?, ?)`)
-  .run(VAULT, "device-sara", SARA);
+// Her phone had other keys before. Their records can arrive after the newest one,
+// and one that was removed never speaks for the phone.
+for (const [account, added, removed] of [
+  [SARA, 30, null],
+  [AHMAD, 10, null],
+  [AHMAD, 40, 50],
+])
+  fixture
+    .prepare(
+      `INSERT INTO vault_device_registry (vault_id, device_id, account_id, added_at_ms, removed_at_ms)
+       VALUES (?, ?, ?, ?, ?)`,
+    )
+    .run(VAULT, "device-sara", account, added, removed);
 
 let seq = 0;
 function event(args: {

@@ -88,6 +88,9 @@ export type DeviceEntry = {
   device_id: string;
   account_id: string;
   removed: boolean;
+  /** When the binding that counts began, and the removal that ended it. */
+  added_at: HlcTuple;
+  removed_at: HlcTuple | null;
 };
 
 export type ChainConflict = {
@@ -396,6 +399,8 @@ export function foldMembership(args: FoldArgs): MembershipState {
             device_id: e.device_id,
             account_id: accountId,
             removed: false,
+            added_at: e.hlc,
+            removed_at: null,
           });
           continue;
         }
@@ -560,7 +565,7 @@ export function foldMembership(args: FoldArgs): MembershipState {
         member.removed = true;
         // Removing the account retires all its bound devices.
         for (const dev of state.devices.values()) {
-          if (dev.account_id === accountId) dev.removed = true;
+          if (dev.account_id === accountId && !dev.removed) endDevice(dev, e.hlc);
         }
         continue;
       }
@@ -581,7 +586,7 @@ export function foldMembership(args: FoldArgs): MembershipState {
 
         // Path (a): owner-bound device vouches (QR / backfill).
         if (signerIsActiveOwnerDevice(signer)) {
-          bindDevice(state, devicePubkey, deviceId, accountId);
+          bindDevice(state, devicePubkey, deviceId, accountId, e.hlc);
           continue;
         }
         // Path (b): the named device self-signs + server witness. The
@@ -609,7 +614,7 @@ export function foldMembership(args: FoldArgs): MembershipState {
             }),
           );
           if (verdict === "ok") {
-            bindDevice(state, devicePubkey, deviceId, accountId);
+            bindDevice(state, devicePubkey, deviceId, accountId, e.hlc);
           } else {
             refuse(e, verdict === "stale" ? "witness_stale" : "witness_invalid");
           }
@@ -648,7 +653,7 @@ export function foldMembership(args: FoldArgs): MembershipState {
           refuse(e, "signer_not_owner_device");
           continue;
         }
-        for (const t of targets) t.removed = true;
+        for (const t of targets) endDevice(t, e.hlc);
         continue;
       }
     }
@@ -674,20 +679,24 @@ function bindDevice(
   devicePubkey: string,
   deviceId: string,
   accountId: string,
+  at: HlcTuple,
 ): void {
-  const existing = state.devices.get(devicePubkey);
-  if (existing) {
-    existing.removed = false;
-    existing.device_id = deviceId;
-    existing.account_id = accountId;
-  } else {
-    state.devices.set(devicePubkey, {
-      device_pubkey: devicePubkey,
-      device_id: deviceId,
-      account_id: accountId,
-      removed: false,
-    });
-  }
+  const now = state.devices.get(devicePubkey);
+  // A second record of a binding that still counts changes nothing.
+  if (now && !now.removed && now.device_id === deviceId && now.account_id === accountId) return;
+  state.devices.set(devicePubkey, {
+    device_pubkey: devicePubkey,
+    device_id: deviceId,
+    account_id: accountId,
+    removed: false,
+    added_at: at,
+    removed_at: null,
+  });
+}
+
+function endDevice(device: DeviceEntry, at: HlcTuple): void {
+  device.removed = true;
+  device.removed_at = at;
 }
 
 // ---------------------------------------------------------------------------

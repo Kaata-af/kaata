@@ -145,7 +145,9 @@ export async function loadMemberNames(vaultId: string): Promise<Map<string, stri
 async function loadDeviceOwners(vaultId: string): Promise<Map<string, string>> {
   const db = await getDb();
   const rows = await db.getAllAsync<{ device_id: string; account_id: string }>(
-    `SELECT device_id, account_id FROM vault_device_registry WHERE vault_id = ?`,
+    // The last row wins: the newest key of a phone, also when an older one arrived later.
+    `SELECT device_id, account_id FROM vault_device_registry WHERE vault_id = ?
+      ORDER BY removed_at_ms IS NULL, added_at_ms`,
     vaultId,
   );
   const out = new Map<string, string>();

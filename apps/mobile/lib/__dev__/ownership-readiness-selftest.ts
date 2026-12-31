@@ -48,6 +48,8 @@ function state(
           device_id: options.deviceId ?? install,
           account_id: owner,
           removed: options.deviceRemoved ?? false,
+          added_at: { pms: 1, l: 0, did: install },
+          removed_at: options.deviceRemoved ? { pms: 2, l: 0, did: install } : null,
         },
       ],
     ]),

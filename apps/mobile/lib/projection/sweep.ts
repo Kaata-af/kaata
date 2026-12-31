@@ -45,6 +45,7 @@ import { applyEventMutex } from "./index";
 import { getDb } from "../db";
 import { entryMoveId } from "../entry-move-pair";
 import type { EntryCreatedEvent, LedgerEvent } from "../events";
+import { addMissingKeys } from "./missing-keys";
 import { WAITING_EVENT_SQL } from "./waiting";
 import { applyAlreadyIngestedEvent } from "./replay";
 import type { ApplyAlreadyIngestedVerdict } from "./replay";
@@ -351,7 +352,13 @@ async function sweepQuarantine(
     // No new application this pass → the rest genuinely can't apply yet (missing
     // prerequisite not present at all). Stop; a future sweep retries once it
     // arrives. Only re-loop when we made progress that might unblock more rows.
-    if (applied === 0) break;
+    if (applied > 0) continue;
+    // Unless they wait for the older key of a phone, which versions before 3.3.8 left out.
+    const unlocked = await addMissingKeys(vaultId).catch((error) => {
+      console.warn("[sweep] missing keys", error);
+      return false;
+    });
+    if (!unlocked) break;
   }
 
   if (posting) {

@@ -186,6 +186,7 @@ stub("../ledger-events", {
   },
 });
 stub("../projection-conflicts", {});
+stub("../projection/missing-keys", { addMissingKeys: async () => false });
 for (const name of [
   "account",
   "customer_groups",

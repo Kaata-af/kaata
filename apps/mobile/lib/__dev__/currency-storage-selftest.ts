@@ -376,6 +376,7 @@ async function run() {
     if (name === "./index") return { applyEventMutex: new (require("../util/mutex").Mutex)() };
     if (name === "../util/mutex" || name === "../entry-move-pair") return require(name);
     if (name === "./waiting") return require("../projection/waiting");
+    if (name === "./missing-keys") return { addMissingKeys: async () => false };
     if (name === "./replay")
       return {
         applyAlreadyIngestedEvent: async (event: any) => {

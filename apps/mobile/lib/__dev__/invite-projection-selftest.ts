@@ -196,6 +196,7 @@ function fixture(interrupted = true, account = OWNER, devWitnessKey?: string) {
     },
     get "../entry-move-pair"() { return require("../entry-move-pair"); },
     "./waiting": require("../projection/waiting"),
+    "./missing-keys": { addMissingKeys: async () => false },
     "../util/mutex": mutex,
     "../db": dbModule,
     "./replay": replay,
