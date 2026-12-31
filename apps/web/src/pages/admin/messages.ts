@@ -49,6 +49,14 @@ export function mobileCreditPrice(plan: "monthly" | "yearly", lang: MessageLang)
   return messageAmount(plan === "monthly" ? 22000 : 220000, lang);
 }
 
+// The ways to pay, as a customer reads them on a bill and in a reminder.
+// Mobile credit costs more, so it has its own line there.
+export const WAYS_TO_PAY: Record<MessageLang, string> = {
+  en: "HesabPay, Atoma Pay, Etisalat M-Hawala or a hawala to Sarai Shahzada",
+  fa: "حساب‌پی، اتوما پی، ام‌حوالهٔ اتصالات یا حواله به سرای شهزاده",
+  ps: "حساب‌پي، اټوما پي، د اتصالات ام‌حواله یا سرای شهزاده ته حواله",
+};
+
 const WORDS: Record<MessageKind, Record<MessageLang, string>> = {
   hello: {
     en: "Salaam {name}. This is the Kaata team. How is Kaata working for you? If something is missing or hard to use, write to me here.",
@@ -64,7 +72,7 @@ const WORDS: Record<MessageKind, Record<MessageLang, string>> = {
     en: [
       "Salaam {name}. This is the Kaata team. Your Kaata Gold payment didn’t go through.",
       "Plan: {plan}\nPrice: {amount}",
-      "How to pay\nAtoma Pay, Etisalat M-Hawala or another method",
+      "How to pay\nAtoma Pay, Etisalat M-Hawala, a hawala to Sarai Shahzada or another method",
       "Mobile credit for 1 month: " + mobileCreditPrice("monthly", "en") +
         "\nMobile credit for 1 year: " + mobileCreditPrice("yearly", "en"),
       "Did something go wrong? Reply here and I’ll help.",
@@ -72,7 +80,7 @@ const WORDS: Record<MessageKind, Record<MessageLang, string>> = {
     fa: [
       "سلام {name}. از تیم کاتا هستیم. پرداخت شما برای کاتا گولد تکمیل نشد.",
       "بسته: {plan}\nقیمت: {amount}",
-      "روش پرداخت\nاتوما پی، ام‌حوالهٔ اتصالات یا راه دیگر",
+      "روش پرداخت\nاتوما پی، ام‌حوالهٔ اتصالات، حواله به سرای شهزاده یا راه دیگر",
       "کریدیت موبایل برای یک ماه: " + mobileCreditPrice("monthly", "fa") +
         "\nکریدیت موبایل برای یک سال: " + mobileCreditPrice("yearly", "fa"),
       "مشکلی پیش آمد؟ همین‌جا بنویسید تا کمک کنم.",
@@ -80,7 +88,7 @@ const WORDS: Record<MessageKind, Record<MessageLang, string>> = {
     ps: [
       "سلام {name}. موږ د کاټه ټیم یو. د کاټه ګولډ لپاره مو تادیه بشپړه نه شوه.",
       "ګډون: {plan}\nبیه: {amount}",
-      "د پیسو ورکولو لارې\nاتوما پې، د اتصالات ام‌حواله یا بله لاره",
+      "د پیسو ورکولو لارې\nاتوما پې، د اتصالات ام‌حواله، سرای شهزاده ته حواله یا بله لاره",
       "د یوې میاشتې موبایل کریډیټ: " + mobileCreditPrice("monthly", "ps") +
         "\nد یوه کال موبایل کریډیټ: " + mobileCreditPrice("yearly", "ps"),
       "کومه ستونزه وه؟ همدلته راته ولیکئ چې مرسته درسره وکړم.",
@@ -105,17 +113,20 @@ const WORDS: Record<MessageKind, Record<MessageLang, string>> = {
     en: [
       "Salaam {name}. This is the Kaata team. Your Kaata Gold invoice is still unpaid.",
       "Plan: {plan}\nPrice: {amount}",
-      "How to pay\nReply here for payment details. If you’ve already paid, please send your receipt here.",
+      "How to pay\n" + WAYS_TO_PAY.en +
+        "\nReply here for payment details. If you’ve already paid, please send your receipt here.",
     ].join("\n\n"),
     fa: [
       "سلام {name}. از تیم کاتا هستیم. بل کاتا گولد شما هنوز پرداخت نشده است.",
       "بسته: {plan}\nقیمت: {amount}",
-      "روش پرداخت\nبرای جزئیات پرداخت همین‌جا پیام بدهید. اگر پرداخت کرده‌اید، لطفاً رسید را بفرستید.",
+      "روش پرداخت\n" + WAYS_TO_PAY.fa +
+        "\nبرای جزئیات پرداخت همین‌جا پیام بدهید. اگر پرداخت کرده‌اید، لطفاً رسید را بفرستید.",
     ].join("\n\n"),
     ps: [
       "سلام {name}. موږ د کاټه ټیم یو. د کاټه ګولډ د بېل پیسې مو لا نه دي ورکړې.",
       "ګډون: {plan}\nبیه: {amount}",
-      "د پیسو ورکولو لار\nد تادیې د معلوماتو لپاره همدلته پیغام راولېږئ. که مو پیسې ورکړې وي، مهرباني وکړئ رسید یې راولېږئ.",
+      "د پیسو ورکولو لارې\n" + WAYS_TO_PAY.ps +
+        "\nد تادیې د معلوماتو لپاره همدلته پیغام راولېږئ. که مو پیسې ورکړې وي، مهرباني وکړئ رسید یې راولېږئ.",
     ].join("\n\n"),
   },
   welcome: {

@@ -44,6 +44,7 @@ test("payment reminders keep the plan, total and credit rates readable on separa
       const text = fillMessage(template, facts, lang);
       const lines = text.split("\n");
       assert.doesNotMatch(text, /·|<[^>]*>/);
+      assert.match(text, lang === "en" ? /Sarai Shahzada/ : /سرای شهزاده/);
       assert.ok(lines[2].endsWith(": " + plan));
       assert.ok(lines[3].endsWith(": " + amount));
       assert.ok(!text.includes(date)); // A follow-up time is not a due date.

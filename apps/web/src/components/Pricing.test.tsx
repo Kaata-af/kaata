@@ -77,7 +77,7 @@ test("the public plans distinguish individual dashboards and income from Gold fe
   assert.match(free, /gold and silver by weight/);
   assert.doesNotMatch(pro, /gold and silver/i);
   assert.match(pro, /Stock that counts itself/);
-  assert.match(pro, /Pay with HesabPay, Atoma Pay or another way/);
+  assert.match(pro, /Pay with HesabPay, Atoma Pay, a hawala to Sarai Shahzada or another way/);
   assert.match(pro, /You pay once\. It never renews or takes money by itself/);
   assert.match(pro, /12 months for the price of 10/);
   assert.match(pro, /No HesabPay\? Write to us on WhatsApp/);

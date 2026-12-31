@@ -639,7 +639,7 @@ test("an open invoice shows existing Gold access separately from the money still
   assert.ok(paper);
   // The picture is forwarded without its message, so it says how to pay too.
   assert.match(paper, /How to pay/);
-  assert.match(paper, /HesabPay, Atoma Pay or Etisalat M-Hawala/);
+  assert.match(paper, /HesabPay, Atoma Pay, Etisalat M-Hawala or a hawala to Sarai Shahzada/);
   assert.match(paper, /<dt>Send to<\/dt><dd><bdi dir="ltr">\+93700000001/);
   assert.match(paper, /<dt>Recipient<\/dt><dd>Sample Recipient/);
   assert.match(html, /Send to: \+93700000001\nRecipient: Sample Recipient/);
@@ -649,10 +649,10 @@ test("an open invoice shows existing Gold access separately from the money still
 test("unpaid WhatsApp drafts include the plan, amount, deadline and how to pay without claiming payment", () => {
   const now = Date.parse(ISSUED);
   const currentAccessUntil = THROUGH;
-  for (const [lang, method, otherMethod, hawala, receiptWord] of [
-    ["en", "HesabPay", "Atoma Pay", "M-Hawala", "receipt"],
-    ["fa", "حساب‌پی", "اتوما پی", "ام‌حواله", "رسید"],
-    ["ps", "حساب‌پي", "اټوما پي", "ام‌حوال", "رسید"],
+  for (const [lang, method, otherMethod, hawala, market, receiptWord] of [
+    ["en", "HesabPay", "Atoma Pay", "M-Hawala", "Sarai Shahzada", "receipt"],
+    ["fa", "حساب‌پی", "اتوما پی", "ام‌حواله", "سرای شهزاده", "رسید"],
+    ["ps", "حساب‌پي", "اټوما پي", "ام‌حوال", "سرای شهزاده", "رسید"],
   ] as const) {
     const invoice = { ...open, plan_id: "web_pro_yearly", amount_minor: 200000 } as const;
     const data = { kind: "invoice", invoice } as const;
@@ -670,6 +670,7 @@ test("unpaid WhatsApp drafts include the plan, amount, deadline and how to pay w
     assert.ok(slip.message.includes(method));
     assert.ok(slip.message.includes(otherMethod));
     assert.ok(slip.message.includes(hawala));
+    assert.ok(slip.message.includes(market));
     assert.match(slip.total, /^2,000 /);
     // Phone credit has its own price, for a year and for a month.
     const annualCredit = {

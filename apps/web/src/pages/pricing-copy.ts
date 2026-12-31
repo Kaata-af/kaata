@@ -84,7 +84,7 @@ const en = {
       },
       {
         title: "Pay with HesabPay",
-        body: "No HesabPay? The same page has a button to write to us. Then pay with Atoma Pay or another way.",
+        body: "No HesabPay? The same page has a button to write to us. Then pay with Atoma Pay, a hawala to Sarai Shahzada or another way.",
       },
       {
         title: "Gold starts",
@@ -204,7 +204,7 @@ const fa: typeof en = {
       },
       {
         title: "با حساب‌پی بپردازید",
-        body: "حساب‌پی ندارید؟ در همان صفحه دکمۀ پیام را بزنید و به ما بنویسید. بعد با اتوما پی یا راه دیگر بپردازید.",
+        body: "حساب‌پی ندارید؟ در همان صفحه دکمۀ پیام را بزنید و به ما بنویسید. بعد با اتوما پی، حواله به سرای شهزاده یا از راه دیگر بپردازید.",
       },
       {
         title: "گولد فعال می‌شود",
@@ -324,7 +324,7 @@ const ps: typeof en = {
       },
       {
         title: "په حساب‌پی پیسې ورکړئ",
-        body: "حساب‌پی نه لرئ؟ په هماغه پاڼه کې د پیغام تڼۍ ووهئ او راته ولیکئ. بیا په اتوما پی یا بله لاره پیسې ورکړئ.",
+        body: "حساب‌پی نه لرئ؟ په هماغه پاڼه کې د پیغام تڼۍ ووهئ او راته ولیکئ. بیا په اتوما پی، سرای شهزاده ته په حواله یا په بله لاره پیسې ورکړئ.",
       },
       {
         title: "ګولډ فعالېږي",

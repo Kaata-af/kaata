@@ -5,7 +5,7 @@ import { isKaataPaymentReference, type AdminProStatus } from "./admin-pro";
 import type { BillingDocument } from "./admin-pro-invoices";
 import { fmtDateTimeParts, reportingDay } from "./dates";
 import { activationEnd } from "./gold-activation";
-import { messageAmount, messageDay, messageNumber, mobileCreditPrice } from "./messages";
+import { messageAmount, messageDay, messageNumber, mobileCreditPrice, WAYS_TO_PAY } from "./messages";
 
 export type GoldDocument =
   | BillingDocument
@@ -56,7 +56,7 @@ const copy = {
     starts: "From",
     ends: "Until",
     how: "How to pay",
-    methodsOffered: "HesabPay, Atoma Pay or Etisalat M-Hawala",
+    methodsOffered: WAYS_TO_PAY.en,
     sendTo: "Send to",
     recipient: "Recipient",
     credit: "Mobile credit",
@@ -68,7 +68,7 @@ const copy = {
     offer: { monthly: "Monthly Kaata Gold", yearly: "Yearly Kaata Gold" },
     termEnd: "Plan ends",
     followUp:
-      "Check the recipient’s name before confirming, then send your receipt here. Thank you! 💛",
+      "Check the recipient’s name before confirming, then send your receipt here. For a hawala, also send the exchange shop’s name and number and the hawala number. Thank you! 💛",
     contact: "Reply here for payment details or send your receipt if you’ve already paid.",
     cancelled: "This Kaata Gold invoice has been cancelled. No payment is needed.",
     gift: "Your complimentary Kaata Gold access is active ✅",
@@ -115,7 +115,7 @@ const copy = {
     starts: "از",
     ends: "تا",
     how: "روش پرداخت",
-    methodsOffered: "حساب‌پی، اتوما پی یا ام‌حوالهٔ اتصالات",
+    methodsOffered: WAYS_TO_PAY.fa,
     sendTo: "شمارهٔ گیرنده",
     recipient: "نام گیرنده",
     credit: "کریدیت موبایل",
@@ -127,7 +127,7 @@ const copy = {
     offer: { monthly: "کاتا گولد (ماهانه)", yearly: "کاتا گولد (سالانه)" },
     termEnd: "پایان دورهٔ اشتراک",
     followUp:
-      "پیش از تأیید، نام گیرنده را بررسی کنید و پس از پرداخت، رسید را همین‌جا بفرستید. تشکر 💛",
+      "پیش از تأیید، نام گیرنده را بررسی کنید و پس از پرداخت، رسید را همین‌جا بفرستید. برای حواله، نام و شمارهٔ صرافی و نمبر حواله را هم بفرستید. تشکر 💛",
     contact: "برای جزئیات پرداخت همین‌جا پیام بدهید. اگر پرداخت کرده‌اید، لطفاً رسید را بفرستید.",
     cancelled: "این بل کاتا گولد لغو شده است. نیازی به پرداخت آن نیست.",
     gift: "دسترسی رایگان شما به کاتا گولد فعال است ✅",
@@ -174,7 +174,7 @@ const copy = {
     starts: "پیل",
     ends: "پای",
     how: "د پیسو ورکولو لارې",
-    methodsOffered: "حساب‌پي، اټوما پي یا د اتصالات ام‌حواله",
+    methodsOffered: WAYS_TO_PAY.ps,
     sendTo: "د ترلاسه کوونکي شمېره",
     recipient: "د ترلاسه کوونکي نوم",
     credit: "د موبایل کریډیټ",
@@ -186,7 +186,7 @@ const copy = {
     offer: { monthly: "کاټه ګولډ (میاشتنی)", yearly: "کاټه ګولډ (کلنی)" },
     termEnd: "د ګډون پای",
     followUp:
-      "له تایید مخکې د ترلاسه کوونکي نوم وګورئ او له تادیې وروسته رسید همدلته راولېږئ. مننه 💛",
+      "له تایید مخکې د ترلاسه کوونکي نوم وګورئ او له تادیې وروسته رسید همدلته راولېږئ. د حوالې لپاره د صرافۍ نوم، شمېره او د حوالې نمبر هم راولېږئ. مننه 💛",
     contact: "د تادیې د معلوماتو لپاره همدلته پیغام راولېږئ. که مو پیسې ورکړې وي، رسید یې راولېږئ.",
     cancelled: "د کاټه ګولډ دا بېل لغوه شوی دی. د دې بېل پیسو ورکولو ته اړتیا نشته.",
     gift: "کاټه ګولډ ته ستاسو وړیا لاسرسی فعال دی ✅",

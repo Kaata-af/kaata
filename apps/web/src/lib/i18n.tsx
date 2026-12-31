@@ -104,7 +104,7 @@ const en = {
   "pricing.pro.item6": "No ad on the first page of the phone app",
   "pricing.pro.payment": "You pay once. It never renews or takes money by itself.",
   "pricing.pro.ways":
-    "Pay with HesabPay, Atoma Pay or another way. It works on your phone and on the web with the same account.",
+    "Pay with HesabPay, Atoma Pay, a hawala to Sarai Shahzada or another way. It works on your phone and on the web with the same account.",
   "pricing.pro.getMonth": "1 month",
   "pricing.pro.getYear": "1 year",
   "pricing.pro.deal": "12 months for the price of {count}",
@@ -125,7 +125,7 @@ const en = {
     "No. You pay once, for one month or one year. Gold never renews by itself. When it ends, your ledger stays free.",
   "pricing.faq.q4": "How do I pay for Gold?",
   "pricing.faq.a4":
-    "Choose one month or one year and sign in. Pay with HesabPay, and Gold starts by itself. No HesabPay? Write to us on WhatsApp and pay with Atoma Pay or another way. A person from Kaata answers.",
+    "Choose one month or one year and sign in. Pay with HesabPay, and Gold starts by itself. No HesabPay? Write to us on WhatsApp and pay with Atoma Pay, a hawala to Sarai Shahzada or another way. A person from Kaata answers.",
   "pricing.faq.q5": "Do my helpers need Gold too?",
   "pricing.faq.a5":
     "Not for customers, the cash book, or bills in the phone app without goods from your stock. Gold belongs to one person’s account. A helper who should change your stock, write bills on the web or add photos needs their own Gold, and you decide what they may do.",
@@ -388,7 +388,7 @@ const fa: Record<keyof typeof en, string> = {
   "pricing.pro.item6": "در صفحۀ اول اپ موبایل تبلیغ نیست",
   "pricing.pro.payment": "یک بار پرداخت می‌کنید. خودکار تمدید نمی‌شود و پولی خودکار کم نمی‌شود.",
   "pricing.pro.ways":
-    "با حساب‌پی، اتوما پی یا راه دیگر پرداخت کنید. با همان حساب، در تلفون و وب کار می‌کند.",
+    "با حساب‌پی، اتوما پی، حواله به سرای شهزاده یا از راه دیگر پرداخت کنید. با همان حساب، در تلفون و وب کار می‌کند.",
   "pricing.pro.getMonth": "1 ماه",
   "pricing.pro.getYear": "1 سال",
   "pricing.pro.deal": "12 ماه به قیمت {count} ماه",
@@ -409,7 +409,7 @@ const fa: Record<keyof typeof en, string> = {
     "نخیر. یک بار برای یک ماه یا یک سال پرداخت می‌کنید. گولد خودکار تمدید نمی‌شود. وقتی تمام شود، دفتر حساب شما رایگان می‌ماند.",
   "pricing.faq.q4": "پول گولد را چطور پرداخت کنم؟",
   "pricing.faq.a4":
-    "یک ماه یا یک سال را انتخاب کنید و وارد حساب‌تان شوید. با حساب‌پی پرداخت کنید؛ گولد خودش فعال می‌شود. حساب‌پی ندارید؟ در واتساپ به ما بنویسید و با اتوما پی یا راه دیگر پرداخت کنید. یک نفر از کاتا جواب می‌دهد.",
+    "یک ماه یا یک سال را انتخاب کنید و وارد حساب‌تان شوید. با حساب‌پی پرداخت کنید؛ گولد خودش فعال می‌شود. حساب‌پی ندارید؟ در واتساپ به ما بنویسید و با اتوما پی، حواله به سرای شهزاده یا از راه دیگر پرداخت کنید. یک نفر از کاتا جواب می‌دهد.",
   "pricing.faq.q5": "همکارانم هم گولد لازم دارند؟",
   "pricing.faq.a5":
     "برای حساب مشتری‌ها و دفتر نقدی نه. برای بل در اپ موبایل هم نه، اگر در بل جنس از گدام نباشد. گولد به حساب یک نفر وصل است. اگر همکارتان موجودی را تغییر می‌دهد، در وب بل می‌نویسد یا عکس اضافه می‌کند، خودش هم گولد لازم دارد. شما تعیین می‌کنید چه کار کرده می‌تواند.",
@@ -674,7 +674,7 @@ const ps: Record<keyof typeof en, string> = {
   "pricing.pro.item6": "د موبایل اپ پر لومړۍ پاڼه اعلان نشته",
   "pricing.pro.payment": "یو ځل پیسې ورکوئ. په خپله نه نوی کېږي او په خپله پیسې نه اخلي.",
   "pricing.pro.ways":
-    "په حساب‌پی، اتوما پی یا بله لاره پیسې ورکړئ. په همدې حساب، په موبایل او وېب کې کار کوي.",
+    "په حساب‌پی، اتوما پی، سرای شهزاده ته په حواله یا په بله لاره پیسې ورکړئ. په همدې حساب، په موبایل او وېب کې کار کوي.",
   "pricing.pro.getMonth": "1 میاشت",
   "pricing.pro.getYear": "1 کال",
   "pricing.pro.deal": "12 میاشتې د {count} میاشتو په بیه",
@@ -695,7 +695,7 @@ const ps: Record<keyof typeof en, string> = {
     "نه. د یوې میاشتې یا یوه کال لپاره یو ځل پیسې ورکوئ. ګولډ په خپله نه نوی کېږي. چې پای ته ورسېږي، حساب کتاب مو وړیا پاتې کېږي.",
   "pricing.faq.q4": "د ګولډ پیسې څنګه ورکړم؟",
   "pricing.faq.a4":
-    "یوه میاشت یا یو کال وټاکئ او خپل حساب ته ننوځئ. په حساب‌پی پیسې ورکړئ؛ ګولډ په خپله فعالېږي. حساب‌پی نه لرئ؟ په واټساپ کې راته ولیکئ او په اتوما پی یا بله لاره یې ورکړئ. د کاټې یو کس ځواب درکوي.",
+    "یوه میاشت یا یو کال وټاکئ او خپل حساب ته ننوځئ. په حساب‌پی پیسې ورکړئ؛ ګولډ په خپله فعالېږي. حساب‌پی نه لرئ؟ په واټساپ کې راته ولیکئ او په اتوما پی، سرای شهزاده ته په حواله یا په بله لاره یې ورکړئ. د کاټې یو کس ځواب درکوي.",
   "pricing.faq.q5": "زما همکارانو ته هم ګولډ پکار دی؟",
   "pricing.faq.a5":
     "د پېرودونکو د حساب او د نغدو کتاب لپاره نه. په موبایل اپ کې د بل لپاره هم نه، که د زېرمې توکي پکې نه وي. ګولډ د یوه کس له حساب سره تړلی دی. که همکار مو زېرمه بدلوي، په وېب کې بل لیکي یا انځور زیاتوي، خپل ګولډ ورته پکار دی. تاسو ټاکئ چې څه کولی شي.",

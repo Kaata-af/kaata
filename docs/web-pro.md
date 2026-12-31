@@ -32,7 +32,7 @@ On eligible phones, Gold upgrade buttons and first-party Gold banners use **Admi
 
 In **Sales contact**, set the WhatsApp number and, for Telegram, the public username for a chat that accepts messages. Edit the monthly and yearly invoice drafts separately. A blank plan draft uses the general Gold sales message. The app also uses the general message when the customer has yet to pick a plan. The general sales and Gold support fields each fall back to Kaata’s wording in the customer's language when blank. Telegram mode also directs Gold help and alternative-payment links to Telegram. Website and WhatsApp modes use WhatsApp for those conversations. The customer reviews and sends each draft.
 
-On the website, customers choose a period and then how to pay. Gold activates after HesabPay confirms payment. The chat option supports Atoma Pay and other arrangements. Website sales drafts include the period, the current AFN price and whether it is a purchase or a renewal.
+On the website, customers choose a period and then how to pay. Gold activates after HesabPay confirms payment. The chat option supports Atoma Pay, a hawala to Sarai Shahzada and other arrangements. The list customers read on bills and reminders is `WAYS_TO_PAY` in `apps/web/src/pages/admin/messages.ts`. Website sales drafts include the period, the current AFN price and whether it is a purchase or a renewal.
 
 Web drafts include the account ID from **Account settings → General**. **Admin → Gold & billing** and **Admin → Users** find the account by it, with or without the space. Older drafts carry the first eight characters of the internal ID, which both searches still find. A draft about a payment also has the order reference.
 
