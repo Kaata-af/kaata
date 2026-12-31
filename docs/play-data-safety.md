@@ -173,7 +173,8 @@ the old assertion that no messaging provider exists no longer describes 2.0.
 Nuance from the audit: the device **address book is read on-device only and is NOT
 uploaded** (`contacts-sync.ts` uses `expo-contacts/legacy`, no network). Strictly,
 "Contacts" as a _type_ isn't transmitted — a contact the user promotes to a customer
-becomes ledger Name/Phone (declared under Personal info). The existing defensive
+becomes ledger Name/Phone (declared under Personal info). A contact chosen as the person
+who would pay the owner's debts stays on the phone (docs/debts-after-me.md). The existing defensive
 Contacts declaration was retained in the 11 October form as **Optional**, for **App
 functionality**. This is the runbook's declaration decision, not evidence that the
 address book is uploaded or that a permission alone creates a collected data type.
