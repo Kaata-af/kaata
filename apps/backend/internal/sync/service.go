@@ -104,6 +104,7 @@ type Service struct {
 	onSnapshot      SnapshotTrigger
 
 	pullCache *lru.Cache[string, pullCacheEntry]
+	rialUses  *lru.Cache[string, rialUse]
 	pullMu    gosync.Mutex // serializes cache misses
 
 	// Phase 4.1: retroactive account_bound resolver. Used by
@@ -128,12 +129,14 @@ func NewService(pool *pgxpool.Pool) *Service {
 	memCache, _ := lru.New[string, membershipEntry](4096)
 	snapCache, _ := lru.New[string, int](1024)
 	pullCache, _ := lru.New[string, pullCacheEntry](pullCacheSize)
+	rialUses, _ := lru.New[string, rialUse](4096)
 	return &Service{
 		pool:            pool,
 		membership:      memCache,
 		snapshotPending: snapCache,
 		onSnapshot:      func(string) {},
 		pullCache:       pullCache,
+		rialUses:        rialUses,
 		binding:         NewBindingResolver(pool),
 		live:            newLiveBroker(),
 	}

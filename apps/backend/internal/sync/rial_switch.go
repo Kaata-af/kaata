@@ -447,6 +447,7 @@ func (s *Service) rialSwitch(ctx context.Context, v, account, device, from strin
 		return nil, err
 	}
 	if ev == nil {
+		s.rialUses.Remove(v)
 		// A member can preview totals already visible on their ledger. Never
 		// disclose transaction, inventory, policy or cash data to a restricted seat.
 		if role != "owner" {

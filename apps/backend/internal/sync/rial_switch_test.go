@@ -574,7 +574,19 @@ func TestRialReadinessNeverWithholdsPull(t *testing.T) {
 		}
 	}
 	check(0)
+	// The first Rial tally. The answer from before stays until somebody asks for the change.
+	rel := seedCreditContact(t, f.m1Fixture)
+	ev := creditEntry(f.m1Fixture, rel, "debt", "25")
+	ev.Payload = json.RawMessage(`{"currency":"IRR","entry_id":"` + *ev.TargetID + `","relationship_id":"` + rel + `","type":"debt","amount_afn":25,"occurred_at_ms":1234}`)
+	requireAccepted(t, f.push(t, f.signed(t, ev, f.key)), 1)
+	check(0)
+	if _, err := f.svc.rialSwitch(t.Context(), f.vaultID, f.accountID, f.deviceID, "IRR", false, 270, nil); err != nil {
+		t.Fatal(err)
+	}
+	check(1)
+	exec("DELETE FROM rial_phone_sync WHERE vault_id=$1", f.vaultID)
 	exec("UPDATE vaults SET currency='IRT' WHERE vault_id=$1", f.vaultID)
+	f.svc.rialUses.Purge()
 	check(1)
 	exec("DELETE FROM rial_phone_sync WHERE vault_id=$1", f.vaultID)
 	exec("ALTER TABLE rial_phone_sync ADD CONSTRAINT fixture_no_write CHECK(false) NOT VALID")

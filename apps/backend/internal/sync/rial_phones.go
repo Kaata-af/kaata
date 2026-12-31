@@ -125,6 +125,33 @@ func rialPhones(ctx context.Context, tx pgx.Tx, vault string, seq int64) ([]rial
 	return result, rows.Err()
 }
 
+// Most books never use Rial or Toman, but every phone pulls every few seconds and
+// the search below reads each entry of a book. So its answer stays for a while,
+// also a failed one. A request to change the book asks again.
+const rialUseTTL = 10 * time.Minute
+
+type rialUse struct {
+	checkedAt time.Time
+	used      bool
+}
+
+func (s *Service) usesRial(ctx context.Context, vault string) (bool, error) {
+	var used bool
+	err := s.pool.QueryRow(ctx, `SELECT COALESCE(currency IN ('IRR','IRT') OR legacy_currency IN ('IRR','IRT')
+ OR default_entry_currency IN ('IRR','IRT') OR EXISTS(SELECT 1 FROM rial_switches WHERE vault_id=$1),false)
+ FROM vaults WHERE vault_id=$1`, vault).Scan(&used)
+	if err != nil || used {
+		return used, err
+	}
+	if known, ok := s.rialUses.Get(vault); ok && time.Since(known.checkedAt) < rialUseTTL {
+		return known.used, nil
+	}
+	err = s.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM events WHERE vault_id=$1 AND (payload->>'currency' IN ('IRR','IRT') OR payload->'changes'->>'currency' IN ('IRR','IRT')))
+ OR (`+rialUsedSQL+`) OR (`+strings.ReplaceAll(rialUsedSQL, "IRR", "IRT")+`)`, vault).Scan(&used)
+	s.rialUses.Add(vault, rialUse{checkedAt: time.Now(), used: err == nil && used})
+	return used, err
+}
+
 // A readiness observation is advisory. Even if a first insert waits for a
 // vault lock, return the already-authorized page within a bounded time.
 func (s *Service) noteRialPull(r *http.Request, vault, account, device string, seq int64) {
@@ -133,12 +160,7 @@ func (s *Service) noteRialPull(r *http.Request, vault, account, device string, s
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), time.Second)
 	defer cancel()
-	var used bool
-	err := s.pool.QueryRow(ctx, `SELECT COALESCE(currency IN ('IRR','IRT') OR legacy_currency IN ('IRR','IRT')
- OR default_entry_currency IN ('IRR','IRT') OR EXISTS(SELECT 1 FROM rial_switches WHERE vault_id=$1)
- OR EXISTS(SELECT 1 FROM events WHERE vault_id=$1 AND (payload->>'currency' IN ('IRR','IRT') OR payload->'changes'->>'currency' IN ('IRR','IRT')))
- OR (`+rialUsedSQL+`) OR (`+strings.ReplaceAll(rialUsedSQL, "IRR", "IRT")+`),false)
- FROM vaults WHERE vault_id=$1`, vault).Scan(&used)
+	used, err := s.usesRial(ctx, vault)
 	if err == nil && used {
 		err = s.observeRialPhone(ctx, vault, account, device, seq, r.URL.Query().Get("rial_pending") != "0")
 	}
