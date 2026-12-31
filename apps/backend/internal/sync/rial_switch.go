@@ -23,20 +23,18 @@ import (
 )
 
 type rialPreview struct {
-	PhonesEnabled bool              `json:"phones_enabled"`
-	MinimumPhone  string            `json:"minimum_phone,omitempty"`
-	Phones        []rialPhone       `json:"phones,omitempty"`
-	PhonesClosed  bool              `json:"phones_closed,omitempty"`
-	Change        rialChange        `json:"change"`
-	Entries       int               `json:"entries"`
-	Customers     int               `json:"customers"`
-	Records       int               `json:"records"`
-	Before        map[string]string `json:"before"`
-	After         map[string]string `json:"after"`
-	Blocks        []rt.Block        `json:"blocks"`
-	Names         map[string]string `json:"names"`
-	CanUndo       bool              `json:"can_undo"`
-	Version       int64             `json:"version"`
+	MinimumPhone string            `json:"minimum_phone,omitempty"`
+	Phones       []rialPhone       `json:"phones,omitempty"`
+	Change       rialChange        `json:"change"`
+	Entries      int               `json:"entries"`
+	Customers    int               `json:"customers"`
+	Records      int               `json:"records"`
+	Before       map[string]string `json:"before"`
+	After        map[string]string `json:"after"`
+	Blocks       []rt.Block        `json:"blocks"`
+	Names        map[string]string `json:"names"`
+	CanUndo      bool              `json:"can_undo"`
+	Version      int64             `json:"version"`
 }
 type rialUnusedConfirmed struct{}
 
@@ -68,17 +66,9 @@ var errRialDenied = errors.New("Rial switch unavailable")
 
 func (s *Service) prepareRial(ctx context.Context, tx pgx.Tx, vault, from string, undo bool, offset int) (*rialPlan, error) {
 	var cur, def, legacy string
-	// Preserve the original web-only test until the rollout is explicitly enabled.
-	var used, web bool
-	if err := tx.QueryRow(ctx, `SELECT currency,default_entry_currency,legacy_currency,(`+rialUsedSQL+`),
- NOT EXISTS(SELECT 1 FROM vault_members m WHERE m.vault_id=$1 AND m.revoked_at IS NULL AND m.accepted_at IS NOT NULL AND
- (NOT EXISTS(SELECT 1 FROM installs i WHERE i.account_id=m.account_id AND i.platform='web')
- OR EXISTS(SELECT 1 FROM installs i WHERE i.account_id=m.account_id AND i.platform IS DISTINCT FROM 'web')))
- AND NOT EXISTS (SELECT 1 FROM vault_devices d LEFT JOIN installs i ON i.install_id=d.device_id
- WHERE d.vault_id=$1 AND i.platform IS DISTINCT FROM 'web')
- AND NOT EXISTS(SELECT 1 FROM events e LEFT JOIN installs i ON i.install_id=e.device_id
- WHERE e.vault_id=$1 AND i.platform IS DISTINCT FROM 'web')
- FROM vaults WHERE vault_id=$1`, vault).Scan(&cur, &def, &legacy, &used, &web); err != nil {
+	var used bool
+	if err := tx.QueryRow(ctx, `SELECT currency,default_entry_currency,legacy_currency,(`+rialUsedSQL+`)
+ FROM vaults WHERE vault_id=$1`, vault).Scan(&cur, &def, &legacy, &used); err != nil {
 		return nil, err
 	}
 	events, seq, err := loadVaultEvents(ctx, tx, vault)
@@ -121,17 +111,12 @@ func (s *Service) prepareRial(ctx context.Context, tx pgx.Tx, vault, from string
 	settings := rialChange{Currency: cur, Default: def, Enabled: enabled}
 	preview := &rialPreview{Blocks: []rt.Block{}, Names: map[string]string{}}
 	w := &rialPlan{rialWork: rialWork{From: from, Rows: rows, Before: before, Changed: map[string]bool{}, Preview: preview, Offset: offset}, Seq: seq, Projection: &p, Backup: rialBackup{Settings: settings, Rows: map[string]rialRow{}}}
-	preview.PhonesEnabled = s.rialPhones.enabled(vault)
 	preview.MinimumPhone = minimumRialPhone
 	preview.Phones, err = rialPhones(ctx, tx, vault, seq)
 	if err != nil {
 		return nil, err
 	}
 	var reviewPhones []string
-	preview.PhonesClosed = (!web || len(preview.Phones) > 0) && !preview.PhonesEnabled
-	if preview.PhonesClosed {
-		w.block(vault, "phone")
-	}
 	for i := range preview.Phones {
 		phone := &preview.Phones[i]
 		// Undo already requires the switch to be the last financial change.
@@ -140,7 +125,9 @@ func (s *Service) prepareRial(ctx context.Context, tx pgx.Tx, vault, from string
 			phone.Status = "before_switch"
 		}
 		reviewPhones = append(reviewPhones, phone.device, phone.Status)
-		if phone.Status == "update" || phone.Status == "sync" {
+		switch phone.Status {
+		case "ready", "before_switch", "unused", "signed_out":
+		default:
 			w.block(vault, "phone")
 		}
 	}
@@ -224,7 +211,7 @@ func (s *Service) prepareRial(ctx context.Context, tx pgx.Tx, vault, from string
 	if len(change.Enabled) > 64 {
 		w.block(vault, "range")
 	}
-	change.Token = rialHash(vault, seq, settings, before, from, undo, offset, preview.PhonesEnabled, reviewPhones)
+	change.Token = rialHash(vault, seq, settings, before, from, undo, offset, reviewPhones)
 	preview.Change = change
 	customers := map[string]bool{}
 	for id, e := range p.Entries {

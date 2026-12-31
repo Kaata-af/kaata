@@ -12,34 +12,6 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-type rialPhoneRollout struct {
-	all    bool
-	vaults map[string]bool
-}
-
-// ConfigureRialPhones runs once at startup. One invalid item closes the entire
-// list. Never use this setting to relax compatibility checks on switched books.
-func (s *Service) ConfigureRialPhones(raw string) {
-	s.rialPhones = rialPhoneRollout{}
-	if raw == "1" {
-		s.rialPhones.all = true
-		return
-	}
-	vaults := make(map[string]bool)
-	for _, item := range strings.Split(raw, ",") {
-		id := strings.ToLower(strings.TrimSpace(item))
-		if !ledgerUUID(id) {
-			return
-		}
-		vaults[id] = true
-	}
-	s.rialPhones.vaults = vaults
-}
-
-func (r rialPhoneRollout) enabled(vault string) bool {
-	return r.all || r.vaults[strings.ToLower(vault)]
-}
-
 type rialPhone struct {
 	Name         string     `json:"name"`
 	Model        string     `json:"model,omitempty"`
@@ -100,7 +72,7 @@ func rialPhones(ctx context.Context, tx pgx.Tx, vault string, seq int64) ([]rial
  LEFT JOIN vault_devices d ON d.vault_id=$1 AND d.device_id=e.device_id
  ), phones AS (
  SELECT c.device_id, COALESCE(m.name,'') AS name, COALESCE(i.device_model,i.platform,'') AS model, COALESCE(i.app_version,'') AS version,
- r.seen_at,r.through_seq,r.pending,
+ i.platform,r.seen_at,r.through_seq,r.pending,
  c.device_id IS NOT NULL AND c.account_id IS NOT NULL AND NOT EXISTS(
    SELECT 1 FROM auth_credentials live WHERE live.install_id=c.device_id AND live.account_id=c.account_id AND live.revoked_at IS NULL
  ) AS signed_out,
@@ -118,7 +90,7 @@ func rialPhones(ctx context.Context, tx pgx.Tx, vault string, seq int64) ([]rial
  )
  SELECT COALESCE(device_id::text,''),name,model,version,seen_at,COALESCE(last_seen<now()-interval '90 days',false),
  COALESCE(through_seq=$2 AND NOT pending AND seen_at>=now()-interval '15 minutes',false),
- COALESCE(through_seq=$2-1 AND seen_at>=now()-interval '15 minutes',false),signed_out
+ COALESCE(through_seq=$2-1 AND seen_at>=now()-interval '15 minutes',false),signed_out,platform IS NOT DISTINCT FROM 'ios'
  FROM phones ORDER BY device_id,name`, vault, seq)
 	if err != nil {
 		return nil, err
@@ -127,8 +99,8 @@ func rialPhones(ctx context.Context, tx pgx.Tx, vault string, seq int64) ([]rial
 	var result []rialPhone
 	for rows.Next() {
 		var p rialPhone
-		var dormant, ready, signedOut bool
-		if err = rows.Scan(&p.device, &p.Name, &p.Model, &p.Version, &p.LastSync, &dormant, &ready, &p.beforeSwitch, &signedOut); err != nil {
+		var dormant, ready, signedOut, iphone bool
+		if err = rows.Scan(&p.device, &p.Name, &p.Model, &p.Version, &p.LastSync, &dormant, &ready, &p.beforeSwitch, &signedOut, &iphone); err != nil {
 			return nil, err
 		}
 		if !rialVersionPattern.MatchString(p.Version) {
@@ -139,6 +111,8 @@ func rialPhones(ctx context.Context, tx pgx.Tx, vault string, seq int64) ([]rial
 			p.Status = "signed_out"
 		case dormant:
 			p.Status = "unused"
+		case iphone:
+			p.Status = "iphone"
 		case !supportsRialPhone(p.Version):
 			p.Status = "update"
 		case !ready:
@@ -154,7 +128,7 @@ func rialPhones(ctx context.Context, tx pgx.Tx, vault string, seq int64) ([]rial
 // A readiness observation is advisory. Even if a first insert waits for a
 // vault lock, return the already-authorized page within a bounded time.
 func (s *Service) noteRialPull(r *http.Request, vault, account, device string, seq int64) {
-	if !s.rialPhones.enabled(vault) || r.Header.Get("X-Kaata-Rial-Phone") != "2" {
+	if r.Header.Get("X-Kaata-Rial-Phone") != "2" {
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), time.Second)
