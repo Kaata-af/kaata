@@ -12,14 +12,14 @@ const book = {
   default_entry_currency: "IRT", enabled_currencies: ["IRT", "USD"],
 } as WebLedger;
 
-test("a converted kaata retains Toman and hides Rial in both pickers", () => {
+test("a converted kaata keeps both units in the default and enabled pickers", () => {
   const ui = renderToStaticMarkup(<I18nProvider>
     <RialSettings ledger={book} online refresh={async () => {}} />
     <CurrencySettings ledger={book} inline onSaved={async () => {}} />
   </I18nProvider>);
   assert.match(ui, /Preview changes/);
   assert.match(ui, />IRT</);
-  assert.doesNotMatch(ui, />IRR</);
+  assert.equal(ui.match(/>IRR</g)?.length, 2);
 });
 
 test("preview isolates English money in all languages and warns before confirmation", () => {
