@@ -55,7 +55,7 @@ The handler in `apps/backend/internal/checkin/`:
 4. **Compute response fields**:
    - `latest_version` ← `app_releases.version`, or echo the client's version when no release row exists.
    - `force_update` ← `client.app_version < app_releases.min_supported_version`.
-   - `update` block ← present when `client.app_version < app_releases.version`; otherwise `null`.
+   - `update` block ← present when `client.app_version < app_releases.version`; otherwise `null`. Its text is the row's `release_notes_fa` or `release_notes_ps` for an app in that language, and `release_notes` for any other app or when the row has no text in that language.
 5. **Pick an announcement** — iterate active, unexpired announcements in published_at DESC order; pick the first one whose `min_app_version`/`max_app_version` window (where set) covers the client. At most one is returned.
 
 ### Rolling sign-in sessions
@@ -108,10 +108,53 @@ Build the production profile and submit to TestFlight and Play closed testing.
 After two-phone testing and explicit approval, promote those same builds through
 their stores. See CLAUDE.md for the EAS and store promotion commands.
 
-Historical `app_releases` data and the check-in response shape remain for client
-compatibility; they are not a publishing workflow. Current app update actions
-always open the official store. Existing `/v1/download` links redirect to
-`/download`, preserving the QR source parameter and analytics.
+The stores publish the app. `app_releases` only decides what older versions say
+about it. Current app update actions always open the official store. Existing
+`/v1/download` links redirect to `/download`, preserving the QR source parameter
+and analytics.
+
+## Switching the update alert on and off
+
+A version older than the newest active `app_releases` row of its platform shows a
+black line on top of Home: the new version, one short text and a button to the
+store. The × hides it for good for that version, so the text has to be right
+from the start. Every version that people should be asked to install needs its
+own two rows, once both stores offer it to everyone:
+
+```sql
+BEGIN;
+INSERT INTO app_releases (
+  platform, version, min_supported_version, play_store_url,
+  release_notes, release_notes_fa, release_notes_ps
+) VALUES
+  ('android', '3.3.7', '0.1.0',
+   'https://play.google.com/store/apps/details?id=af.kaata.app',
+   'More accurate balances and more reliable backups.',
+   'بیلانس‌ها دقیق‌تر و پشتیبان‌گیری مطمئن‌تر شد.',
+   'بیلانسونه لا دقیق او شاتړونه لا باوري شول.'),
+  ('ios', '3.3.7', '0.1.0',
+   'https://apps.apple.com/us/app/kaata/id6789651127',
+   'More accurate balances and more reliable backups.',
+   'بیلانس‌ها دقیق‌تر و پشتیبان‌گیری مطمئن‌تر شد.',
+   'بیلانسونه لا دقیق او شاتړونه لا باوري شول.');
+COMMIT;
+```
+
+- **Leave `min_supported_version` at `0.1.0`.** A higher one locks older phones
+  out of their books until they update.
+- **Fill `play_store_url` in both rows.** The iOS row holds the App Store link in
+  the same column. Android up to 2.0.0 shows no alert without it.
+- **Fill `release_notes`.** Versions up to 3.2.0 go on showing the text of an
+  older alert when it is empty. Two lines fit, about 50 characters on a narrow
+  phone.
+- `apk_url` is read only by copies installed from our website (0.9.1 and older).
+  Google Play can't update those, and removing one also removes books that
+  weren't copied anywhere. The link has to lead to help, not to a file.
+- While an alert is on, 2.2.2 through 3.2.0 don't get the sign-in hint described
+  above.
+
+To switch it off, set `is_active = FALSE` on those two rows. A phone drops the
+line at its next check-in.
 
 ## Publishing an announcement
 

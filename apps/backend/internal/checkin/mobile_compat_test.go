@@ -304,3 +304,33 @@ func TestMobileCheckInWithdrawsObsoleteUpdate(t *testing.T) {
 		}
 	}
 }
+
+// The app translates the alert's title and button. Its line of text comes from
+// the release row, in the language Kaata runs in on that phone.
+func TestUpdateTextFollowsTheAppLanguage(t *testing.T) {
+	pool := testutil.ConnectTestDB(t)
+	handler := NewHandler(NewService(pool, "", nil), nil).CheckIn
+	if _, err := pool.Exec(t.Context(), `
+		INSERT INTO app_releases (platform,version,min_supported_version,play_store_url,release_notes,release_notes_fa,release_notes_ps)
+		VALUES ('android','3.3.7','0.1.0','https://play.google.com/store','English','دری','پښتو'),
+		       ('ios','3.3.7','0.1.0','https://apps.apple.com','English','',NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ platform, version, locale, want string }{
+		{"android", "3.3.6", "fa", "دری"},
+		{"android", "3.1.1", "ps", "پښتو"},
+		{"android", "2.3.6", "en", "English"},
+		{"android", "1.0.9", "", "English"},   // older phones don't say which language they use
+		{"android", "3.3.6", "de", "English"}, // not a language of the app
+		{"ios", "3.0.1", "fa", "English"},     // empty and missing translations fall back
+		{"ios", "3.0.1", "ps", "English"},
+	} {
+		r := mobileCheckIn(t, handler, Request{InstallID: uuid.NewString(), AppVersion: tc.version, Platform: tc.platform, AppLocale: tc.locale})
+		if r.ForceUpdate || r.Update == nil || r.Update.Version != "3.3.7" || r.Update.ReleaseNotes == nil || *r.Update.ReleaseNotes != tc.want {
+			t.Errorf("%s %s in %q: got %+v force=%t, want %q", tc.platform, tc.version, tc.locale, r.Update, r.ForceUpdate, tc.want)
+		}
+	}
+	if r := mobileCheckIn(t, handler, Request{InstallID: uuid.NewString(), AppVersion: "3.3.7", Platform: "android", AppLocale: "fa"}); r.Update != nil {
+		t.Errorf("a phone on the newest version still gets the alert: %+v", r.Update)
+	}
+}

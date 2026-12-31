@@ -219,10 +219,12 @@ Two rules learned from the crash logs of that rewrite, both cheap to break again
 ### Store updates and announcements
 
 App updates are delivered through Google Play and the App Store; the release
-procedure is below. Check-in's historical update metadata remains readable for
-older clients, but current update actions always open the platform's official
-store. Announcements still use check-in and persist in `app_meta` for offline
-display; see `docs/architecture.md`.
+procedure is below. Once both stores offer a version to everyone, one
+`app_releases` row per platform makes older versions show the update alert on
+Home. [`docs/architecture.md`](docs/architecture.md#switching-the-update-alert-on-and-off)
+has the SQL and what each column does to older versions. Update actions always
+open the platform's official store. Announcements use check-in too and persist
+in `app_meta` for offline display.
 
 ### Backend URL soft-migration (`migrate_to_backend_url`)
 
@@ -419,8 +421,10 @@ Testing releases go to TestFlight and Play closed testing, with native results
 recorded before production promotion. When Matee requests production directly,
 use the internal Android staging flow below and submit iOS for App Store review
 after its TestFlight upload; keep closed testing unchanged unless requested.
-Pushing `main` automatically redeploys the backend and web in Dokploy. No release
-database writes or repository tags are required.
+Pushing `main` automatically redeploys the backend and web in Dokploy. No
+repository tags are required. The update alert for older versions is a separate
+step after both stores are public, when Matee asks for it (see "Store updates and
+announcements").
 
 Shared-account safety is integrated into local `main` for the 2.3.0 preparation.
 Follow the rollout gate in

@@ -414,12 +414,14 @@ func (s *Service) Handle(ctx context.Context, req Request, clientIP string) (Res
 		apkURL, playStoreURL, notes sql.NullString
 	)
 	err = s.pool.QueryRow(ctx, `
-		SELECT version, min_supported_version, apk_url, play_store_url, release_notes
+		SELECT version, min_supported_version, apk_url, play_store_url,
+		       COALESCE(NULLIF(CASE $2 WHEN 'fa' THEN release_notes_fa WHEN 'ps' THEN release_notes_ps END, ''),
+		                release_notes)
 		FROM app_releases
 		WHERE platform = $1 AND is_active = TRUE
 		ORDER BY published_at DESC
 		LIMIT 1
-	`, req.Platform).Scan(&version, &minSupported, &apkURL, &playStoreURL, &notes)
+	`, req.Platform, req.AppLocale).Scan(&version, &minSupported, &apkURL, &playStoreURL, &notes)
 	switch {
 	case err == nil:
 		resp.LatestVersion = version
