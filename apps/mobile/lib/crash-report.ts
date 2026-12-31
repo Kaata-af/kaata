@@ -289,7 +289,7 @@ export async function flushCrashReports(installId: string): Promise<void> {
         body: JSON.stringify({
           install_id: installId,
           app_version: APP_VERSION,
-          platform: "android",
+          platform: Platform.OS,
           reports: rows.map((r) => ({
             kind: r.kind,
             stage: r.stage,
