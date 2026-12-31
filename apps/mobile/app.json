@@ -40,7 +40,7 @@
           }
         ]
       },
-      "buildNumber": "88"
+      "buildNumber": "89"
     },
     "android": {
       "package": "af.kaata.app",
@@ -73,7 +73,7 @@
         "android.permission.READ_EXTERNAL_STORAGE",
         "android.permission.READ_MEDIA_IMAGES"
       ],
-      "versionCode": 127
+      "versionCode": 128
     },
     "web": {
       "favicon": "./assets/favicon.png"
@@ -103,7 +103,7 @@
       [
         "expo-contacts",
         {
-          "contactsPermission": "Kaata uses your contacts so you can add a customer, or choose who pays your debts after you die, by picking them from your phone book. It also saves customers you add in Kaata to your contacts."
+          "contactsPermission": "Kaata uses your contacts so you can add a customer by picking them from your phone book, and saves customers you add in Kaata back to your contacts."
         }
       ],
       [

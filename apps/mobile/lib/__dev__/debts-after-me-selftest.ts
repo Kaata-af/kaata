@@ -1008,22 +1008,13 @@ const steps: Record<string, () => Promise<void>> = {
   async form() {
     await startApp(file("form"));
     const saved: string[][] = [];
-    const contacts = [
-      { id: "1", name: "Without a country", phone: "0301 0000001" },
-      { id: "2", name: "With one", phone: "+971500000002" },
-      { id: "3", name: "With a hint", phone: "0700000003", countryCode: "AF" },
-      { id: "4", name: "No number", phone: null },
-    ];
     lib("phone").setCurrentDefaultCountryCode("PK");
     const props = {
       initial: { name: "", phone: "" }, otherLabel: "Later", onOther() {}, focusInput() {}, blurInput() {},
       onSave: async (...value: string[]) => void saved.push(value),
     };
     const open = () =>
-      screen("../../components/DebtsAfterForm", {
-        "../lib/use-device-contacts": { useDeviceContacts: () => ({ access: { granted: true, contacts }, requestAccess() {} }) },
-        "../lib/search": { searchContacts: () => contacts },
-      }, (exports) => exports.DebtsAfterForm(props));
+      screen("../../components/DebtsAfterForm", {}, (exports) => exports.DebtsAfterForm(props));
     const { type, find, press, hooks } = await open();
     const save = () => press((props) => props.label === "Save");
     for (const name of ["", " ", "\u200b", "\u200c\u2060"]) {
@@ -1037,15 +1028,15 @@ const steps: Record<string, () => Promise<void>> = {
     assert.equal(find("debts-after-phone").props.error, lib("i18n").t("personAdd.phone.invalid"));
     assert.deepEqual(saved, []);
     hooks.unmount();
-    for (const [name, number] of [
-      ["Without a country", "+923010000001"], ["With one", "+971500000002"],
-      ["With a hint", "+93700000003"], ["No number", ""],
+    // A number without a country gets the one that stands in the form.
+    for (const [typed, number] of [
+      ["0301 0000001", "+923010000001"], ["+971500000002", "+971500000002"], ["", ""],
     ]) {
       const form = await open();
-      await form.press((props) => props.icon === "people-outline");
-      await form.press((props) => props.icon === "person-outline" && props.label === name);
+      form.type("debts-after-name", "Ahmad");
+      form.type("debts-after-phone", typed);
       await form.press((props) => props.label === "Save");
-      assert.deepEqual(saved.at(-1), [name, number]);
+      assert.deepEqual(saved.at(-1), ["Ahmad", number]);
       form.hooks.unmount();
     }
   },
