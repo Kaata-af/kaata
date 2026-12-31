@@ -1,0 +1,5 @@
+• New in your profile: Debts after me. Choose who would pay your debts after you die, see what you owe, and send them the list yourself. Their name stays on your phone.
+• A kaata that stayed empty after you signed in again now shows its customers.
+• Add a buying price to handwritten items on a bill. Customers don't see it, and your profit is right.
+• When an item's price is in another currency, the bill shows the exchange rate it used.
+• If Kaata Cloud didn't accept an entry, the customer's page lists it.
