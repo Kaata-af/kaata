@@ -170,6 +170,11 @@
     "version": "3.3.8",
     "commit": "4c303ee46ebae4a05a828d7c9c86ab0af13f6a79",
     "androidCode": 128,
-    "iosBuild": "89"
+    "iosBuild": "89",
+    "android": {
+      "commit": "4c303ee46ebae4a05a828d7c9c86ab0af13f6a79",
+      "sha256": "c76b9e6f36f3b23e92f6c57ff4489bd49fa2e991e18a402363b1e021828ab8d0",
+      "easBuildId": "437fa3c3-1d22-44cc-a187-762e5adb9e43"
+    }
   }
 ]
