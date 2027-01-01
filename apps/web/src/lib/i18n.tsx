@@ -243,6 +243,7 @@ const en = {
   "footer.followYoutube": "Follow Kaata on YouTube",
   "footer.followLinkedIn": "Follow Kaata on LinkedIn",
   "footer.copyright": "© 2026 Kaata · Made in Kabul.",
+  "footer.owner": "Kaata is a product of KAKA MALEM LTD.",
 
   // Download page — official store badges.
   "download.title": "Download Kaata",
@@ -529,6 +530,7 @@ const fa: Record<keyof typeof en, string> = {
   "footer.followYoutube": "کاتا را در یوتیوب دنبال کنید",
   "footer.followLinkedIn": "کاتا را در لینکدین دنبال کنید",
   "footer.copyright": "© 2026 کاتا · ساخت کابل.",
+  "footer.owner": "کاتا محصول KAKA MALEM LTD است.",
 
   // Download page — store badges and video guide.
   "download.title": "دانلود کاتا",
@@ -807,6 +809,7 @@ const ps: Record<keyof typeof en, string> = {
   "footer.followYoutube": "کاټه په YouTube کې تعقیب کړئ",
   "footer.followLinkedIn": "کاټه په LinkedIn کې تعقیب کړئ",
   "footer.copyright": "© 2026 کاټه · په کابل کې جوړه شوې.",
+  "footer.owner": "کاټه د KAKA MALEM LTD محصول دی.",
   "download.title": "کاټه ښکته کړئ",
   "download.sub": "د اندروید یا آیفون لپاره وړیا اپ ترلاسه کړئ.",
   "download.scan": "د ښکته کولو لپاره په موبایل سکین کړئ",

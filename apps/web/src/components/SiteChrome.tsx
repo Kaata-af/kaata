@@ -343,7 +343,8 @@ export function SiteFooter() {
 
       <div className="border-t border-neutral-200">
         <div className="max-w-6xl mx-auto px-6 py-5 text-xs text-neutral-500">
-          {t("footer.copyright")}
+          <p>{t("footer.copyright")}</p>
+          <p className="mt-1">{t("footer.owner")}</p>
         </div>
       </div>
     </footer>
