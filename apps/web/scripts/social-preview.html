@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="fa-AF" dir="rtl">
+<html lang="{{LANG}}" dir="{{DIR}}">
   <head>
     <meta charset="utf-8" />
     <title>kaata.</title>
@@ -14,16 +14,25 @@
         src: url("{{LATIN_FONT}}") format("woff2");
         font-weight: 700;
       }
+      @font-face {
+        font-family: "Rethink Sans";
+        src: url("{{HEADING_FONT}}") format("woff2");
+        font-weight: 700;
+      }
       * {
         box-sizing: border-box;
       }
       body {
         margin: 0;
         background: white;
-        color: #141414;
+        color: #171717;
         font:
           700 40px/1.25 Vazirmatn,
           sans-serif;
+      }
+      :lang(en) body {
+        font-family: "Rethink Sans", sans-serif;
+        letter-spacing: -0.02em;
       }
       main {
         height: 100vh;
@@ -32,7 +41,7 @@
         flex-direction: column;
         align-items: center;
         justify-content: center;
-        gap: 28px;
+        gap: 30px;
       }
       .brand,
       .action,
@@ -63,39 +72,35 @@
       }
       h1 {
         margin: 0;
-        font-size: 68px;
+        font-size: 72px;
         line-height: 1.42;
         display: grid;
       }
       .question {
         justify-content: flex-start;
-        gap: 18px;
+        gap: 20px;
       }
+      /* The app's own arrows, as large as the words beside them. */
       .question svg {
-        width: 64px;
-        height: 64px;
-        border-radius: 50%;
-        padding: 12px;
+        width: 0.94em;
+        height: 0.94em;
+        flex: none;
+        border-radius: 0.25em;
+        padding: 0.17em;
       }
       .gave svg {
-        background: #f8eaec;
-        color: #a3203a;
+        background: #ffe5e7;
+        color: #a0193a;
       }
       .received svg {
-        background: #e8f4ef;
-        color: #0c745a;
+        background: #dcfce7;
+        color: #016630;
       }
       .action {
         border-radius: 100px;
-        background: #141414;
+        background: #171717;
         color: white;
-        gap: 16px;
-        padding: 14px 36px;
-        font-size: 37px;
-      }
-      .action svg {
-        width: 35px;
-        height: 35px;
+        padding: 12px 40px;
       }
       svg {
         fill: none;
@@ -132,20 +137,15 @@
       </div>
       <h1>
         <span class="question gave">
-          <svg viewBox="0 0 24 24"><path d="M12 20V4 M4 12l8-8 8 8" /></svg>
-          چند دادید؟
+          <svg viewBox="0 0 24 24"><path d="M12 20V4 M5 11l7-7 7 7" /></svg>
+          {{GAVE}}
         </span>
         <span class="question received">
-          <svg viewBox="0 0 24 24"><path d="M12 4v16 M4 12l8 8 8-8" /></svg>
-          چند گرفتید؟
+          <svg viewBox="0 0 24 24"><path d="M12 4v16 M5 13l7 7 7-7" /></svg>
+          {{RECEIVED}}
         </span>
       </h1>
-      <div class="action">
-        دانلود رایگان کاتا
-        <svg viewBox="0 0 24 24">
-          <path d="M12 3v12 M6 9l6 6 6-6 M4 16v3q0 2 2 2h12q2 0 2-2v-3" />
-        </svg>
-      </div>
+      <div class="action">{{FREE}}</div>
     </main>
   </body>
 </html>

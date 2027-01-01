@@ -1,14 +1,15 @@
 // Make the pictures that links show on WhatsApp and Facebook, without internet.
 //
-//   node scripts/render-social-images.mjs
-//     The general one: bills, invitations and the download page.
+//   node --experimental-strip-types scripts/render-social-images.mjs
+//     The general one in every language: the home page, the download page,
+//     invitations and bills.
 //   node --experimental-strip-types scripts/render-social-images.mjs --pages
-//     One for every landing page and language, with that page's own headline.
+//     One for every other landing page and language, with that page's headline.
 //     Names after it make only those, such as: --pages pricing links
 //
 // Keep older versioned PNGs available for previously shared links. Bump the
-// number for new designs: here for the general one, in src/lib/share-image.ts
-// for the pages.
+// numbers in src/lib/share-image.ts for new designs, and the one in
+// apps/backend/internal/shared/handler.go for the general picture on bills.
 // Install Playwright and sharp together for this generator only. Set
 // PLAYWRIGHT_MODULE_PATH to Playwright's entry file for an external install.
 // CHROME_PATH optionally selects an existing Chromium executable.
@@ -32,7 +33,13 @@ const shared = {
   FONT: await dataURL("fonts/vazirmatn-arabic-700-normal.woff2", "font/woff2"),
   LATIN_FONT: await dataURL("fonts/vazirmatn-latin-700-normal.woff2", "font/woff2"),
   LOGO: await dataURL("logo.png", "image/png"),
+  HEADING_FONT: `data:font/woff2;base64,${(
+    await readFile(
+      new URL("../src/assets/marketing/rethink-sans-latin-700-normal.woff2", import.meta.url),
+    )
+  ).toString("base64")}`,
 };
+const { GENERAL_WORDS, shareImage } = await import("../src/lib/share-image.ts");
 async function fill(template, words) {
   const html = await readFile(new URL(template, import.meta.url), "utf8");
   return html.replace(/\{\{(\w+)\}\}/g, (_, key) => {
@@ -41,15 +48,27 @@ async function fill(template, words) {
   });
 }
 
-const pictures = args.length
-  ? await pagePictures()
-  : [{ filename: "kaata-fa-v5.png", html: await fill("./social-preview.html", shared) }];
+const pictures = args.length ? await pagePictures() : await generalPictures();
+
+function generalPictures() {
+  return Promise.all(
+    Object.entries(GENERAL_WORDS).map(async ([lang, { gave, received, free }]) => ({
+      filename: shareImage("home", lang),
+      html: await fill("./social-preview.html", {
+        ...shared,
+        LANG: lang,
+        DIR: lang === "en" ? "ltr" : "rtl",
+        GAVE: gave,
+        RECEIVED: received,
+        FREE: free,
+      }),
+    })),
+  );
+}
 
 async function pagePictures() {
-  const { shareImage } = await import("../src/lib/share-image.ts");
   const { siteCopy } = await import("../src/pages/site-copy.ts");
   const copies = {
-    home: (await import("../src/pages/home-copy.ts")).homeCopy,
     personal: (await import("../src/pages/personal-copy.ts")).personalCopy,
     inventory: (await import("../src/pages/inventory-demo-copy.ts")).stockCopy,
     hawala: (await import("../src/pages/hawala-copy.ts")).counterCopy,
@@ -61,10 +80,6 @@ async function pagePictures() {
   const icon = (path) => `<svg viewBox="0 0 24 24"><path d="${path}" /></svg>`;
   // Two slips from the example on that page, the left one first.
   const slips = {
-    home: ({ demo }) => [
-      [demo.goods.flour.name, "1,700", "collect"],
-      [demo.owe, "2,950", "pay"],
-    ],
     personal: ({ demo }) => [
       [demo.collect, "2,500", "collect"],
       [demo.pay, "760", "pay"],
@@ -88,9 +103,6 @@ async function pagePictures() {
   };
   const download = icon("M12 3v12 M6 9l6 6 6-6 M4 16v3q0 2 2 2h12q2 0 2-2v-3");
   const open = '<svg class="open" viewBox="0 0 24 24"><path d="M7 17 17 7 M8 7h9v9" /></svg>';
-  const heading = await readFile(
-    new URL("../src/assets/marketing/rethink-sans-latin-700-normal.woff2", import.meta.url),
-  );
   const made = [];
   for (const [page, copy] of Object.entries(copies))
     for (const lang of ["fa", "ps", "en"]) {
@@ -102,7 +114,6 @@ async function pagePictures() {
         filename: shareImage(page, lang),
         html: await fill("./page-preview.html", {
           ...shared,
-          HEADING_FONT: `data:font/woff2;base64,${heading.toString("base64")}`,
           LANG: lang,
           DIR: lang === "en" ? "ltr" : "rtl",
           // Two sentences don't share a line.
@@ -134,6 +145,10 @@ const executablePath =
     "C:/Program Files/Google/Chrome/Application/chrome.exe",
     "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
   ].find(existsSync);
+// WhatsApp shows a square from the middle in a small preview. The general
+// picture has its wordmark outside of it, the pages keep everything inside.
+const cropLeft = (viewport.width - viewport.height) / 2;
+const side = cropLeft + 16;
 const browser = await chromium.launch({
   headless: true,
   args: ["--disable-lcd-text"],
@@ -144,7 +159,7 @@ try {
   await mkdir(path.join(root, "og"), { recursive: true });
   for (const { page, filename, html } of pictures) {
     await tab.setContent(html);
-    const layout = await tab.evaluate(async () => {
+    const layout = await tab.evaluate(async (room) => {
       const heading = document.querySelector("h1");
       const family = getComputedStyle(heading).fontFamily.split(",")[0];
       const fonts = await Promise.all([
@@ -158,9 +173,11 @@ try {
         return new Set([...range.getClientRects()].map(({ bottom }) => Math.round(bottom / 9)))
           .size;
       };
-      // As large as two lines allow, or three when the headline is long.
-      if (document.querySelector(".slip")) {
-        const set = (px) => (heading.style.fontSize = px + "px");
+      const set = (px) => (heading.style.fontSize = px + "px");
+      if (document.querySelector(".question")) {
+        for (let size = 72; size > 40 && heading.offsetWidth > room; ) set(--size);
+      } else {
+        // As large as two lines allow, or three when the headline is long.
         const fits = (most) => heading.scrollWidth <= heading.clientWidth && lines() <= most;
         let size = 78;
         for (set(size); size > 50 && !fits(2); ) set(--size);
@@ -178,16 +195,12 @@ try {
           .filter((el) => el.getClientRects().length)
           .map((el) => el.getBoundingClientRect().toJSON()),
       };
-    });
+    }, viewport.width - 2 * side);
     assert.ok(layout.fontReady, "The bundled fonts must load");
     assert.equal(layout.wordmark, "kaata.");
     assert.equal(layout.width, viewport.width);
     assert.equal(layout.height, viewport.height);
     assert.ok(layout.fits, `The headline is too long: ${filename}`);
-    // WhatsApp shows a square from the middle in a small preview. The general
-    // picture has its wordmark outside of it, the pages keep everything inside.
-    const cropLeft = (viewport.width - viewport.height) / 2;
-    const side = cropLeft + 16;
     const [brand, ...message] = layout.blocks;
     assert.equal(message.length, page ? 2 : 3);
     if (!page) {

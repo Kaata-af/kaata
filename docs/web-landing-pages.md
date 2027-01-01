@@ -59,7 +59,14 @@ A new page needs a route in `App.tsx`, a line in `SITE_PATHS` (`lib/language.ts`
 
 ### Pictures for shared links
 
-WhatsApp and Facebook show a picture with the page's headline, one for each page and language. Make them again after changing a headline or an amount in the example:
+The home page, the download page, invitations and every bill show one general picture, in the language of the page: «چقدر دادید؟ چقدر گرفتید؟» and below it «به همیشه رایگان». Its words are in `src/lib/share-image.ts`. This makes it again:
+
+```bash
+cd apps/web
+node --experimental-strip-types scripts/render-social-images.mjs
+```
+
+The other landing pages show a picture with their own headline, one for each page and language. Make them again after changing a headline or an amount in the example:
 
 ```bash
 cd apps/web
@@ -68,4 +75,4 @@ node --experimental-strip-types scripts/render-social-images.mjs --pages
 
 Names after `--pages` make only those pages, as in `--pages pricing links`.
 
-Raise `VERSION` in `src/lib/share-image.ts` first, because both services keep a picture for as long as its address stays the same. Leave the earlier files in `public/og/` for links that people have already sent. The Dari download link keeps the general Kaata picture.
+Raise the number in `src/lib/share-image.ts` first, because WhatsApp and Facebook keep a picture for as long as its address stays the same. The general one also has its number in `apps/backend/internal/shared/handler.go`, for the bills. Leave the earlier files in `public/og/` for links that people have already sent.

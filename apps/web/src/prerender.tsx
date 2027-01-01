@@ -8,7 +8,7 @@ import { appearanceScript } from "./lib/appearance";
 import { I18nProvider, pageWords } from "./lib/i18n";
 import type { LandingPage } from "./lib/landing";
 import { canonicalHref, isEnglishPath, languageHref, type Lang } from "./lib/language";
-import { shareImage } from "./lib/share-image";
+import { generalAlt, shareImage } from "./lib/share-image";
 import { Download } from "./pages/Download";
 import { Hawala } from "./pages/Hawala";
 import { counterCopy } from "./pages/hawala-copy";
@@ -170,7 +170,7 @@ function sharePreview(path: string, lang: Lang): Metadata {
   const own = (Object.keys(headlines) as LandingPage[]).find((page) => path === "/" + page);
   const page = own ?? "home";
   const image = "https://kaata.af/og/" + shareImage(page, lang);
-  const alt = "kaata. " + headlines[page][lang].title;
+  const alt = page === "home" ? generalAlt(lang) : "kaata. " + headlines[page][lang].title;
   const locales: Record<Lang, string> = { fa: "fa_AF", ps: "ps_AF", en: "en_US" };
   return {
     "og:title": title,

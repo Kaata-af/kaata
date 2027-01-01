@@ -35,6 +35,11 @@ export const LANDING_CHANGES: readonly LandingChange[] = [
     pages: [],
     what: "Visitors can compare Free and Gold and find all official Kaata links",
   },
+  {
+    at: "2027-01-01 10:03",
+    pages: ["/", "/download"],
+    what: "The picture of a shared link asks what went out and came in, and says Free forever",
+  },
 ];
 
 export const changeTime = (change: LandingChange) =>

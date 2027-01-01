@@ -15,8 +15,6 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
-const billArtworkAlt = "kaata. چند دادید؟ چند گرفتید؟ دانلود رایگان کاتا"
-
 var previewMetaPattern = regexp.MustCompile(`<meta (?:property|name)="([^"]+)" content="([^"]*)">`)
 
 func previewHead(t *testing.T, page string) (string, map[string]string) {
@@ -39,12 +37,12 @@ func previewHead(t *testing.T, page string) (string, map[string]string) {
 	return head, meta
 }
 
-func requireBillArtwork(t *testing.T, meta map[string]string, image string, secure bool) {
+func requireBillArtwork(t *testing.T, meta map[string]string, image, alt string, secure bool) {
 	t.Helper()
 	for name, want := range map[string]string{
 		"og:image": image, "og:image:type": "image/png",
-		"og:image:width": "960", "og:image:height": "504", "og:image:alt": billArtworkAlt,
-		"twitter:card": "summary_large_image", "twitter:image": image, "twitter:image:alt": billArtworkAlt,
+		"og:image:width": "960", "og:image:height": "504", "og:image:alt": alt,
+		"twitter:card": "summary_large_image", "twitter:image": image, "twitter:image:alt": alt,
 	} {
 		if meta[name] != want {
 			t.Errorf("%s = %q, want %q", name, meta[name], want)
@@ -110,7 +108,7 @@ func TestBillOGImageHTTP(t *testing.T) {
 			if meta["robots"] != "noindex, nofollow" {
 				t.Errorf("bill indexing meta = %q", meta["robots"])
 			}
-			requireBillArtwork(t, meta, "https://kaata.af/og/kaata-fa-v5.png?v=5", true)
+			requireBillArtwork(t, meta, "https://kaata.af/og/kaata-en-v7.png", ogImageAlt["en"], true)
 			if meta["og:title"] != tc.title || meta["twitter:title"] != tc.title {
 				t.Fatalf("customer/shop title changed: %#v", meta)
 			}
@@ -143,9 +141,9 @@ func TestBillOGImageOriginsAndEscaping(t *testing.T) {
 		origin, image string
 		secure        bool
 	}{
-		{" https://kaata.af/// ", "https://kaata.af/og/kaata-fa-v5.png?v=5", true},
-		{"http://localhost:8080/", "http://localhost:8080/og/kaata-fa-v5.png?v=5", false},
-		{"https://preview.example&site", "https://preview.example&site/og/kaata-fa-v5.png?v=5", true},
+		{" https://kaata.af/// ", "https://kaata.af/og/kaata-en-v7.png", true},
+		{"http://localhost:8080/", "http://localhost:8080/og/kaata-en-v7.png", false},
+		{"https://preview.example&site", "https://preview.example&site/og/kaata-en-v7.png", true},
 		{"", "", false}, {"/relative", "", false}, {"//kaata.af", "", false},
 		{"javascript:alert(1)", "", false}, {"https://kaata.af?x=1&y=2", "", false},
 		{"https://kaata.af?", "", false}, {"https://kaata.af#", "", false},
@@ -164,11 +162,28 @@ func TestBillOGImageOriginsAndEscaping(t *testing.T) {
 				}
 				return
 			}
-			requireBillArtwork(t, meta, tc.image, tc.secure)
+			requireBillArtwork(t, meta, tc.image, ogImageAlt["en"], tc.secure)
 			if strings.Contains(tc.origin, "&") && !strings.Contains(head, "preview.example&amp;site/og/") {
 				t.Error("absolute artwork URL must be HTML-escaped in attributes")
 			}
 		})
+	}
+}
+
+// A bill's link shows the picture in the bill's own language.
+func TestBillOGImageLanguage(t *testing.T) {
+	for lang, question := range map[string]string{
+		"fa": "چقدر دادید؟", "ps": "څومره مو ورکړل؟", "en": "How much went out?",
+	} {
+		var page bytes.Buffer
+		if err := viewTmpl.Execute(&page, viewData{Origin: "https://kaata.af", Direction: "settled", Lang: lang}); err != nil {
+			t.Fatal(err)
+		}
+		_, meta := previewHead(t, page.String())
+		requireBillArtwork(t, meta, "https://kaata.af/og/kaata-"+lang+"-v7.png", ogImageAlt[lang], true)
+		if !strings.Contains(meta["og:image:alt"], question) {
+			t.Errorf("%s: alt text = %q", lang, meta["og:image:alt"])
+		}
 	}
 }
 
@@ -203,7 +218,7 @@ func TestBillOGImageUnavailable(t *testing.T) {
 			if w.Code != tc.status {
 				t.Fatalf("view: %d, want %d", w.Code, tc.status)
 			}
-			for _, forbidden := range []string{"og:image", "twitter:image", "summary_large_image", "kaata-fa-v5.png", "Private customer", "private store error"} {
+			for _, forbidden := range []string{"og:image", "twitter:image", "summary_large_image", "/og/kaata-", "Private customer", "private store error"} {
 				if strings.Contains(w.Body.String(), forbidden) {
 					t.Errorf("unavailable response leaked preview field %q", forbidden)
 				}

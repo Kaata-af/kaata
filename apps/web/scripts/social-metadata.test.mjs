@@ -6,7 +6,7 @@ import { test } from "node:test";
 const require = createRequire(import.meta.url);
 const ts = require("typescript");
 const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
-const image = "https://kaata.af/og/kaata-fa-v5.png?v=5";
+const image = "https://kaata.af/og/kaata-fa-v7.png";
 function readTags(document) {
   return [...document.matchAll(/<meta\b[\s\S]*?>/g)].map(([tag]) =>
     Object.fromEntries(
@@ -38,7 +38,7 @@ test("static social metadata uses the Persian large-image preview without changi
   assert.equal(meta.get("og:image:width"), "960");
   assert.equal(meta.get("og:image:height"), "504");
   assert.equal(meta.get("og:image:type"), "image/png");
-  assert.equal(meta.get("og:image:alt"), "kaata. چند دادید؟ چند گرفتید؟ دانلود رایگان کاتا");
+  assert.equal(meta.get("og:image:alt"), "kaata. چقدر دادید؟ چقدر گرفتید؟ به همیشه رایگان");
   assert.equal(meta.get("twitter:image:alt"), meta.get("og:image:alt"));
   assert.equal(meta.get("twitter:card"), "summary_large_image");
   assert.equal(meta.get("og:locale"), "fa_AF");
@@ -207,9 +207,11 @@ test("every public page is written in the language of its address", () => {
       const preview = own ? "https://kaata.af/og/" + share.shareImage(landing, lang) : image;
       for (const key of ["og:image", "og:image:secure_url", "twitter:image"])
         assert.equal(meta.get(key), preview, `${url} ${key}`);
+      const says =
+        landing === "home" ? share.generalAlt(lang) : "kaata. " + copies[landing][lang].title;
       for (const network of ["og", "twitter"]) {
         const [title, description, alt] = own
-          ? [words.title, words.description, "kaata. " + copies[landing][lang].title]
+          ? [words.title, words.description, says]
           : ["title", "description", "image:alt"].map((key) => general.get(network + ":" + key));
         assert.equal(meta.get(network + ":title"), title, url);
         assert.equal(meta.get(network + ":description"), description, url);
@@ -493,11 +495,27 @@ test("the advertised social PNG is compact and matches its metadata", () => {
   checkPreviewPng(metadata());
 });
 
+test("a bill's link shows the same picture and the same words", () => {
+  const { shareImage, generalAlt } = evaluate("../src/lib/share-image.ts", {});
+  const handler = readFileSync(
+    new URL("../../backend/internal/shared/handler.go", import.meta.url),
+    "utf8",
+  );
+  const [, before, after] = /"(\/og\/kaata-)" \+ v\.Language\(\) \+ "(-v\d+\.png)"/.exec(handler);
+  for (const lang of ["fa", "ps", "en"]) {
+    assert.equal(before + lang + after, "/og/" + shareImage("home", lang));
+    assert.ok(handler.includes(`"${lang}": "${generalAlt(lang)}"`), lang);
+  }
+  assert.equal(metadata().get("og:image:alt"), generalAlt("fa"));
+});
+
 test("previously shared previews stay available at their original dimensions", () => {
   for (const [file, width, height] of [
     ["kaata-fa-v3.png", 1200, 630],
     ["kaata-bill-fa-v3.png", 1200, 630],
     ["kaata-fa-v4.png", 960, 504],
+    ["kaata-fa-v5.png", 960, 504],
+    ["kaata-home-fa-v6.png", 960, 504],
     ["kaata-inventory-fa-v1.png", 960, 504],
     ["kaata-hawala-fa-v1.png", 960, 504],
   ]) {

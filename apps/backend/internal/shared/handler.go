@@ -451,8 +451,19 @@ func (v viewData) OGImageURL() string {
 		u.User != nil || u.Path != "" || u.RawQuery != "" || u.ForceQuery || strings.Contains(origin, "#") {
 		return ""
 	}
-	return origin + "/og/kaata-fa-v5.png?v=5"
+	return origin + "/og/kaata-" + v.Language() + "-v7.png"
 }
+
+// The picture comes from apps/web/scripts/render-social-images.mjs. Its words are in
+// apps/web/src/lib/share-image.ts, and a test there compares them with these.
+var ogImageAlt = map[string]string{
+	"fa": "kaata. چقدر دادید؟ چقدر گرفتید؟ به همیشه رایگان",
+	"ps": "kaata. څومره مو ورکړل؟ څومره مو واخیستل؟ د تل لپاره وړیا",
+	"en": "kaata. How much went out? How much came in? Free forever",
+}
+
+// OGImageAlt says what is in the picture, for people who can't see it.
+func (v viewData) OGImageAlt() string { return ogImageAlt[v.Language()] }
 
 func (v viewData) OGImageSecureURL() string {
 	image := v.OGImageURL()
