@@ -98,19 +98,24 @@ test("the bill's styles work on phones as old as an iPhone 6s", () => {
   css.walkRules((rule) =>
     assert.notEqual(rule.parent.type, "rule", "No nesting: " + rule.selector),
   );
+});
 
-  // A phone that can't measure the tile needs a size that goes by the screen,
-  // written on the line before.
+test("an amount on a bill keeps its size on phones that can't measure its tile", () => {
+  // A browser keeps a line with var() even when it doesn't know another word in it, and then
+  // the amount is as small as the text around it. So @supports has to ask for that word.
+  const live = postcss.parse(read("../../backend/internal/livelink/page.css"));
   let measured = 0;
-  css.walkDecls((decl) => {
-    if (!/\dcq[a-z]+\b/.test(decl.value)) return;
-    measured++;
-    let before = decl.prev();
-    while (before?.type === "comment") before = before.prev();
-    assert.ok(
-      before?.type === "decl" && before.prop === decl.prop && !/\dcq[a-z]+\b/.test(before.value),
-      `${decl.parent.selector} { ${decl.prop} } needs a line before it without container units`,
-    );
-  });
-  assert.ok(measured >= 3, "Amounts are sized by the tile they stand in");
+  for (const sheet of [css, live]) {
+    const sized = new Set();
+    sheet.walkDecls(({ prop, value, parent }) => {
+      if (/\dcq[a-z]+\b/.test(value)) {
+        measured++;
+        const { name, params } = parent.parent;
+        assert.equal(`${name} ${params}`, "supports (width: 1cqi)", parent.selector);
+        for (const one of parent.selectors)
+          assert.ok(sized.has(one), `${one} needs a width without container units`);
+      } else if (prop === "--room") for (const one of parent.selectors) sized.add(one);
+    });
+  }
+  assert.ok(measured >= 4, "Amounts are sized by the tile they stand in");
 });
