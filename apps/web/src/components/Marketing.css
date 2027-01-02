@@ -442,6 +442,17 @@
   transform: rotate(6deg);
   margin-top: 13%;
 }
+/* Chrome before 105 and iPhones before iOS 16 can't measure the card, so they go by the screen. */
+@supports not (width: 1cqw) {
+  .install-preview .market-device {
+    --device: 35vw;
+  }
+  @media (min-width: 768px) {
+    .install-preview .market-device {
+      --device: min(19vw, 229px);
+    }
+  }
+}
 .install .market-intro h1 {
   font-size: clamp(3rem, 4.8vw, 5.5rem);
 }
