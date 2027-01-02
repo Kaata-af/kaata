@@ -17,6 +17,8 @@ export const SITE_PATHS = [
   "/terms",
   "/delete-account",
 ] as const;
+// What people type or pass on when they mean Kaata on a computer.
+const WORKSPACE_PATHS = ["/web", "/login"];
 // These documents exist in English only.
 const ENGLISH_PATHS = ["/privacy", "/terms", "/delete-account"];
 
@@ -64,6 +66,8 @@ export function siteAddress({
   hash,
 }: Pick<URL, "pathname" | "search" | "hash">): SiteAddress {
   const [, named, rest = ""] = /^\/(af|fa|ps|en)(\/.*)?$/i.exec(pathname) ?? [];
+  if (WORKSPACE_PATHS.includes(plainPath(named ? rest : pathname)))
+    return { base: "", href: "/app" + search + hash, elsewhere: true };
   if (named) {
     if (/^\/(?:app|admin|i|t|v|v2|v3)(?:\/|$)/i.test(rest))
       return { base: "", href: rest + search + hash, elsewhere: true };

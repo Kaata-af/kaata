@@ -53,6 +53,14 @@ test("accounts, bills and invitations lose a language that someone put before th
   assert.equal(address("/ps/invite").elsewhere, undefined);
 });
 
+test("the addresses people guess for Kaata on a computer lead to the workspace", () => {
+  for (const path of ["/web", "/Web/", "/login", "/af/web", "/PS/web/", "/en/login"])
+    assert.deepEqual(address(path), { base: "", href: "/app", elsewhere: true }, path);
+  assert.equal(address("/af/web?s=wa#x").href, "/app?s=wa#x");
+  for (const path of ["/website", "/web/shop", "/app/web", "/af", "/"])
+    assert.equal(address(path).elsewhere, undefined, path);
+});
+
 test("the plain address is the one search engines keep for Dari and for the legal pages", () => {
   assert.equal(canonicalHref("", "/"), "https://kaata.af/");
   assert.equal(canonicalHref("/af", "/hawala/"), "https://kaata.af/hawala");
