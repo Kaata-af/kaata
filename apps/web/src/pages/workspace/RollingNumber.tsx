@@ -28,7 +28,7 @@ export function RollingNumber({ value }: { value: string }) {
       const from = before.get(place);
       const shift = from === undefined ? along : from - stands.get(place)!;
       if (Math.abs(shift) > 1)
-        wheel.animate([{ translate: `${shift}px 0` }, { translate: "0 0" }], GLIDE);
+        wheel.animate([{ transform: `translateX(${shift}px)` }, { transform: "none" }], GLIDE);
       if (from === undefined) wheel.animate([{ opacity: 0 }, { opacity: 1 }], 280);
     }
   }, [value]);

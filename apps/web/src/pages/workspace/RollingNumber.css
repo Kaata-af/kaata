@@ -31,17 +31,19 @@
 .roll-wheels > i:not([data-mark])::after {
   content: "0\A 1\A 2\A 3\A 4\A 5\A 6\A 7\A 8\A 9";
   position: absolute;
-  inset-block-start: 0;
-  inset-inline: 0;
+  top: 0;
+  left: 0;
+  right: 0;
   white-space: pre;
-  translate: 0 calc(var(--digit) * -10%);
+  /* Chrome before 104 doesn't know `translate`: there every digit stayed a 0. */
+  transform: translateY(calc(var(--digit) * -10%));
 }
 @media (prefers-reduced-motion: no-preference) {
   .roll-wheels > i:not([data-mark])::after {
-    transition: translate 760ms cubic-bezier(0.22, 1, 0.36, 1);
+    transition: transform 760ms cubic-bezier(0.22, 1, 0.36, 1);
     transition-delay: calc(var(--turn) * 28ms);
     @starting-style {
-      translate: 0 0;
+      transform: translateY(0);
     }
   }
 }

@@ -51,3 +51,14 @@ test("the public pages use no function that older phones lack", { timeout: 30_00
   assert.ok([...seen].some((href) => href.endsWith("/lib/i18n.tsx")));
   assert.ok(seen.size > 40);
 });
+
+// Each digit of a total is a column of ten, moved to its place. Chrome before 104 doesn't know
+// `translate`, and before 87 not `inset-block-start`: every total read 00,000.
+test("a total shows its digits on older phones", () => {
+  const css = readFileSync(
+    new URL("../src/pages/workspace/RollingNumber.css", import.meta.url),
+    "utf8",
+  ).replace(/\/\*[\s\S]*?\*\//g, "");
+  assert.match(css, /\n {2}transform: translateY\(calc\(var\(--digit\) \* -10%\)\);/);
+  assert.doesNotMatch(css, /[\s;{](?:translate|inset[\w-]*):/);
+});
